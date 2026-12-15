@@ -69,7 +69,7 @@ The spec leaves these points open or contradicts itself. Each decision below is 
 | D2 | §13.2 wants a validated structured answer, while §7.4 wants streaming | Stream the answer text over SSE. Send citations only in the final event, after source IDs are validated. Until then, citation markers are shown as plain text, not links |
 | D3 | The spec allows embedded ChromaDB, but the API and the worker are separate processes and embedded Chroma is not safe for concurrent multi-process use | Run ChromaDB as its own Compose service. Add `CHROMA_HOST` and `CHROMA_PORT`. Keep `CHROMA_PERSIST_DIRECTORY` for single-process test runs |
 | D4 | "Request changes" is a review decision (§7.9), but there is no such article status | Store `changes_requested` as the decision in `knowledge_article_reviews`. The article returns to `draft` with the comments shown |
-| D5 | A missing AI key must give a "configuration message" (§19), yet development must work without paid services (§21) | `LLM_PROVIDER=gemini` without a key runs in labelled limited mode. A separate `LLM_PROVIDER=fake` gives deterministic answers for tests and offline development, shows a permanent "Simulated AI" banner, and is refused when `APP_ENV=production` |
+| D5 | A missing AI key must give a "configuration message" (§19), yet development must work without paid services (§21) | A real provider with missing settings (no server address for `local`, no key for `gemini`) runs in labelled limited mode. A separate `LLM_PROVIDER=fake` gives deterministic answers for tests and offline development, shows a permanent "Simulated AI" banner, and is refused when `APP_ENV=production` |
 | D6 | The ticket lifecycle includes both `Submitted` and `Open`, with no stated difference | `Submitted` means saved and awaiting routing. Routing then moves it to `Assigned` (mentor matched) or `Open` (unassigned queue) |
 
 ### 3.2 Missing data model
@@ -94,10 +94,11 @@ The spec leaves these points open or contradicts itself. Each decision below is 
 | D17 | Admins must not read private content unless policy grants it | Setting `admin_private_content_access`, off by default. When on, each access is audited. Audit entries hold IDs and metadata, never message text |
 | D18 | Urgent tickets need rules without promising immediate support | Urgent requires a reason. It sorts first, notifies all eligible mentors, and shows "Not a guaranteed immediate response" |
 | D19 | Ticket attachments and before/after confidence surveys have no detail | Attachments reuse the document upload validation. Confidence surveys are optional and off by default, for learning modules and resolved tickets |
+| D20 | The spec names Gemini as the initial provider, but a local model, Qwen4-35B-A3B, is available on the college club server with permission | Use `LLM_PROVIDER=local` first, through an OpenAI-compatible API, with `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_REASONING_EFFORT` and optional `LOCAL_LLM_API_KEY`. Keep Gemini as a configurable alternative. Record the change in `docs/architecture.md`, as §23 rule 5 requires. Use only fictional demo data with this server |
 
 ## 4. Architecture
 
-Modular monolith (§10), using the spec's stack without substitutions.
+Modular monolith (§10), using the spec's stack. The one substitution is the first AI provider (D20).
 
 ```text
 Browser
@@ -111,7 +112,7 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
   ├── ChromaDB     vectors and chunk metadata
   ├── Redis        Celery broker, rate limits, cache
   ├── File storage private local folder (dev) or S3-compatible (deployment)
-  ├── Gemini       behind LLMProvider adapter
+  ├── Local LLM    college club server, behind LLMProvider adapter
   └── Celery worker: ingestion, article indexing, retention jobs
 ```
 
@@ -119,7 +120,7 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 
 | Interface | First implementation | Later or alternate |
 |---|---|---|
-| `LLMProvider` | Gemini | Fake (tests, offline), other providers |
+| `LLMProvider` | Local model on the college club server (D20) | Gemini, fake (tests, offline), other providers |
 | `EmbeddingProvider` | sentence-transformers | Multilingual model |
 | `VectorStore` | ChromaDB | FAISS, managed store |
 | `FileStorage` | Local private folder | S3-compatible with short-lived signed links |
@@ -246,7 +247,7 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 
 ### 2C. AI orchestration (§7.4, §7.5, §10.1, §13)
 
-- [ ] **2.18** `P0` `LLMProvider` adapter with Gemini and fake implementations. Model name comes from configuration. Includes timeout, limited retries and limited mode
+- [ ] **2.18** `P0` `LLMProvider` adapter with local, Gemini and fake implementations. Model name comes from configuration. Includes timeout, limited retries and limited mode. For Qwen4: reasoning effort is configurable (`off`, `low`, `high`, `xhigh`; the model defaults to `high`), off for classification, and chosen for answers by comparing speed and quality on the evaluation set. Reasoning text arrives separately from the answer and is never shown or stored. Sampling settings follow the model card for the chosen mode
 - [ ] **2.19** `P0` Versioned prompt files covering every behaviour in §13.1
 - [ ] **2.20** `P0` Query classification for category and possible escalation need: deterministic rules first, AI second
 - [ ] **2.21** `P0` Validated structured response with all §13.2 fields, evidence statuses and risk levels. Safe fallback and redacted diagnostic on failure
@@ -283,7 +284,7 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 ### Verify Phase 2
 
 - [ ] **Journey A** passes in Playwright
-- [ ] A live check with a real Gemini key returns a grounded, correctly cited answer. The fake provider alone does not satisfy this phase
+- [ ] A live check with the real local model returns a grounded, correctly cited answer. The fake provider alone does not satisfy this phase
 - [ ] An uncovered question gives "insufficient evidence" and recommends escalation
 - [ ] Unapproved, expired, archived and restricted documents are never retrieved. Archiving takes effect on the next question
 - [ ] Invented source IDs are removed. An injected instruction in a document has no effect
@@ -743,8 +744,8 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 
 | Input | Needed by | If unavailable |
 |---|---|---|
-| Gemini API key and model name | Phase 2 exit | Development continues with the fake provider, but Phase 2 and the gate cannot be signed off |
-| Confirmation of section 3 decisions | Before Phase 1, ideally | The listed defaults are used |
+| Local model server details: serving software, address, exact served model name, configured context limit, access key if any, and whether it is reachable from the development machine. Model confirmed: Qwen4-35B-A3B | Start of task 2.18 | Development continues with the fake provider, but Phase 2 and the gate cannot be signed off |
+| Confirmation of section 3 decisions | Done: approved by the user on 2026-12-15 | Not applicable |
 | Hosting target | Phase 6 | Deployment is documented and tested locally only |
 | S3, email or calendar credentials | Phases 6 and 7 | Local storage and in-app notifications are used |
 
@@ -757,7 +758,8 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 | Prompt injection in documents | Content treated as data, no tools for the model, injection cases in the evaluation set |
 | Embedding model makes images large and first start slow | CPU-only build and cached model volume. Expected delay documented in the README |
 | Celery is not supported on Windows | The worker always runs in its Linux container |
-| Gemini model is retired or quota runs out | Model name is configurable, outages are handled, and tickets still work |
+| Local model server is offline, busy or unreachable outside the college network | Timeouts and outage handling, tickets still work, and Gemini can be selected by configuration. Confirm access from the demonstration venue beforehand |
+| Local model is weaker at structured output, citations or refusals | The Qwen4 model card does not mention structured output, so test it early in Phase 2. Use schema-constrained output if the server supports it, strict validation with safe fallback, and evaluation results checked before Phase 2 is signed off |
 | Scope grows before the core works | The gate in section 9 |
 
 ## 19. Definition of done
