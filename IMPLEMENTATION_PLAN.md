@@ -2,7 +2,9 @@
 
 **Source of truth:** [spec.md](spec.md) v1.0. `§` references point to its sections. If this plan and the spec disagree, the spec wins, except where section 3 records a deliberate decision.
 
-**Starting point:** the repository contains only `spec.md`. Everything below is new work.
+**Starting point:** the repository contains only the spec and this plan. Everything below is new work.
+
+**Build approach:** end to end first. Phase 1 delivers the whole junior → AI → senior mentor workflow in a simple form, with interface, backend, database and AI working together. Every later phase adds features to that working product, again through all layers at once.
 
 ## Contents
 
@@ -10,15 +12,15 @@
 2. [Phase overview](#2-phase-overview)
 3. [Decisions on spec gaps and conflicts](#3-decisions-on-spec-gaps-and-conflicts)
 4. [Architecture](#4-architecture)
-5. [Rules that apply to every phase](#5-rules-that-apply-to-every-phase)
-6. [Phase 1: Project foundation](#6-phase-1-project-foundation)
-7. [Phase 2: AI assistant and RAG](#7-phase-2-ai-assistant-and-rag)
-8. [Phase 3: Human escalation and mentor workflow](#8-phase-3-human-escalation-and-mentor-workflow)
+5. [Rules that apply to every slice](#5-rules-that-apply-to-every-slice)
+6. [Phase 1: Working end-to-end workflow](#6-phase-1-working-end-to-end-workflow)
+7. [Phase 2: Trustworthy AI help](#7-phase-2-trustworthy-ai-help)
+8. [Phase 3: Full mentor collaboration](#8-phase-3-full-mentor-collaboration)
 9. [Core workflow gate](#9-core-workflow-gate)
-10. [Phase 4: Knowledge lifecycle](#10-phase-4-knowledge-lifecycle)
-11. [Phase 5: Learning and mentor discovery](#11-phase-5-learning-and-mentor-discovery)
-12. [Phase 6: Admin, analytics and hardening](#12-phase-6-admin-analytics-and-hardening)
-13. [Phase 7: P2 extensions](#13-phase-7-p2-extensions)
+10. [Phase 4: Reusable knowledge](#10-phase-4-reusable-knowledge)
+11. [Phase 5: Learning, profiles and mentor discovery](#11-phase-5-learning-profiles-and-mentor-discovery)
+12. [Phase 6: Administration, analytics and release](#12-phase-6-administration-analytics-and-release)
+13. [Phase 7: Optional extensions](#13-phase-7-optional-extensions)
 14. [Database tables by phase](#14-database-tables-by-phase)
 15. [API endpoints by phase](#15-api-endpoints-by-phase)
 16. [Screens by phase](#16-screens-by-phase)
@@ -31,31 +33,70 @@
 
 ## 1. How to use this plan
 
-1. Work through the phases in order. Do not start a phase until the previous phase's **Verify** list passes.
-2. Tick a task only when it is implemented **and** tested.
-3. Record anything deferred, with the reason, in `docs/implementation-status.md`.
-4. Nothing from Phases 4 to 7 starts until the [core workflow gate](#9-core-workflow-gate) passes: junior asks AI, AI answers or admits it cannot, junior escalates, senior mentor resolves.
+Work is divided into **phases**, and each phase into **slices**. A slice is one feature that a user can try in the browser, built through every layer it needs:
 
-**Priorities:** `P0` must work for the demonstration. `P1` is strongly recommended. `P2` is built only after P0 and P1 are stable. Supporting work carries the priority of the feature it supports.
+```text
+            Slice 1.4: Ask the AI
+Interface   chat page, answer, citation
+Backend     conversation and message API, permissions, database
+AI          retrieval, prompt, model call, source check
+Test        one automated test that runs through all of them
+```
+
+1. **Build one slice at a time, across all its layers.** Never build all the screens, the whole backend or the whole AI part ahead of the others.
+2. **A slice is done only when its "Done when" line works in the running application** and its tests pass. Then tick its boxes.
+3. **The application always runs end to end.** From the end of Phase 1, every slice leaves the core workflow working.
+4. **Finish a phase before starting the next.** Its Verify list must pass first.
+5. **In a team, divide work by slice, not by layer.** One person or pair takes a feature from screen to database to AI.
+6. **Nothing from Phases 4 to 7 starts until the [core workflow gate](#9-core-workflow-gate) passes.**
+7. Record anything deferred, with the reason, in `docs/implementation-status.md`.
+
+A slice lists only the layers it touches. A few features, such as attachments, have no AI part.
+
+**Priorities:** `P0` must work for the demonstration. `P1` is strongly recommended. `P2` is built only after P0 and P1 are stable. A slice carries one priority, and any item inside it with a different priority is marked. `P1` items inside Phases 2 and 3 may wait until after the core workflow gate, and never delay it. If time runs short after the gate, complete the P0 slices 6.11 and 6.13 before any remaining P1 slice.
 
 ## 2. Phase overview
 
-| Phase | Delivers | Priority | Spec build steps (§23) | Exit condition |
+### 2.1 What each layer gains in each phase
+
+| Phase | Interface | Backend and data | AI | The user can now |
 |---|---|---|---|---|
-| 1. Foundation | Repo, Docker, database, auth, RBAC, shared UI, dashboard shells | P0 | 1 to 4 | Users log in with different roles and see role-appropriate dashboards |
-| 2. AI and RAG | Document upload and indexing, retrieval, chat, citations, feedback | P0 | 5, 6 | Junior gets an answer grounded in an uploaded approved document, with a valid source reference |
-| 3. Escalation | Tickets, mentor queue, replies, notes, AI review, notifications | P0 | 7, part of 8 | Junior escalates an AI answer and completes a full mentor interaction |
-| **Gate** | **Junior → AI → senior mentor works end to end** | **P0** | 11 (P0 part) | **All gate checks in section 9 pass** |
-| 4. Knowledge | Article proposal, review, versioning, reuse in RAG, search | P1 | 8 | A resolution cannot become general knowledge without reviewer approval |
-| 5. Learning | Skills, modules, quizzes, recommendations, mentor directory | P1 | 9 | Junior identifies a skill gap, completes a module and views progress |
-| 6. Admin and hardening | User and team admin, settings, audit, analytics, security, deployment | P0/P1 | 10 to 12 | Demonstrable end to end, with documented limitations and setup |
-| 7. Extensions | Sessions, live updates, reranking, multilingual, email and others | P2 | 10 (optional part) | Each item is separately complete, or recorded as deferred |
+| **1. Working end-to-end workflow** `P0` | Login, role home pages, document upload, chat, escalation form, ticket pages | Accounts, sessions, permissions, documents, conversations, tickets | Local model connected, indexing, retrieval, cited answers, "insufficient evidence" | Run the whole workflow: upload, ask, escalate, get a mentor's answer |
+| **2. Trustworthy AI help** `P0` | Full chat experience, evidence labels, feedback, document management, AI health page | Document lifecycle, team access, reports, limits, outage handling | Structured answers, risk checks, escalation advice, streaming, evaluation | Rely on answers that are sourced, access-controlled and honest about limits |
+| **3. Full mentor collaboration** `P0` | Full escalation form, mentor queue, review panel, notifications | Full ticket lifecycle, routing, attachments, notes, reviews | Suggested category, human verdicts and corrections on AI answers | Complete a full, private, reviewed mentor interaction |
+| **Core workflow gate** | | | | **Rely on the complete P0 workflow for a demonstration** |
+| **4. Reusable knowledge** `P1` | Article editor, review queue, knowledge base | Article versions, approval, feedback | Approved articles are retrieved and cited | Benefit from answers mentors gave to others |
+| **5. Learning, profiles and mentor discovery** `P1` | Onboarding, profile, learning pages, quizzes, mentor directory | Skills, modules, progress, mentor requests | Explained, rule-based recommendations. §7.11 rules out an opaque model here | Find a skill gap, close it and see progress |
+| **6. Administration, analytics and release** `P0`/`P1` | User, team and settings screens, analytics, audit viewer, search | Invitations, settings, retention, reports, deployment | AI quality trends and a final evaluation run | Run, measure, secure and demonstrate the platform |
+| **7. Optional extensions** `P2` | Sessions, live updates, translation | Scheduling, email, calendar | Reranking, multilingual search | Use each extra that is finished |
 
-Three items are built earlier than the spec's phase list suggests, because P0 depends on them:
+### 2.2 How the core workflow grows
 
-- **Admin document management** is P0, so it is in Phase 2, not Phase 6.
-- **Audit logging** starts in Phase 1, so every later module writes to it. Only the viewer waits for Phase 6.
-- **End-to-end tests** are written at the end of the phase that completes each journey (§23 rule 16).
+| Workflow step | Phase 1: it works | Phases 2 and 3: it is complete |
+|---|---|---|
+| Company knowledge | Admin uploads and approves a text or Markdown file | PDF and DOCX, versions, expiry, team access, duplicates |
+| Junior asks | One question, one answer, saved conversation | Follow-ups, streaming, search, retry, ratings and reports |
+| AI answers | Cited answer, or "insufficient evidence" | Evidence levels, risk handling, clarifying questions, escalation advice |
+| Junior escalates | Short form sharing one question and its answer | Full form, chosen messages, attachments, drafts, routing |
+| Mentor helps | Claim, reply, resolve | Queue filters, notes, information requests, reassignment, AI answer review |
+| Junior gets the result | Sees replies and resolution on the ticket page | Notifications, dashboard panels, resolution shown in the chat |
+
+### 2.3 Where the spec's own phases went
+
+The spec's phases (§17) start with the foundation, then the AI, then escalation. This plan keeps every item and exit condition but regroups them (decision D21).
+
+| Spec phase (§17) | First working version | Completed in |
+|---|---|---|
+| 1. Project foundation | Phase 1 | Phase 1, with demo teams in Phase 2 |
+| 2. AI assistant and RAG | Phase 1 | Phase 2 |
+| 3. Human escalation and mentor workflow | Phase 1 | Phase 3 |
+| 4. Knowledge lifecycle | Phase 4 | Phase 4 |
+| 5. Learning and mentor discovery | Phase 5 | Phase 5, with scheduling in Phase 7 |
+| 6. Admin, analytics and hardening | Document administration, audit records and access tests from Phase 1 | Phase 6 |
+
+The §23 build order maps the same way. Steps 1 to 7 each get a first version in Phase 1 and are completed in Phases 2 and 3. Step 8 is completed in Phases 3 and 4, step 9 in Phase 5, and steps 10 to 12 in Phase 6, except that optional scheduling is in Phase 7 and tests are written with every slice.
+
+Login and roles are in Phase 1. Registration, invitations, password reset, profile editing and onboarding are not in the spec's P0 list, so they come after the gate. Until then, seeded demo accounts are used.
 
 ## 3. Decisions on spec gaps and conflicts
 
@@ -94,7 +135,14 @@ The spec leaves these points open or contradicts itself. Each decision below is 
 | D17 | Admins must not read private content unless policy grants it | Setting `admin_private_content_access`, off by default. When on, each access is audited. Audit entries hold IDs and metadata, never message text |
 | D18 | Urgent tickets need rules without promising immediate support | Urgent requires a reason. It sorts first, notifies all eligible mentors, and shows "Not a guaranteed immediate response" |
 | D19 | Ticket attachments and before/after confidence surveys have no detail | Attachments reuse the document upload validation. Confidence surveys are optional and off by default, for learning modules and resolved tickets |
-| D20 | The spec names Gemini as the initial provider, but a local model, Qwen4-35B-A3B, is available on the college club server with permission | Use `LLM_PROVIDER=local` first, through an OpenAI-compatible API, with `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_REASONING_EFFORT` and optional `LOCAL_LLM_API_KEY`. Keep Gemini as a configurable alternative. Record the change in `docs/architecture.md`, as §23 rule 5 requires. Use only fictional demo data with this server |
+| D20 | The spec names Gemini as the initial provider, but a local model, Qwen4-35B-A3B, is available on the college club server with permission | Use `LLM_PROVIDER=local` first, through an OpenAI-compatible API, with `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_REASONING_EFFORT` and optional `LOCAL_LLM_API_KEY`. Keep Gemini as a configurable alternative. Record the change in `docs/architecture.md` and in an implementation note in `spec.md`, as §23 rule 5 requires. Use only fictional demo data with this server |
+
+### 3.4 Build order
+
+| # | Issue | Decision |
+|---|---|---|
+| D21 | §17 and §23 build component by component, so the full workflow would first run only in the third phase | As the project reviewer directed, Phase 1 builds a simple version of the whole workflow, and later phases add features through every layer. All §17 items and exit conditions are kept (section 2.3). This also follows §23 rule 7, which puts the end-to-end P0 workflow first |
+| D22 | Password reset and invitations need a delivery method, but email is a later extension | Until email exists (Phase 7), an admin creates a single-use link and passes it on. For password resets this is a deliberate exception to §7.1, so every link issued is audited and the user is told when it is used. In development only, a labelled panel shows the link |
 
 ## 4. Architecture
 
@@ -136,7 +184,13 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 - **Retrieval safety:** access filters are applied in the Chroma query, then every hit is re-checked against PostgreSQL. Archiving a document therefore takes effect at once, even if vector deletion is delayed.
 - **LangChain:** used only for text splitting and only if it saves code. Retrieval and prompts are plain, testable modules.
 
-## 5. Rules that apply to every phase
+## 5. Rules that apply to every slice
+
+**Every slice**
+
+- [ ] The feature works in a running browser against the real backend. No mock data and no "connect it later"
+- [ ] It includes its database migration, permission rules, error handling, tests, and fictional demo data that is clearly labelled as demo data
+- [ ] The Phase 1 workflow test still passes
 
 **Backend**
 
@@ -149,7 +203,13 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 - [ ] Significant changes write an audit event
 - [ ] Logs are structured, carry a request ID, and redact secrets and private content
 
-**Frontend**
+**AI**
+
+- [ ] The model never decides permissions, ticket status, source identity or access. Backend code does
+- [ ] Prompts live in versioned files, never in route handlers
+- [ ] Any change to prompts, chunking, retrieval or model settings is checked against the evaluation set
+
+**Interface**
 
 - [ ] Every screen has loading, empty, error and success states
 - [ ] Forms validate with Zod and React Hook Form, and again on the server
@@ -157,151 +217,195 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 - [ ] Destructive actions ask for confirmation. Completed actions show a toast
 - [ ] Keyboard focus is visible, forms are labelled, contrast is accessible, and status is never shown by colour alone
 - [ ] Layouts work on desktop, tablet and mobile
-- [ ] Shared components are used for layout, buttons, forms, dialogs, tables, badges and errors
+- [ ] Shared components are used for layout, navigation, buttons, forms, dialogs, tables, badges and errors
 
 **Phase completion**
 
-- [ ] `python scripts/verify.py` passes: migrations, Ruff, ESLint, Prettier, type checks, Pytest, Vitest, and Playwright journeys built so far
-- [ ] Each new screen has been exercised in a running browser
-- [ ] `docs/implementation-status.md` and the README are updated
+- [ ] `python scripts/verify.py` passes: migrations, Ruff, ESLint, Prettier, type checks, Pytest, Vitest, and the Playwright journeys built so far
+- [ ] `docs/implementation-status.md`, `docs/api.md` and the README are updated
+- [ ] The phase is demonstrated to the reviewer in the running application
 
 ---
 
-## 6. Phase 1: Project foundation
+## 6. Phase 1: Working end-to-end workflow
 
-**Goal:** anyone can start the project with documented commands, log in under any role and see the right dashboard.
+**Goal:** the whole product idea works in one sitting. An admin adds company knowledge, a junior asks the AI and gets a cited answer, asks about something it cannot answer, escalates, and a senior mentor resolves it.
 
-### 1A. Repository and infrastructure (§9.4, §18, §19, §21)
+```text
+Admin uploads document → worker indexes it → junior asks → AI answers with a citation
+                                                           or says "insufficient evidence"
+                                                                     ↓
+       junior reads the resolution ← mentor replies and resolves ← junior escalates
+```
 
-- [ ] **1.1** `P0` Create the repository structure, `.gitignore` (uploads, volumes, `.env`) and `.env.example` with every §19 variable plus those added in section 3
-- [ ] **1.2** `P0` Docker Compose: frontend, backend, worker, PostgreSQL, Redis and ChromaDB, with health checks and named volumes
-- [ ] **1.3** `P0` FastAPI skeleton: typed settings validated at startup, request IDs, structured logging with redaction, consistent error handler, narrow CORS
-- [ ] **1.4** `P0` Next.js skeleton: TypeScript, Tailwind, shadcn/ui, TanStack Query, API client with error and session-expiry handling
-- [ ] **1.5** `P0` SQLAlchemy 2 and Alembic set up, with the Phase 1 tables from section 14
-- [ ] **1.6** `P0` Health endpoints for API and database that never reveal configuration values
-- [ ] **1.7** `P0` `scripts/verify.py`, and GitHub Actions running lint, type checks and both test suites
-- [ ] **1.8** `P0` Start `docs/architecture.md`, `docs/api.md`, `docs/decisions/` and `docs/implementation-status.md`
+Each step is deliberately simple, but real: real login, real database, real retrieval, the real local model and real permission checks. Phase 1 runs on local machines with fictional data only.
 
-### 1B. Authentication and RBAC (§5, §7.1, §14)
+### Slice 1.1: Every layer connected `P0` (§9, §15, §18, §19, §21)
 
-- [ ] **1.9** `P0` Password hashing with Argon2id
-- [ ] **1.10** `P0` Login, logout, token refresh and session invalidation
-- [ ] **1.11** `P0` CSRF protection, secure cookie settings, login rate limiting
-- [ ] **1.12** `P0` Roles (junior, mentor, reviewer, admin), multiple explicit role assignments, permission map and policy functions
-- [ ] **1.13** `P0` Optional self-registration, controlled by configuration and limited to the junior role
-- [ ] **1.14** `P1` Invitation acceptance: single-use, expiring token
-- [ ] **1.15** `P1` Forgot and reset password: hashed, expiring, single-use tokens, with the same response whether or not the email exists. In development only, the link appears in a labelled development panel
-- [ ] **1.16** `P0` Audit service, recording login events, role changes and account changes from the start
+- [ ] **Interface:** Next.js, TypeScript, Tailwind, shadcn/ui and TanStack Query, with a development status page showing whether the API, database, vector store, worker and AI model are reachable, and a button that sends a test prompt through the backend to the AI model and shows the reply
+- [ ] **Backend:** repository structure, `.gitignore` (uploads, volumes, `.env`) and `.env.example` with every §19 variable plus those added in section 3. FastAPI with validated settings, request IDs, redacted structured logs, the §15 error format and narrow CORS. SQLAlchemy 2 and Alembic. Health endpoints that never reveal configuration values
+- [ ] **Infrastructure:** Docker Compose for frontend, backend, worker, PostgreSQL, Redis and ChromaDB, with health checks and named volumes
+- [ ] **AI:** `LLMProvider` adapter with `local` and `fake` implementations, and `EmbeddingProvider` with sentence-transformers. The adapter discards the model's reasoning text, so it is never shown or stored. Send a test prompt to Qwen4 on the club server, test early whether that server supports structured output, and record the result in `docs/`
+- [ ] **Quality:** `scripts/verify.py`, GitHub Actions for lint, type checks and tests, and first versions of the README, `docs/architecture.md`, `docs/api.md`, `docs/decisions/` and `docs/implementation-status.md`
+- [ ] **Done when:** one documented command sequence starts everything, the status page shows each part as connected, the test prompt shows a reply in the browser, and stopping one part shows it as down. Missing required settings stop startup with a clear message. Missing AI settings do not: the app runs in a labelled limited mode
 
-### 1C. Profile and onboarding (§7.1, §7.2)
+### Slice 1.2: Sign in and see your own home page `P0` (§5, §7.1, §7.3, §14)
 
-- [ ] **1.17** `P0` Profile view and edit: name, email, optional avatar, role, department and team, job title, experience level, skills, onboarding date. Role, team and department are read-only for the user
-- [ ] **1.18** `P1` First-login onboarding: confirm role, team, job title and experience; choose areas of interest and skills to develop; show the assigned mentor; allow optional fields to be skipped
-- [ ] **1.19** `P0` Onboarding explains how AI help and escalation work, that AI can be wrong, and that sensitive or high-risk issues should be escalated
+- [ ] **Interface:** login page, responsive app shell with role-aware navigation, shared design tokens and base components, and not-found and access-denied pages. Home pages for junior, mentor, reviewer and admin, each with an empty state that explains what to do next
+- [ ] **Backend:** login and logout with Argon2id, HTTP-only secure cookies, server-checked sessions, CSRF protection and login rate limiting. Four roles with multiple explicit role assignments, a permission map and record-level policy functions. Audit records from the start
+- [ ] **Demo data:** repeatable seed command, refused in production: 1 admin, 1 reviewer/team lead, 2 mentors and 3 juniors of different experience levels
+- [ ] **Done when:** each role signs in and sees its own home page, a junior calling an admin endpoint is refused, and logging out ends access immediately
 
-### 1D. Shared UI and dashboards (§7.3, §7.7, §8)
+### Slice 1.3: Add company knowledge `P0` (§7.5, §7.14)
 
-- [ ] **1.20** `P0` Design tokens and shared components: app shell, responsive navigation, buttons, forms, dialogs, tables, badges, toasts, empty, loading and error states
-- [ ] **1.21** `P0` Protected layouts with role-aware navigation, plus not-found and access-denied pages
-- [ ] **1.22** `P0` Junior dashboard shell: welcome panel, role and team information, quick links, explanatory empty states. Other panels are added as their modules are built
-- [ ] **1.23** `P0` Mentor, reviewer and admin dashboard shells, loaded from the backend
-- [ ] **1.24** `P0` Seed command, safe to run repeatedly and refused in production: 1 admin, 1 reviewer/team lead, 2 mentors with different expertise, 3 juniors of different levels, 2 teams, departments, and all 13 categories from §6
+- [ ] **Interface:** document page for admins and other roles with the knowledge manager permission, with upload, title, live status (pending, processing, indexed, failed), an approve button and a readable failure reason
+- [ ] **Backend:** upload of text and Markdown files with content and size checks, private storage behind the `FileStorage` adapter, approval status, and a Celery ingestion task that is safe to retry
+- [ ] **AI:** split text into chunks with section names and configurable size and overlap, create embeddings, and store them in ChromaDB behind the `VectorStore` adapter
+- [ ] **Demo data:** five fictional documents, loaded through the same pipeline: Git workflow, code review guidelines, API troubleshooting, database connection guide and debugging checklist
+- [ ] **Done when:** an admin uploads a Markdown file, watches it become indexed, and approves it
+
+### Slice 1.4: Ask the AI `P0` (§7.4, §7.5, §10.1, §13)
+
+- [ ] **Interface:** chat page with new conversation, conversation list, loading state, safely rendered answer, source panel showing title, section and excerpt, and the notice "AI-generated; verify important guidance". Recent conversations appear on the junior's home page
+- [ ] **Backend:** conversations and messages saved and visible only to their owner. Provider, model, prompt version and retrieved source IDs saved with each answer
+- [ ] **AI:** retrieve only approved, indexed chunks, re-check them in PostgreSQL, and send them to Qwen4 with the first versioned prompt. Treat document text as data, not instructions. The model has no tools and cannot trigger actions. Remove any cited source that was not retrieved. If nothing relevant is found, say the evidence is insufficient
+- [ ] **Evaluation:** a first set of about ten questions, some unanswerable, used to set the relevance threshold
+- [ ] **Done when:** a covered question gets an answer with a correct source, an uncovered question gets "insufficient evidence", an unapproved document is never used, and another junior cannot open the conversation
+
+### Slice 1.5: Ask a senior employee `P0` (§7.6, §10.2)
+
+- [ ] **Interface:** "Ask a senior employee" on every answer. Short form with editable pre-filled title, description and priority (low, normal or high), and a note showing exactly what will be shared. My tickets list and ticket page with status and replies. Open tickets appear on the junior's home page
+- [ ] **Backend:** ticket with a readable number such as `EB-000123` from a database sequence, linked to the conversation. It stores a snapshot of the question, the answer and its sources, and gives no access to the conversation (D14). Creating a ticket does not depend on the AI service
+- [ ] **AI:** the "insufficient evidence" answer recommends this action
+- [ ] **Done when:** a junior escalates an answer in the browser and sees the new ticket, including while the AI model is unreachable
+
+### Slice 1.6: Mentor answers and resolves `P0` (§7.7, §10.2)
+
+- [ ] **Interface:** mentor home page with unassigned and assigned tickets, ticket page showing the shared question, AI answer and sources, and claim, reply and resolve actions. The junior can reply on the same ticket
+- [ ] **Backend:** first version of the ticket state machine (Open → Assigned → In Progress → Resolved), using the final status names. A lock prevents two mentors claiming the same ticket. Replies and a resolution summary are saved
+- [ ] **AI:** the mentor sees the original AI answer clearly labelled and separate from human replies. It can never be changed
+- [ ] **Done when:** a mentor claims, replies and resolves, and the junior sees the human answer and resolution on the ticket page. A second junior cannot open the ticket
+
+### What Phase 1 leaves simple on purpose
+
+| Simple in Phase 1 | Completed in slice |
+|---|---|
+| Text and Markdown files only, visible to everyone in the organisation | 2.2 to 2.4 |
+| Each question is answered on its own, without streaming | 2.7, 2.8 |
+| Evidence is either sufficient or insufficient | 2.5 |
+| Short escalation form and four working ticket statuses | 3.1, 3.2 |
+| Updates are seen by opening or refreshing the page | 3.8 |
+| Seeded accounts only | 5.2, 5.3, 6.1, 6.2 |
 
 ### Verify Phase 1
 
-- [ ] A clean checkout starts using only the README commands, and migrations and seed succeed
-- [ ] Each of the four roles logs in and sees its own dashboard and navigation
-- [ ] A junior calling an admin endpoint directly is refused
-- [ ] Logging out or deactivating a user ends access immediately
-- [ ] Missing required configuration stops startup with a clear message. A missing AI key does not
-- [ ] Login rate limit, CSRF rejection and reset-token expiry tests pass
+- [ ] **The core workflow runs in one continuous demonstration** on a freshly seeded system with a real AI model (the local model, or Gemini if the server is unavailable): upload, approve, ask, cited answer, uncovered question, escalate, claim, reply, resolve, junior reads the result
+- [ ] The same workflow passes as one automated Playwright test using the fake AI provider
+- [ ] Access tests pass: no one opens another junior's conversation or ticket, and no role reaches another role's endpoints
+- [ ] A clean checkout starts using only the README commands
+- [ ] The reviewer has seen it working
 
 ---
 
-## 7. Phase 2: AI assistant and RAG
+## 7. Phase 2: Trustworthy AI help
 
-**Goal:** an admin uploads a document, and a junior gets a correctly cited answer from it, or an honest "insufficient evidence".
+**Goal:** strengthen the "ask the AI" half of the workflow until its answers can be relied on, or honestly say when they cannot.
 
-### 2A. Knowledge ingestion (§7.5, §7.14)
+### Slice 2.1: See whether the AI is healthy and accurate `P0` (§7.5, §7.14, §9.3, §15)
 
-- [ ] **2.1** `P0` Upload PDF, DOCX, TXT and Markdown. Check type by content inspection and size by configured limit. CSV is not included, as no need is identified
-- [ ] **2.2** `P0` `FileStorage` adapter with private local storage, generated storage keys and access-checked downloads
-- [ ] **2.3** `P0` Text extraction: PyMuPDF (page numbers), python-docx (headings), text and Markdown (sections)
-- [ ] **2.4** `P0` Configurable chunk size and overlap, preserving page and section metadata
-- [ ] **2.5** `P0` `EmbeddingProvider` using sentence-transformers. Collection names include the model name, and a re-index command covers model changes
-- [ ] **2.6** `P0` `VectorStore` adapter for ChromaDB, storing category, team, access scope, status and version metadata
-- [ ] **2.7** `P0` Celery ingestion task with states pending, processing, indexed and failed, safe to retry, with readable error messages
-- [ ] **2.8** `P0` Metadata: title, description, owner, category, version, upload date, access scope and expiry date
-- [ ] **2.9** `P0` Duplicate detection by checksum, naming the existing document only if the uploader can access it
-- [ ] **2.10** `P0` Document approval, access grants, reprocessing, and archive or deactivate
-- [ ] **2.11** `P0` Replacement and versioning: the old version stays active until the new one is indexed and approved
-- [ ] **2.12** `P0` Admin document screen: upload, filters, live processing status, errors, versions, reprocess, approve and archive
-- [ ] **2.13** `P0` Fictional sample documents: Git workflow, code review guidelines, API troubleshooting, database connection guide, debugging checklist
+This comes first so that every later change can be measured.
 
-### 2B. Retrieval (§7.5)
+- [ ] **Interface:** admin AI health page with model, vector store and ingestion worker status, failed documents, and the latest evaluation results
+- [ ] **Backend:** AI and ingestion health endpoints that never reveal secrets
+- [ ] **AI:** evaluation set in `data/evaluation/` with expected sources, and a script reporting retrieval hit rate, citation correctness and correct refusals, plus a sheet for human groundedness ratings. Restricted, conflicting and injection cases are added as later slices support them
+- [ ] **Done when:** the script produces a baseline report from Phase 1 behaviour, saved in `docs/` and shown on the page
 
-- [ ] **2.14** `P0` Vector similarity search with access, approval, expiry, status, category, team and version filters, then the PostgreSQL re-check
-- [ ] **2.15** `P0` Relevance threshold that decides when evidence is insufficient, calibrated on the evaluation set
-- [ ] **2.16** `P0` Results include title, page or section, and excerpt
-- [ ] **2.17** `P1` Keyword search through PostgreSQL full-text search, combined with vector results. Useful for exact terms such as error codes
+### Slice 2.2: Upload any supported document safely `P0` (§7.5)
 
-### 2C. AI orchestration (§7.4, §7.5, §10.1, §13)
+- [ ] **Interface:** upload of PDF, DOCX, TXT and Markdown with clear messages for wrong type, oversized, duplicate or unreadable files, and a reprocess button
+- [ ] **Backend:** file type checked by content, configurable size limit, upload rate limit, checksum duplicate detection that names the existing document only if the uploader can access it, and authorised reprocessing. CSV is left out, as no need is identified
+- [ ] **AI:** PyMuPDF keeps page numbers and python-docx keeps headings, so citations show the page or section. Vector collections are named by embedding model, with a re-index command for model changes
+- [ ] **Done when:** a PDF answer cites the right page, and disguised, oversized, duplicate and corrupt files each give a clear error
 
-- [ ] **2.18** `P0` `LLMProvider` adapter with local, Gemini and fake implementations. Model name comes from configuration. Includes timeout, limited retries and limited mode. For Qwen4: reasoning effort is configurable (`off`, `low`, `high`, `xhigh`; the model defaults to `high`), off for classification, and chosen for answers by comparing speed and quality on the evaluation set. Reasoning text arrives separately from the answer and is never shown or stored. Sampling settings follow the model card for the chosen mode
-- [ ] **2.19** `P0` Versioned prompt files covering every behaviour in §13.1
-- [ ] **2.20** `P0` Query classification for category and possible escalation need: deterministic rules first, AI second
-- [ ] **2.21** `P0` Validated structured response with all §13.2 fields, evidence statuses and risk levels. Safe fallback and redacted diagnostic on failure
-- [ ] **2.22** `P0` Source validation: cited IDs not in the retrieved set are removed. Titles, pages and excerpts are always taken from the database, never from the model
-- [ ] **2.23** `P0` Escalation recommendation using deterministic rules plus AI signals, covering all seven §13.3 triggers
-- [ ] **2.24** `P0` High-risk handling: safe general guidance and a mentor recommendation for production data, credentials, security incidents, destructive actions and policy exceptions
-- [ ] **2.25** `P0` Prompt injection defence: retrieved text is delimited and treated as data. The model has no tools and cannot trigger actions
-- [ ] **2.26** `P0` Bounded conversation context, with older messages summarised
-- [ ] **2.27** `P0` Save provider, model, prompt version, retrieved source IDs and answer metadata with each AI message
+### Slice 2.3: Keep documents current `P0` (§6, §7.5, §7.14)
 
-### 2D. Chat experience (§7.4)
+- [ ] **Interface:** document details and filters: description, owner, category, version, upload date and expiry date. Actions to approve, reject, replace, and archive or deactivate, with version history
+- [ ] **Backend:** the 13 categories from §6, approval and expiry rules, and replacement versions. The old version stays active until the new one is indexed and approved (D7)
+- [ ] **AI:** retrieval filters by status, approval, expiry, category and version
+- [ ] **Done when:** archived, expired, rejected and replaced documents stop being used on the very next question
 
-- [ ] **2.28** `P0` Create, list, rename and archive conversations, with title, last activity and status
-- [ ] **2.29** `P0` Send messages and follow-ups, with SSE streaming and a clear loading state as fallback
-- [ ] **2.30** `P0` Answer display: sanitised Markdown, highlighted code, copy code, copy response, timestamps and role labels. Model-provided HTML never runs
-- [ ] **2.31** `P0` Clickable citations opening a source panel with title, page or section and excerpt
-- [ ] **2.32** `P0` Separate visual treatment for AI, human mentor and system messages. "AI-generated; verify important guidance" appears on every AI answer
-- [ ] **2.33** `P0` Evidence indicators: document-supported, general knowledge, insufficient, conflicting, and "no relevant internal source found"
-- [ ] **2.34** `P0` Clarifying questions and suggested next steps shown when returned
-- [ ] **2.35** `P0` Helpful or not helpful rating with optional reason
-- [ ] **2.36** `P0` Report an answer as inaccurate, unsafe or outdated, with the sharing notice from D15
-- [ ] **2.37** `P1` Retry or edit the last prompt. Earlier versions are kept, not overwritten
-- [ ] **2.38** `P1` Search the user's own conversations
-- [ ] **2.39** `P0` Configurable message length limit and chat and upload rate limits, with clear messages
-- [ ] **2.40** `P0` AI outage behaviour: say so plainly, keep the unsent message, offer retry, and keep other features working. The escalation option is connected in Phase 3
-- [ ] **2.41** `P0` Junior dashboard: "Ask ExpertBridge" action and recent conversations
+### Slice 2.4: Answers respect access rules `P0` (§5, §7.5, §14)
 
-### 2E. Evaluation and health (§7.5, §9.3, §15)
+- [ ] **Interface:** access choice on each document (organisation, team or restricted group). Team shown on home pages. Opening a citation shows or downloads the document only if the reader has access
+- [ ] **Backend:** departments, two demo teams and access grants (D8), with audit records for document access
+- [ ] **AI:** access and team filters in the vector search, then a PostgreSQL re-check of every result. Restricted cases added to the evaluation set
+- [ ] **Done when:** two juniors in different teams ask the same question, and only the permitted one gets an answer from the team document. The other sees no hint that it exists
 
-- [ ] **2.42** `P0` Evaluation set in `data/evaluation/`: questions with expected sources, including unanswerable, restricted and injection cases
-- [ ] **2.43** `P0` Evaluation script reporting retrieval hit rate, citation correctness and correct refusals, with a sheet for human groundedness ratings
-- [ ] **2.44** `P0` Health checks for AI configuration, vector store and ingestion worker
+### Slice 2.5: Honest, well-sourced answers `P0` (§7.5, §13.1, §13.2)
+
+- [ ] **Interface:** evidence labels for supported, partially supported, insufficient, conflicting and general knowledge only, plus "no relevant internal source found". Company evidence is shown separately from general explanation. Clarifying questions and suggested next steps appear when returned
+- [ ] **Backend:** validated structured response with every §13.2 field, and a safe fallback with a redacted diagnostic when the model's output is invalid. Titles, pages and excerpts always come from the database, never from the model
+- [ ] **AI:** prompt covering every §13.1 behaviour. Reasoning effort is configurable (`off`, `low`, `high`, `xhigh`; the model defaults to `high`) and chosen on the evaluation set by speed and quality. Reasoning text is never shown or stored. Sampling follows the Qwen4 model card for the chosen mode. Gemini is added as the alternative provider, unless it was already needed in Phase 1. Conflicting cases are added to the evaluation set, using two demo documents that disagree
+- [ ] **Done when:** each evidence status can be demonstrated, every material company claim has a working citation, and invented source IDs never reach the user
+
+### Slice 2.6: Safe handling of risky questions `P0` (§7.4, §13.3, §14)
+
+- [ ] **Interface:** a clear recommendation to ask a mentor, with the reason and a button opening the escalation form built in Phase 1
+- [ ] **Backend:** fixed rules combined with the model's signals for the §13.3 triggers: no evidence, conflicting sources, uncertainty, a request for a mentor and high-risk topics. The other two triggers start working when their features exist: repeated unresolved attempts in slice 2.7, and reported answers in slice 2.9
+- [ ] **AI:** classify each question's category and possible need for escalation, rules first and model second, with model reasoning off for speed. Assign a low, medium or high risk level. Give only safe general guidance on production data, credentials, security incidents, destructive actions and policy exceptions. Never ask for secrets. Injection cases added to the evaluation set
+- [ ] **Done when:** a question about deleting production data gets safe guidance and a mentor recommendation, and instructions hidden in a document have no effect
+
+### Slice 2.7: Real conversations `P0` (§7.4, §7.13)
+
+- [ ] **Interface:** follow-up questions, with rename, archive, last activity and status in the conversation list. `P1` Search own conversations. `P1` Retry or edit the last prompt, keeping earlier versions
+- [ ] **Backend:** conversation updates and archiving for the owner only, and owner-scoped search
+- [ ] **AI:** recent messages are sent as context, and older ones are summarised to control size. Repeated unresolved attempts now trigger the mentor recommendation. Other users' conversations are never included
+- [ ] **Done when:** "How do I undo that?" is answered correctly from the previous message, and a long conversation stays within the limit
+
+### Slice 2.8: A polished chat `P0` (§7.4)
+
+- [ ] **Interface:** answers appear as they are written, with a loading state as fallback. Sanitised Markdown, highlighted code, copy code, copy response, timestamps and clear roles
+- [ ] **Backend:** SSE streaming endpoint. Citations are sent only in the final event, after source checks (D2)
+- [ ] **AI:** streaming through the provider adapter, with reasoning text filtered out
+- [ ] **Done when:** an answer streams from Qwen4, its citations become clickable at the end, and HTML or scripts in model output never run
+
+### Slice 2.9: Rate and report answers `P0` (§7.4, §14)
+
+- [ ] **Interface:** helpful or not helpful with an optional reason. Report an answer as inaccurate, unsafe or outdated, with a notice that this question and answer will be shared with reviewers (D15). Both then offer "Ask a senior employee". Reported answers appear as a read-only list on the reviewer's home page
+- [ ] **Backend:** feedback and reports saved separately from the answer
+- [ ] **AI:** negative ratings and reports count towards the escalation triggers in slice 2.6
+- [ ] **Done when:** a reported question and answer appear on the reviewer's home page without the rest of the conversation, and "not helpful" leads directly to the escalation form
+
+### Slice 2.10: Keep working when something fails `P0` (§7.4, §15)
+
+- [ ] **Interface:** clear messages for a long message, too many requests, an expired session, a network interruption and an unavailable AI. The unsent message is kept, with options to retry or create a ticket
+- [ ] **Backend:** configurable message length and chat rate limit, rotating refresh tokens so active users stay signed in, and a helpful configuration message in the chat when the app is in the limited mode from slice 1.1 (D5)
+- [ ] **AI:** timeouts, limited retries, and no invented answer during an outage
+- [ ] **Done when:** with the model server unreachable, the junior keeps the typed question and can raise a ticket, and the rest of the application works
+
+### Slice 2.11: Find exact terms `P1` (§7.5)
+
+- [ ] **Interface:** the source panel highlights matching terms
+- [ ] **Backend:** PostgreSQL full-text search over the same permitted chunks
+- [ ] **AI:** combine keyword and vector results, which helps with error codes and command names
+- [ ] **Done when:** a question containing an exact error code finds the right document, and the evaluation results do not get worse
 
 ### Verify Phase 2
 
-- [ ] **Journey A** passes in Playwright
-- [ ] A live check with the real local model returns a grounded, correctly cited answer. The fake provider alone does not satisfy this phase
-- [ ] An uncovered question gives "insufficient evidence" and recommends escalation
-- [ ] Unapproved, expired, archived and restricted documents are never retrieved. Archiving takes effect on the next question
-- [ ] Invented source IDs are removed. An injected instruction in a document has no effect
-- [ ] Disguised file types, oversized files, duplicates and corrupt PDFs each give a clear error
-- [ ] With no AI key, the app starts in labelled limited mode
-- [ ] Junior B cannot open Junior A's conversation
-- [ ] Evaluation results are recorded in `docs/`
+- [ ] **Journey A** passes in Playwright, and the Phase 1 workflow test still passes
+- [ ] With a real AI model (the local model, or Gemini if the server is unavailable), questions from the evaluation set get grounded, correctly cited answers. The fake provider alone does not satisfy this phase
+- [ ] Unapproved, expired, archived and restricted documents are never retrieved
+- [ ] Evaluation results are recorded in `docs/` and compared with the slice 2.1 baseline
 
 ---
 
-## 8. Phase 3: Human escalation and mentor workflow
+## 8. Phase 3: Full mentor collaboration
 
-**Goal:** a junior escalates an AI answer, and a mentor claims, discusses, reviews and resolves it.
+**Goal:** strengthen the human half of the workflow until a junior and mentor can complete a full, private, reviewed interaction.
 
-### 3A. Ticket lifecycle (§7.6)
+### Slice 3.1: Full ticket lifecycle `P0` (§7.6)
 
-All transitions go through one state machine in the backend. Anything not listed is rejected.
+All transitions go through the one state machine started in slice 1.6. Anything not listed is rejected.
 
 | From | To | Triggered by |
 |---|---|---|
@@ -320,138 +424,212 @@ All transitions go through one state machine in the backend. Anything not listed
 | Draft, Submitted, Open, Assigned, In Progress, Waiting for Employee | Cancelled | Junior who created it |
 | Submitted, Open, Assigned | Rejected | Authorised user, reason required |
 
-- [ ] **3.1** `P0` Implement the state machine, with locking so two mentors cannot claim the same ticket
-- [ ] **3.2** `P0` Human-readable ticket number from a database sequence, such as `EB-000123`
-- [ ] **3.3** `P0` Activity timeline recording every change with actor, old value and new value
-- [ ] **3.4** `P0` Priorities low, normal, high and urgent, following D18. Categories and tags
+Draft transitions are built in slice 3.2. Routing, assign, accept, decline and reassign are built in slice 3.4. All others are built here.
 
-### 3B. Creating an escalation (§7.6, §10.2)
+- [ ] **Interface:** buttons shown only for allowed actions: request information, resume, close, reopen, cancel and reject. Status badges use text as well as colour. Activity timeline on the ticket page
+- [ ] **Backend:** the transitions built in this slice, with permission, reason and locking rules, and an event for each change with actor, old value and new value. Until slice 3.4 adds routing, submitted tickets go to the open queue
+- [ ] **Done when:** a ticket can be sent back for information, answered, resolved, closed, reopened, cancelled and rejected in the browser, any other change is refused, and two simultaneous claims give one success and one clear conflict message
 
-- [ ] **3.5** `P0` "Ask a senior employee" is available from any answer, any conversation and directly, whatever the AI's confidence
-- [ ] **3.6** `P0` Escalation is offered after insufficient evidence, a not-helpful rating, an inaccuracy report, high risk, repeated unresolved attempts or an AI outage
-- [ ] **3.7** `P0` Form with every field in §7.6: editable pre-filled title, description, category, priority, related conversation, selected messages, steps tried, expected outcome, attachments, and preferred mentor or team
-- [ ] **3.8** `P0` Consent note with a preview of exactly what will be shared, stored as a snapshot (D14)
-- [ ] **3.9** `P0` Save as draft, edit, submit and cancel
-- [ ] **3.10** `P0` Attachments with file validation, private storage and access-checked downloads
-- [ ] **3.11** `P0` Basic routing by preferred mentor, category, team, expertise and availability. No match leaves the ticket in the authorised queue
+### Slice 3.2: Full escalation form `P0` (§7.6, §10.2)
 
-### 3C. Working a ticket (§7.6, §7.7)
+- [ ] **Interface:** all §7.6 fields except attachments, which follow in slice 3.3: title, description, category, priority, tags, related conversation, selected messages, steps tried, expected outcome, and preferred mentor or team. Preview of exactly what will be shared. Save as draft, edit, submit and cancel. Available from any answer, any conversation or directly, whatever the AI's confidence
+- [ ] **Backend:** snapshot of only the chosen messages (D14). Mentor profiles for the two demo mentors, each with different expertise. Urgent priority needs a reason, sorts first and shows "Not a guaranteed immediate response" (D18)
+- [ ] **AI:** the category found in slice 2.6 is suggested, and the junior can change it
+- [ ] **Done when:** the mentor sees exactly the previewed messages and nothing else from the conversation
 
-- [ ] **3.12** `P0` Mentor dashboard: counts by status and priority, assigned tickets, and unassigned tickets the mentor may take
-- [ ] **3.13** `P0` Queue filters for category, priority, age and status, with sorting
-- [ ] **3.14** `P0` Mentor ticket detail: shared context, AI response and its sources
-- [ ] **3.15** `P0` Claim, accept, decline with reason, assign, and reassign when authorised
-- [ ] **3.16** `P0` Public replies from both sides, with Markdown and code blocks
-- [ ] **3.17** `P0` Internal notes, filtered out in the backend query so they never reach a junior
-- [ ] **3.18** `P0` Request more information
-- [ ] **3.19** `P0` Resolve with summary, close, and reopen with reason
-- [ ] **3.20** `P0` Junior ticket list and detail: status, replies, timeline and link to the original conversation
-- [ ] **3.21** `P0` Conversation shows escalation status, ticket link, status messages and the final mentor resolution (D13)
-- [ ] **3.22** `P1` Ticket search by number, title and description within permitted tickets
-- [ ] **3.23** `P1` Mentor workload and response-time summary, using only their own tickets
+### Slice 3.3: Attachments `P0` (§7.6, §14)
 
-### 3D. Human review of AI answers (§7.8)
+- [ ] **Interface:** add files to a ticket or reply, and download them
+- [ ] **Backend:** the same file checks as documents (D19), private storage, and access checks on every download
+- [ ] **Done when:** both people on the ticket can open the file, and anyone else is refused
 
-- [ ] **3.24** `P0` Review panel showing the AI answer and its sources beside the mentor's resolution
-- [ ] **3.25** `P0` Record a verdict (D1), corrected answer, explanation of what was wrong or missing, and suitability for reuse
-- [ ] **3.26** `P0` Reviews are separate records. The original AI answer is never changed
-- [ ] **3.27** `P0` Labels: AI-generated, Human-reviewed, Human-corrected, Knowledge-base approved. Each is derived from stored records
+### Slice 3.4: The right mentor gets the ticket `P0` (§7.6, §7.7, §10.2)
 
-### 3E. Notifications (§7.12)
+- [ ] **Interface:** accept, or decline with a reason. Assign and reassign for authorised users. The ticket shows why it was routed to this mentor
+- [ ] **Backend:** routing by preferred mentor, category, team, expertise and availability. No match leaves the ticket in the authorised queue
+- [ ] **AI:** the category suggested by the AI and confirmed by the junior is used for routing. Routing itself is rule-based, never decided by the model
+- [ ] **Done when:** a database question reaches the database mentor, a declined ticket returns to the queue, and a question with no match waits in the queue
 
-- [ ] **3.28** `P0` Notification service covering assignment, mentor reply, information request, status change, resolution and reopening. Juniors replying also notifies the mentor
-- [ ] **3.29** `P0` Notification centre and bell: unread count, mark one or all as read, click to open the item. Access is re-checked on opening
-- [ ] **3.30** `P0` Polling for new notifications and ticket updates
-- [ ] **3.31** `P1` Notification preferences by type
-- [ ] **3.32** `P0` Dashboard panels: open tickets and status, recent mentor feedback, and notifications
+### Slice 3.5: Mentor queue `P0` (§7.7, §7.13)
+
+- [ ] **Interface:** counts by status and priority, with filters for category, priority, age and status, and sorting. Juniors get the same filters on their own tickets. `P1` Ticket search by number, title and description. `P1` Own workload and response-time summary
+- [ ] **Backend:** lists, counts and search limited to tickets the user may see. First response time recorded
+- [ ] **Done when:** a mentor can find the oldest urgent ticket using the filters, and counts never include hidden tickets
+
+### Slice 3.6: Ticket discussion and private notes `P0` (§7.6, §7.7)
+
+- [ ] **Interface:** replies with Markdown and code blocks. Clearly separate internal notes for mentors. The chat shows the ticket's status, a link to it, and the mentor's final resolution (D13). AI, human mentor and system messages look clearly different. The junior's ticket page links back to the original conversation
+- [ ] **Backend:** internal notes are excluded in the database query for juniors. Status and resolution messages are added to the linked conversation
+- [ ] **AI:** mentor messages in the chat are marked as human and never presented as AI output
+- [ ] **Done when:** the junior sees the resolution in the original chat, and the raw API response contains no internal note or any sign that one exists
+
+### Slice 3.7: Human review of AI answers `P0` (§7.8)
+
+- [ ] **Interface:** review panel with the AI answer and sources beside the mentor's resolution. Verdict, corrected answer, what was missing or wrong, and suitable for reuse. Labels for AI-generated, Human-reviewed and Human-corrected. The Knowledge-base approved label arrives in slice 4.1
+- [ ] **Backend:** reviews stored as separate records with the five verdicts (D1). Labels are calculated from those records
+- [ ] **AI:** the original answer is never changed. The assistant never claims a human review unless a record exists
+- [ ] **Done when:** a mentor marks an answer partially correct with a correction, and the junior sees both the original and the human correction
+
+### Slice 3.8: Notifications `P0` (§7.12)
+
+- [ ] **Interface:** bell with unread count, notification centre, mark one or all as read, and click to open the item. `P1` Preferences by type
+- [ ] **Backend:** notifications for assignment, replies from either side, information requests, status changes, resolution and reopening. Urgent tickets notify all eligible mentors. Polling for notifications and ticket updates. Access is checked again when an item is opened
+- [ ] **Done when:** the junior is notified of a reply and a resolution without refreshing, and the mentor is notified of an assignment
+
+### Slice 3.9: Complete dashboards `P0` (§7.3, §7.7)
+
+- [ ] **Interface:** junior dashboard with welcome, role and team information, "Ask ExpertBridge", recent conversations, open tickets and status, recent mentor feedback, notifications and quick links. Full mentor dashboard. Panels for later features are added with those features
+- [ ] **Backend:** one dashboard endpoint returning only the signed-in user's permitted data
+- [ ] **Done when:** every number and item comes from the database, and every panel has a helpful empty state
 
 ### Verify Phase 3
 
 - [ ] **Journeys B and E** pass in Playwright. The article-approval part of E is added in Phase 4
-- [ ] Every allowed transition succeeds, and every other transition is rejected
-- [ ] Two simultaneous claims give one success and one clear conflict message
-- [ ] The raw API response for a junior contains no internal note or any sign that one exists
-- [ ] A mentor sees the selected messages only, and cannot open the conversation
-- [ ] A ticket can be created while the AI provider is down
+- [ ] A mentor cannot open the junior's conversation
+- [ ] A ticket can be created and resolved while the AI provider is down
+- [ ] Unit tests cover every ticket transition and routing rule
 
 ---
 
 ## 9. Core workflow gate
 
-**No Phase 4 to 7 work begins until all of this passes** in one continuous run on a freshly seeded system, using the real AI provider:
+Phase 1 proved that the workflow runs. This gate proves that it is complete. **No Phase 4 to 7 work begins until all of this passes** in one continuous run on a freshly seeded system, using the real AI provider:
 
 - [ ] 1. Admin uploads and approves a document, and it is indexed
 - [ ] 2. Junior asks a covered question and gets an answer with a valid citation
 - [ ] 3. Junior asks an uncovered question and is told evidence is insufficient
 - [ ] 4. Junior escalates, choosing which messages to share
-- [ ] 5. Mentor is notified, claims the ticket, and sees only the shared context
+- [ ] 5. Mentor is notified of the routed ticket, accepts it, and sees only the shared context. A ticket with no match is claimed from the queue
 - [ ] 6. Mentor adds an internal note and a public reply. Junior sees only the reply
 - [ ] 7. Mentor requests information, junior responds, and the status changes correctly
 - [ ] 8. Mentor marks the AI answer partially correct or incorrect and records the correction
 - [ ] 9. Mentor resolves the ticket, and the junior is notified and sees the resolution
 - [ ] 10. A second junior cannot open the conversation, ticket or attachment by direct URL or API call
-- [ ] 11. All automated tests pass, and every P0 task in Phases 1 to 3 is ticked
-- [ ] 12. The user has reviewed the running workflow and agreed to continue
+- [ ] 11. All automated tests pass, and every P0 item in Phases 1 to 3 is ticked
+- [ ] 12. The user and the reviewer have seen the running workflow and agreed to continue
 
 ---
 
-## 10. Phase 4: Knowledge lifecycle
+## 10. Phase 4: Reusable knowledge
 
-**Goal:** verified resolutions become reusable knowledge, but only after human approval.
+**Goal:** a mentor's resolution becomes knowledge the AI can use, but only after a human reviewer approves it.
 
-- [ ] **4.1** `P1` Propose an article from a resolved ticket, pre-filled from the resolution and correction. The author is reminded to remove personal and confidential details
-- [ ] **4.2** `P1` Article editor with all §7.9 fields: title, summary, Markdown body with preview, category and tags, author and owner, source ticket, related documents, and access scope
-- [ ] **4.3** `P1` Draft, submit, approve, reject and request changes, with review comments
-- [ ] **4.4** `P1` Only authorised reviewers can approve, and never their own article (D16)
-- [ ] **4.5** `P1` Version history with change summaries. The approved version stays live during review of a new one (D10)
-- [ ] **4.6** `P1` Reviewer queue and dashboard, including AI answer feedback and reported answers
-- [ ] **4.7** `P1` Approval triggers indexing. Only approved, active and accessible articles can be retrieved by the AI
-- [ ] **4.8** `P1` Archive and restore. Archiving stops retrieval immediately
-- [ ] **4.9** `P1` Knowledge base: search, filters, category browsing, article detail, related articles, approval date and reviewer
-- [ ] **4.10** `P1` Helpful or not helpful feedback, and flag content as outdated or incorrect
-- [ ] **4.11** `P1` Links to source tickets appear only for users allowed to view the ticket
-- [ ] **4.12** `P1` Article citations open the article and carry the "Knowledge-base approved" label
-- [ ] **4.13** `P1` Notify authors of review outcomes and reviewers of new submissions
-- [ ] **4.14** `P1` Count article views and citations for later analytics
-- [ ] **4.15** `P1` Seed several approved articles, one pending and one draft
+### Slice 4.1: From resolution to AI answer `P1` (§7.8, §7.9, §10.2)
+
+A simple version of the whole knowledge loop comes first. The other slices extend it.
+
+- [ ] **Interface:** "Propose article" on a resolved ticket, pre-filled from the resolution and correction, with a reminder to remove personal and confidential details. Basic editor, review page with approve and reject, and article page
+- [ ] **Backend:** articles with draft, pending review, approved and rejected statuses. Only authorised reviewers approve, and never their own article (D16)
+- [ ] **AI:** approval triggers indexing. Only approved, active and accessible articles are retrieved. Citations open the article and carry the "Knowledge-base approved" label
+- [ ] **Done when:** a resolved ticket becomes an approved article and the AI cites it for a related question, while an unapproved one is never used
+
+### Slice 4.2: Full article editor `P1` (§7.9)
+
+- [ ] **Interface:** title, summary, Markdown body with preview, category and tags, author and owner, source ticket, related documents and access scope. Authorised users can also start an article without a ticket
+- [ ] **Backend:** validation of every field, and scope rules for organisation, team and restricted group. The source ticket link appears only to people allowed to open that ticket
+- [ ] **AI:** article scope and category are applied as retrieval filters
+- [ ] **Done when:** a team-only article is never used in an AI answer for, or opened by, someone in another team
+
+### Slice 4.3: Full review workflow `P1` (§5.3, §7.9, §7.12)
+
+- [ ] **Interface:** reviewer queue, request changes, and review comments shown to the author
+- [ ] **Backend:** request changes returns the article to draft (D4). Authors are notified of outcomes, and reviewers of new submissions
+- [ ] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
+
+### Slice 4.4: Article versions `P1` (§7.9)
+
+- [ ] **Interface:** version history with change summaries
+- [ ] **Backend:** each version is reviewed separately. The approved version stays live until a newer one is approved (D10)
+- [ ] **AI:** the index switches to the new version only on approval
+- [ ] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
+
+### Slice 4.5: Browse and search the knowledge base `P1` (§7.3, §7.9, §7.13)
+
+- [ ] **Interface:** search, filters, category browsing, article detail with approval date and reviewer, related articles, and a quick link on the junior dashboard
+- [ ] **Backend:** search, counts and suggestions include only accessible, approved articles
+- [ ] **Demo data:** several approved articles, one pending and one draft
+- [ ] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
+
+### Slice 4.6: Keep articles accurate `P1` (§7.9, §7.15)
+
+- [ ] **Interface:** helpful or not helpful, flag as outdated or incorrect, and archive and restore
+- [ ] **Backend:** feedback, flags, and view and citation counts for later analytics
+- [ ] **AI:** archived articles stop being retrieved immediately, and restored ones return
+- [ ] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
+
+### Slice 4.7: Reviewers check reported AI answers `P1` (§5.3, §7.8, §14)
+
+- [ ] **Interface:** reviewer dashboard with AI rating totals, reported answers and articles awaiting review
+- [ ] **Backend:** reviewers see only the reported question and answer (D15), and can record a review and close the report
+- [ ] **AI:** useful reported cases can be added to the evaluation set by hand, after removing private details
+- [ ] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
 
 ### Verify Phase 4
 
 - [ ] **Journey C** passes, and the reviewer part of **Journey E** is added
 - [ ] Draft, pending, rejected and archived articles never appear in employee search or AI answers
-- [ ] A team-only article is invisible to other teams in search, counts and AI answers
-- [ ] Editing an approved article leaves the approved version live until the edit is approved
+- [ ] The core workflow still passes its automated tests
 
 ---
 
-## 11. Phase 5: Learning and mentor discovery
+## 11. Phase 5: Learning, profiles and mentor discovery
 
 **Goal:** a junior finds a skill gap, closes it through a module, and sees the progress.
 
-### 5A. Skills and learning (§7.11)
+### Slice 5.1: From skill gap to progress `P1` (§7.11)
 
-- [ ] **5.1** `P1` Skill catalogue, including Git, SQL, APIs, debugging, testing and security basics, with configurable target levels
-- [ ] **5.2** `P1` Self-assessment by skill, editable at any time with history kept. Mark a skill as a learning goal
-- [ ] **5.3** `P1` Module management: title, description, skill, level, estimated duration, ordered lessons, optional quiz, draft and published status
-- [ ] **5.4** `P1` Learning catalogue with search and filters, module page and lesson reader
-- [ ] **5.5** `P1` Self-enrolment and assignment by mentor or admin
-- [ ] **5.6** `P1` Lesson completion tracking and automatic module completion
-- [ ] **5.7** `P1` Quizzes scored by the server. Correct answers and explanations are sent only after submission. Scores and attempt history are kept
-- [ ] **5.8** `P1` Rule-based skill gaps: compare self-assessment and quiz results with the target level
-- [ ] **5.9** `P1` Recommendations from gaps, quiz results, interests, goals and mentor feedback. Each states why it was recommended
-- [ ] **5.10** `P1` Mentors can recommend a module to a junior they support
-- [ ] **5.11** `P1` Progress dashboard with change over time. Mentors see it only if the junior chooses to share it
-- [ ] **5.12** `P1` Private chat content is not used to infer skills. The interface states that scores are not used for employment decisions
-- [ ] **5.13** `P1` Optional before and after confidence check for a module, off by default
-- [ ] **5.14** `P1` Seed modules with lessons and quizzes: Git basics, SQL fundamentals, API debugging and unit testing
-- [ ] **5.15** `P1` Junior dashboard panels: assigned modules, recommended resources and progress summary. Module assignments send a notification
+As in Phases 1 and 4, a simple version of the whole loop comes first.
 
-### 5B. Mentor discovery (§7.10)
+- [ ] **Interface:** rate your own skills, see a recommended module with the reason, enrol, read lessons, take a quiz, and see the result on a progress page. The recommendation also appears on the dashboard
+- [ ] **Backend:** skill catalogue (including Git, SQL, APIs, debugging, testing and security basics) with configurable target levels, enrolment, lesson completion, automatic module completion and server-side quiz scoring
+- [ ] **Recommendation rules:** compare the self-assessment and quiz result with the target level, and recommend the module mapped to that skill. Rules only, not an opaque model, as §7.11 requires
+- [ ] **Demo data:** one complete module, Git basics
+- [ ] **Done when:** a junior rates Git low, is recommended Git basics with an explanation, completes it, and sees progress change
 
-- [ ] **5.16** `P1` Mentor directory and profiles: name, role, team, expertise and availability. Only permitted fields are shown
-- [ ] **5.17** `P1` Search by skill, category and team
-- [ ] **5.18** `P1` Mentor settings: bio, expertise, availability status, working hours and whether they accept requests
-- [ ] **5.19** `P1` Junior requests a mentor. Mentor accepts or declines with a reason. Acceptance creates the mentor relationship and sends notifications
+### Slice 5.2: Profile and settings `P1` (§7.1)
+
+- [ ] **Interface:** view and edit name, email, optional avatar, job title, experience level, skills and onboarding date. Role, department and team are shown but cannot be edited by the user
+- [ ] **Backend:** validated updates to permitted fields only
+- [ ] **Done when:** changes are saved and shown across the application, and an attempt to change one's own role is refused
+
+### Slice 5.3: First-login onboarding `P1` (§7.2)
+
+- [ ] **Interface:** confirm role, team, job title and experience, choose interests and skills to develop, and see the assigned mentor. Explain how AI help and escalation work, that AI can be wrong, and that sensitive or high-risk issues should be escalated. Optional fields can be skipped
+- [ ] **Backend:** onboarding status, interests and mentor assignments
+- [ ] **Recommendation rules:** chosen interests and skills feed the first recommendations
+- [ ] **Done when:** a new junior who chooses Git completes onboarding once and arrives at a dashboard that already recommends Git basics
+
+### Slice 5.4: Learning catalogue and module management `P1` (§7.11, §7.13, §7.14)
+
+- [ ] **Interface:** catalogue with search and filters, lesson reader, and management screens for skills, modules, ordered lessons and quizzes
+- [ ] **Backend:** title, description, skill, level, estimated duration, and draft and published status, for authorised editors only
+- [ ] **Demo data:** SQL fundamentals, API debugging and unit testing modules
+- [ ] **Done when:** an admin creates and publishes a module, and a junior finds and completes it
+
+### Slice 5.5: Quizzes and attempts `P1` (§7.11)
+
+- [ ] **Interface:** results with correct answers and explanations, and attempt history
+- [ ] **Backend:** scores and attempts kept. Answers and explanations are sent only after submission
+- [ ] **Done when:** a second attempt is recorded beside the first, and answers cannot be found in the API response before submission
+
+### Slice 5.6: Better recommendations and assignments `P1` (§7.3, §7.11, §7.12)
+
+- [ ] **Interface:** learning goals, editable self-assessment with history, and a reason on every recommendation. Mentors recommend or assign modules, and admins assign them. Dashboard panels for assigned modules and progress, beside the recommendations from slice 5.1
+- [ ] **Backend:** assignment and recommendation records, with notifications. Mentors can act only for juniors they support
+- [ ] **Recommendation rules:** use gaps, quiz results, interests, goals and mentor feedback. Private chats are never used to judge skills. The page states that scores are not used for employment decisions
+- [ ] **Done when:** changing a self-assessment or goal visibly changes the recommendations and their reasons
+
+### Slice 5.7: Progress over time and sharing `P1` (§4.2, §5.2, §7.11)
+
+- [ ] **Interface:** progress history, and a choice to share progress with a mentor. Optional before and after confidence checks for modules and resolved tickets, off by default (D19)
+- [ ] **Backend:** sharing consent that can be withdrawn, checked on every request
+- [ ] **Done when:** a mentor sees a junior's progress only while it is shared, and other juniors never do
+
+### Slice 5.8: Find and request a mentor `P1` (§7.3, §7.10)
+
+- [ ] **Interface:** mentor directory and profiles with name, role, team, expertise and availability, and search by skill, category and team. Mentors edit their bio, expertise, availability, working hours and whether they accept requests. Juniors request a mentor, and mentors accept or decline with a reason. Quick link on the junior dashboard
+- [ ] **Backend:** only permitted fields are returned. Acceptance creates the mentor relationship and sends notifications
+- [ ] **Done when:** a junior finds a SQL mentor, sends a request, and sees the accepted mentor on the dashboard
 
 Session scheduling is P2 and is in Phase 7.
 
@@ -459,88 +637,134 @@ Session scheduling is P2 and is in Phase 7.
 
 - [ ] **Journey D** passes in Playwright
 - [ ] Recommendation and quiz-scoring rules have unit tests, including the explanations
-- [ ] Quiz answers cannot be found in the API response before submission
-- [ ] One junior cannot view another's learning records. A mentor cannot without sharing
+- [ ] One junior cannot view another's learning records
+- [ ] The core workflow still passes its automated tests
 
 ---
 
-## 12. Phase 6: Admin, analytics and hardening
+## 12. Phase 6: Administration, analytics and release
 
 **Goal:** the platform is manageable, measurable, secure and ready to demonstrate.
 
-### 6A. Administration (§7.14)
+### Slice 6.1: Bring in and manage people `P1` (§7.1, §7.14)
 
-- [ ] **6.1** `P1` Users: list, search, filter, create, invite, edit and deactivate. The last active admin cannot be removed
-- [ ] **6.2** `P1` Role assignment, with audit entries
-- [ ] **6.3** `P1` Department and team management, mentor assignments and expertise tags
-- [ ] **6.4** `P1` Category and tag management. Deactivating a category keeps existing records intact
-- [ ] **6.5** `P1` Escalation settings: categories, default priority, routing rules and the unresolved-attempts limit
-- [ ] **6.6** `P1` Admin screens for skills and learning modules
-- [ ] **6.7** `P1` Important system announcements, shown on dashboards and as notifications
-- [ ] **6.8** `P1` AI, RAG and ingestion health page with failed documents
-- [ ] **6.9** `P1` Read-only system configuration page that shows whether secrets are set, never their values
-- [ ] **6.10** `P1` Retention and access policy settings, and a scheduled deletion or anonymisation job
-- [ ] **6.11** `P1` Searchable audit log viewer covering role changes, document access and changes, article approvals and ticket state changes
+- [ ] **Interface:** user list with search and filters, create, invite, edit and deactivate. Invitation acceptance page, and registration page if enabled
+- [ ] **Backend:** single-use, expiring invitations (D22). Optional self-registration, limited to the junior role. Deactivation ends all sessions. The last active admin cannot be removed
+- [ ] **Done when:** an invited person sets a password, completes onboarding and asks the AI a question. After deactivation, their next request is refused
 
-### 6B. Analytics (§4.2, §7.15)
+### Slice 6.2: Reset a password `P1` (§7.1)
 
-- [ ] **6.12** `P1` **Junior:** own open and resolved tickets, learning progress and feedback history
-- [ ] **6.13** `P1` **Mentor:** assigned tickets by status, average first-response and resolution times, mentorship activity and common categories
-- [ ] **6.14** `P1` **Admin and team lead:** query volume, escalation rate, AI feedback trends, unresolved ticket count and age, article usage and feedback, module completion, ingestion status and errors. Team leads see only their team's aggregates
-- [ ] **6.15** `P1` All eight §4.2 success measures, with definitions in `docs/`:
+- [ ] **Interface:** forgot and reset password pages, and an admin action on the user list that issues a single-use reset link (D22)
+- [ ] **Backend:** hashed, expiring, single-use tokens, with the same response whether or not the email exists. Until email exists, a valid request notifies admins in the application, and issuing a link is audited
+- [ ] **Done when:** a user resets a password and old sessions and tokens stop working
+
+### Slice 6.3: Roles, teams and mentors `P1` (§5.4, §7.12, §7.14)
+
+- [ ] **Interface:** role assignment, department and team management, mentor assignments and expertise tags
+- [ ] **Backend:** explicit role changes with audit records, and a notification for a new mentor assignment
+- [ ] **AI:** moving a user to another team changes what the AI can retrieve for them at once
+- [ ] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
+
+### Slice 6.4: Categories and escalation settings `P1` (§5.3, §5.4, §7.14)
+
+- [ ] **Interface:** manage categories, tags, default priority, routing rules and the unresolved-attempts limit
+- [ ] **Backend:** settings replace the built-in values used since Phases 2 and 3. Team leads can assign mentors and categories if permitted. Deactivating a category keeps existing records intact
+- [ ] **AI:** question classification and escalation triggers use the updated categories and limit
+- [ ] **Done when:** a new category and routing rule sends the next matching ticket to the chosen mentor
+
+### Slice 6.5: Announcements `P1` (§7.3, §7.12)
+
+- [ ] **Interface:** create announcements, shown on dashboards and as notifications
+- [ ] **Backend:** announcement records with start and end dates
+- [ ] **Done when:** an admin's announcement reaches every role
+
+### Slice 6.6: Audit log and system information `P1` (§7.14, §14)
+
+- [ ] **Interface:** searchable audit log for role changes, document access and changes, article approvals and ticket state changes. Read-only configuration page
+- [ ] **Backend:** the configuration page shows whether a secret is set, never its value. Audit entries hold no message text
+- [ ] **AI:** the page shows the active provider, model and prompt version
+- [ ] **Done when:** an admin can trace who approved a document and when
+
+### Slice 6.7: Privacy and retention `P1` (§5.4, §14)
+
+- [ ] **Interface:** retention and access policy settings
+- [ ] **Backend:** scheduled deletion or anonymisation. Admin access to private content is off by default, and audited when policy allows it (D17)
+- [ ] **AI:** deleting a document or article also removes its chunks and vectors. Conversations are not used to train models
+- [ ] **Done when:** expired records are removed by the job, and an admin cannot open a private conversation under the default policy
+
+### Slice 6.8: Personal and mentor analytics `P1` (§7.15)
+
+- [ ] **Interface:** juniors see their own open and resolved tickets, learning progress and feedback history. Mentors see assigned tickets by status, average first-response and resolution times, mentorship activity and common categories
+- [ ] **Backend:** figures calculated from stored records and limited to the signed-in user
+- [ ] **Done when:** a junior and a mentor each open their own analytics page, and the figures match known demo data
+
+### Slice 6.9: Organisation analytics `P1` (§4.2, §5.3, §7.15)
+
+- [ ] **Interface:** charts for query volume, escalation rate, AI feedback trends, unresolved ticket count and age, article usage and feedback, module completion, and ingestion status and errors
+- [ ] **Backend:** team leads see only their team's totals. Small groups are hidden. No ranking of employees and no individual productivity score. Definitions are documented in `docs/`
+- [ ] **AI:** helpfulness, verdicts and reports shown by model and prompt version
+- [ ] **Done when:** an admin sees all eight §4.2 measures, a team lead sees only their own team's, and each is calculated as defined here:
 
 | Measure | Calculation |
 |---|---|
 | Resolved without escalation | Conversations with at least one answer, no linked ticket, and no negative rating or report ÷ all conversations with an answer |
 | Rated helpful | Helpful ratings ÷ all ratings, shown with the share of answers rated |
-| Escalations answered | Tickets with a public mentor reply ÷ submitted tickets |
+| Escalations answered | Number of tickets with a public mentor reply, and that number ÷ submitted tickets |
 | Time to first response | Median time from submission to first public mentor reply |
 | Reopen rate | Tickets reopened at least once ÷ tickets resolved |
 | Verified articles | Approved articles created in the period |
 | Learning results | Module completion rate and average quiz score |
 | Confidence change | Average before and after difference, only where collected |
 
-- [ ] **6.16** `P1` Small groups are suppressed. There is no ranking of employees or individual productivity score
+### Slice 6.10: Search everything `P1` (§7.13)
 
-### 6C. Cross-module search (§7.13)
+- [ ] **Interface:** one search box for articles, own conversations, permitted tickets, modules and mentors
+- [ ] **Backend:** results, counts and suggestions all respect access rules
+- [ ] **Done when:** two users searching the same word each see only what they may open
 
-- [ ] **6.17** `P1` Global search over articles, own conversations, permitted tickets, modules and mentors. Results, counts and suggestions all respect access rules
+### Slice 6.11: Security and failure hardening `P0` (§8, §14, §15, §16)
 
-### 6D. Hardening and delivery (§14, §15, §16, §21)
+- [ ] **Interface:** `P1` accessibility and responsive review of every screen
+- [ ] **Backend:** security review against every item in §14, with findings and fixes recorded. A test fails if any endpoint has no permission test
+- [ ] **AI:** repeat the evaluation, data-leak and injection tests on the final configuration
+- [ ] **Failure tests:** AI timeout, embedding failure, vector store down, parsing failure, bad upload, duplicate, permission denied, expired session, assignment conflict, network interruption and rate limit
+- [ ] **Done when:** every check passes. Anything outside §22 that cannot be fixed is recorded as a known limitation
 
-- [ ] **6.18** `P0` Security review against every item in §14, with findings and fixes recorded
-- [ ] **6.19** `P0` Permission test for every protected endpoint, including a test that fails if a new endpoint has none
-- [ ] **6.20** `P0` Failure tests for every case in §15: AI timeout, embedding failure, vector store down, parsing failure, bad upload, duplicate, permission denied, expired session, assignment conflict, network interruption and rate limit
-- [ ] **6.21** `P1` Accessibility and responsive review of every screen
-- [ ] **6.22** `P0` Full Playwright run of Journeys A to E
-- [ ] **6.23** `P1` S3-compatible storage with short-lived signed links
-- [ ] **6.24** `P1` Production Compose file and deployment notes: HTTPS, secrets, backups and migrations, kept separate from local setup
-- [ ] **6.25** `P0` README with every item listed in §21
-- [ ] **6.26** `P0` Complete architecture, API, limitations and status documents
-- [ ] **6.27** `P0` Demo script covering all 16 steps in §20, rehearsed on a freshly seeded system
-- [ ] **6.28** `P0` Final summary as required by §23 rule 20: features, commands, demo accounts, test results, required variables and limitations
+### Slice 6.12: Deployment `P1` (§9.4, §14, §21)
+
+- [ ] **Infrastructure:** production Compose file with HTTPS, secrets, backups and migrations, kept separate from local setup. S3-compatible storage with short-lived signed links
+- [ ] **AI:** deployment notes cover how the server reaches the local model, and how to switch to Gemini
+- [ ] **Done when:** the full workflow runs from the production setup on a clean machine
+
+### Slice 6.13: Documentation and demonstration `P0` (§20, §21, §23)
+
+- [ ] README with every item listed in §21
+- [ ] Complete architecture, API, limitations and status documents
+- [ ] Demo script covering all 16 steps in §20, rehearsed on a freshly seeded system
+- [ ] Final summary as required by §23 rule 20: features, commands, demo accounts, test results, required variables and limitations
+- [ ] **Done when:** someone who did not build the project can start it from the README and follow the demo script
 
 ### Verify Phase 6
 
 - [ ] Every item in the [definition of done](#19-definition-of-done) passes
+- [ ] Journeys A to E pass in one full Playwright run
 - [ ] The 16-step demonstration runs without workarounds
-- [ ] Someone who did not build the project can start it from the README
 - [ ] A secret scan of the repository and its Git history is clean
 
 ---
 
-## 13. Phase 7: P2 extensions
+## 13. Phase 7: Optional extensions
 
-Build one at a time after Phase 6, in this order unless priorities change. Anything not built stays hidden in the interface and is recorded as deferred.
+Build one at a time after Phase 6, in this order unless priorities change. Each is still a full slice through every layer it needs, so write its "Done when" line before starting it. Anything not built stays hidden in the interface and is recorded as deferred.
 
-- [ ] **7.1** `P2` **Mentoring sessions** (§7.10): request with topic, preferred times and notes; accept, propose another time or decline; time zones; notifications; upcoming and past sessions
-- [ ] **7.2** `P2` **Live updates:** WebSocket or SSE for tickets and notifications, with polling as fallback
-- [ ] **7.3** `P2` **Reranking:** cross-encoder behind the `Reranker` interface, kept only if evaluation results improve
-- [ ] **7.4** `P2` **Advanced routing:** workload balancing, working hours and automatic reassignment suggestions
-- [ ] **7.5** `P2` **Advanced recommendations:** learning paths and prerequisites, still rule-based and explained
-- [ ] **7.6** `P2` **Multilingual support:** multilingual embeddings, answer language and interface translation
-- [ ] **7.7** `P2` **Email notifications:** password resets, invitations and selected events
-- [ ] **7.8** `P2` **Calendar integration:** after mentoring sessions, and only if credentials are available
+- [ ] **Slice 7.1** `P2` **Mentoring sessions** (§7.10): request with topic, preferred times and notes; accept, propose another time or decline; time zones; notifications; upcoming and past sessions
+- [ ] **Slice 7.2** `P2` **Live updates:** WebSocket or SSE for tickets and notifications, with polling as fallback
+- [ ] **Slice 7.3** `P2` **Reranking:** cross-encoder behind the `Reranker` interface, kept only if evaluation results improve
+- [ ] **Slice 7.4** `P2` **Advanced routing:** workload balancing, working hours and automatic reassignment suggestions
+- [ ] **Slice 7.5** `P2` **Advanced recommendations:** learning paths and prerequisites, still rule-based and explained
+- [ ] **Slice 7.6** `P2` **Multilingual support:** multilingual embeddings, answer language and interface translation
+- [ ] **Slice 7.7** `P2` **Email notifications:** password resets, invitations and selected events
+- [ ] **Slice 7.8** `P2` **Calendar integration:** after mentoring sessions, and only if credentials are available
 
 **Out of scope (§4.3), not to be built:** automatic code changes or deployments, autonomous access to private repositories, hiring, firing, promotion or pay decisions, emotion, personality or productivity surveillance, employee ranking, publishing unreviewed AI content, and broad corporate integrations.
 
@@ -548,36 +772,40 @@ Build one at a time after Phase 6, in this order unless priorities change. Anyth
 
 ## 14. Database tables by phase
 
-Tables marked **+** are additions to §11, explained in section 3.
+Each table is created by a migration in the slice that first uses it, never ahead of time. Tables marked **+** are additions to §11, explained in section 3 or in the slice that first uses them.
 
 | Phase | Tables |
 |---|---|
-| 1 | `users`, `roles`, `user_roles`, `departments`, `teams`, `mentor_profiles`, `mentor_assignments`, `categories`, `skills`, `user_skills`, `audit_logs`, **+**`user_sessions`, **+**`password_reset_tokens`, **+**`user_invitations`, **+**`user_interests`, **+**`system_settings` |
-| 2 | `conversations`, `messages`, `message_sources`, `message_feedback`, `knowledge_sources`, `knowledge_chunks`, **+**`message_reports`, **+**`knowledge_access_grants` |
-| 3 | `tickets`, `ticket_messages`, `ticket_attachments`, `ticket_events`, `ai_answer_reviews`, `notifications`, `notification_preferences`, **+**`tags`, **+**`ticket_tags`, **+**`routing_rules` |
+| 1 | `users`, `roles`, `user_roles`, `audit_logs`, `conversations`, `messages`, `message_sources`, `knowledge_sources`, `knowledge_chunks`, `tickets`, `ticket_messages`, **+**`user_sessions` |
+| 2 | `departments`, `teams`, `categories`, `message_feedback`, **+**`message_reports`, **+**`knowledge_access_grants` |
+| 3 | `mentor_profiles`, `ticket_attachments`, `ticket_events`, `ai_answer_reviews`, `notifications`, `notification_preferences`, **+**`tags`, **+**`ticket_tags` |
 | 4 | `knowledge_articles`, `knowledge_article_versions`, `knowledge_article_reviews`, `knowledge_article_feedback`, **+**`article_tags`, **+**`article_related_sources`, **+**`article_flags`, **+**`article_usage_events` |
-| 5 | `learning_modules`, `learning_lessons`, `learning_enrollments`, `lesson_progress`, `quiz_questions`, `quiz_attempts`, **+**`skill_assessment_history`, **+**`module_recommendations`, **+**`learning_shares`, **+**`confidence_checks`, **+**`mentor_requests` |
-| 6 | **+**`announcements` |
+| 5 | `skills`, `user_skills`, `learning_modules`, `learning_lessons`, `learning_enrollments`, `lesson_progress`, `quiz_questions`, `quiz_attempts`, `mentor_assignments`, **+**`user_interests`, **+**`skill_assessment_history`, **+**`module_recommendations`, **+**`learning_shares`, **+**`confidence_checks`, **+**`mentor_requests` |
+| 6 | **+**`user_invitations`, **+**`password_reset_tokens`, **+**`system_settings`, **+**`routing_rules`, **+**`announcements` |
 | 7 | `mentoring_sessions` |
+
+Until `system_settings` and `routing_rules` exist, their values come from environment configuration and one rules module, so slice 6.4 replaces them without changing the workflow.
 
 **Additional columns on spec tables**
 
-| Table | Added columns | Reason |
-|---|---|---|
-| `users` | `onboarding_date`, `time_zone` | §7.1, §7.10 |
-| `user_skills` | `is_learning_goal` | §7.11 |
-| `knowledge_sources` | See D7, plus `error_message` | Approval, expiry, versions and clear errors |
-| `knowledge_chunks` | See D9 | Article retrieval |
-| `knowledge_article_versions` | `summary`, `status`, approval details | D10 |
-| `ai_answer_reviews` | `ticket_id`, `suitable_for_reuse` | §7.8 |
-| `tickets` | `preferred_mentor_id`, `preferred_team_id`, `urgent_reason`, `first_response_at` | §7.6, D18, §4.2 |
-| `ticket_attachments` | `checksum`, `ticket_message_id` | Validation, and files on replies |
+| Table | Added columns | Reason | Phase |
+|---|---|---|---|
+| `knowledge_sources` | `approval_status`, `approved_by`, `approved_at`, `error_message` | D7, clear errors | 1 |
+| `knowledge_sources` | `expires_at`, `replaces_source_id` | D7 | 2 |
+| `tickets` | `preferred_mentor_id`, `preferred_team_id`, `urgent_reason`, `first_response_at` | §7.6, D18, §4.2 | 3 |
+| `ticket_attachments` | `checksum`, `ticket_message_id` | Validation, and files on replies | 3 |
+| `ai_answer_reviews` | `ticket_id`, `suitable_for_reuse` | §7.8 | 3 |
+| `knowledge_chunks` | `knowledge_article_id`, `article_version` | D9 | 4 |
+| `knowledge_article_versions` | `summary`, `status`, approval details | D10 | 4 |
+| `knowledge_article_reviews` | `article_version` | D10 | 4 |
+| `users` | `onboarding_date`, `time_zone` | §7.1, §7.10 | 5 |
+| `user_skills` | `is_learning_goal` | §7.11 | 5 |
 
 **Main indexes:** conversations by owner and last update; messages by conversation and time; tickets by status, priority, assignee, creator and category; notifications by recipient and unread state; sources by checksum, status and approval; audit logs by time, actor and entity; full-text indexes for searchable content.
 
 ## 15. API endpoints by phase
 
-All paths are under `/api/v1`. "Owner" means the user the record belongs to.
+All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Knowledge manager" and "learning manager" are permissions, not extra roles. Admins hold both, reviewers are also knowledge managers, and the permission map can give them to other roles. The phase is when the endpoint first works. Later phases may extend it.
 
 ### 15.1 Endpoints required by the spec
 
@@ -585,40 +813,35 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to.
 |---|---|---|
 | 1 | `POST /auth/login` | Public, rate limited |
 | 1 | `POST /auth/logout` | Signed in |
-| 1 | `POST /auth/register` | Public, if enabled |
-| 1 | `POST /auth/forgot-password` | Public, rate limited |
-| 1 | `POST /auth/reset-password` | Valid reset token |
 | 1 | `GET /users/me` | Signed in |
-| 1 | `PATCH /users/me` | Signed in, permitted fields |
-| 1 | `POST /users/me/complete-onboarding` | Signed in |
-| 2 | `GET /conversations` | Owner's records only |
-| 2 | `POST /conversations` | Signed in |
-| 2 | `GET /conversations/{id}` | Owner |
+| 1 | `GET /knowledge/sources` | Knowledge manager |
+| 1 | `POST /knowledge/sources` | Knowledge manager |
+| 1 | `GET /knowledge/sources/{id}` | Knowledge manager. From Phase 2, also readers with access |
+| 1 | `GET /conversations` | Owner's records only |
+| 1 | `POST /conversations` | Signed in |
+| 1 | `GET /conversations/{id}` | Owner |
+| 1 | `GET /conversations/{id}/messages` | Owner |
+| 1 | `POST /conversations/{id}/messages` | Owner, rate limited from Phase 2 |
+| 1 | `GET /tickets` | Own, assigned or permitted queue |
+| 1 | `POST /tickets` | Signed in |
+| 1 | `GET /tickets/{id}` | Creator, assigned or eligible mentor, authorised lead |
+| 1 | `POST /tickets/{id}/claim` | Eligible mentor |
+| 1 | `POST /tickets/{id}/messages` | Creator or assigned mentor |
+| 1 | `POST /tickets/{id}/resolve` | Assigned mentor |
 | 2 | `PATCH /conversations/{id}` | Owner |
 | 2 | `DELETE /conversations/{id}` | Owner, archives |
-| 2 | `GET /conversations/{id}/messages` | Owner |
-| 2 | `POST /conversations/{id}/messages` | Owner, rate limited |
 | 2 | `POST /messages/{id}/feedback` | Conversation owner |
 | 2 | `POST /messages/{id}/report` | Conversation owner |
-| 2 | `GET /knowledge/sources` | Knowledge manager |
-| 2 | `POST /knowledge/sources` | Knowledge manager |
-| 2 | `GET /knowledge/sources/{id}` | Knowledge manager, or reader with access |
 | 2 | `POST /knowledge/sources/{id}/reprocess` | Knowledge manager |
 | 2 | `PATCH /knowledge/sources/{id}` | Knowledge manager |
 | 2 | `DELETE /knowledge/sources/{id}` | Knowledge manager, archives |
 | 2 | `GET /admin/health/ai` | Admin |
 | 2 | `GET /admin/health/ingestion` | Admin |
-| 3 | `POST /messages/{id}/review` | Mentor on a ticket sharing the message, or reviewer if it was reported |
-| 3 | `GET /tickets` | Own, assigned or permitted queue |
-| 3 | `POST /tickets` | Signed in |
-| 3 | `GET /tickets/{id}` | Creator, assigned or eligible mentor, authorised lead |
-| 3 | `PATCH /tickets/{id}` | Creator or mentor, fields limited by role and status |
-| 3 | `POST /tickets/{id}/claim` | Eligible mentor |
+| 3 | `POST /messages/{id}/review` | Mentor on a ticket sharing the message. From Phase 4, also a reviewer if it was reported |
+| 3 | `PATCH /tickets/{id}` | Creator, mentor or, from Phase 6, permitted team lead. Fields limited by role and status |
 | 3 | `POST /tickets/{id}/assign` | Assign permission |
-| 3 | `POST /tickets/{id}/messages` | Creator or assigned mentor |
 | 3 | `POST /tickets/{id}/internal-notes` | Authorised mentor or reviewer |
 | 3 | `POST /tickets/{id}/request-information` | Assigned mentor |
-| 3 | `POST /tickets/{id}/resolve` | Assigned mentor |
 | 3 | `POST /tickets/{id}/close` | Creator or assigned mentor |
 | 3 | `POST /tickets/{id}/reopen` | Creator or assigned mentor |
 | 3 | `POST /tickets/{id}/attachments` | Creator or assigned mentor |
@@ -627,6 +850,7 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to.
 | 3 | `POST /notifications/read-all` | Owner |
 | 3 | `GET /notification-preferences` | Owner |
 | 3 | `PATCH /notification-preferences` | Owner |
+| 3 | `GET /mentors` | Signed in. Basic list for choosing a mentor, with search and filters from Phase 5 |
 | 4 | `GET /knowledge/articles` | Approved and accessible, own drafts, or reviewer |
 | 4 | `POST /knowledge/articles` | Mentor, reviewer or knowledge manager |
 | 4 | `GET /knowledge/articles/{id}` | As for the list |
@@ -634,6 +858,8 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to.
 | 4 | `POST /knowledge/articles/{id}/submit-review` | Author or owner |
 | 4 | `POST /knowledge/articles/{id}/review` | Reviewer, not the author |
 | 4 | `POST /knowledge/articles/{id}/feedback` | Any reader with access |
+| 5 | `PATCH /users/me` | Signed in, permitted fields |
+| 5 | `POST /users/me/complete-onboarding` | Signed in |
 | 5 | `GET /skills` | Signed in |
 | 5 | `GET /learning/modules` | Signed in |
 | 5 | `POST /learning/modules` | Learning manager |
@@ -643,9 +869,11 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to.
 | 5 | `POST /learning/modules/{id}/quiz-attempts` | Enrolled user |
 | 5 | `GET /learning/progress/me` | Owner |
 | 5 | `GET /learning/recommendations/me` | Owner |
-| 5 | `GET /mentors` | Signed in |
 | 5 | `GET /mentors/{id}` | Signed in, permitted fields |
 | 5 | `POST /mentor-requests` | Junior |
+| 6 | `POST /auth/register` | Public, if enabled |
+| 6 | `POST /auth/forgot-password` | Public, rate limited |
+| 6 | `POST /auth/reset-password` | Valid reset token |
 | 6 | `GET /admin/users` | Admin |
 | 6 | `POST /admin/users` | Admin |
 | 6 | `PATCH /admin/users/{id}` | Admin |
@@ -665,76 +893,89 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to.
 | Phase | Endpoint | Purpose |
 |---|---|---|
 | 1 | `GET /health`, `GET /health/ready` | Service checks |
-| 1 | `POST /auth/refresh`, `POST /auth/accept-invitation` | Sessions and invitations |
-| 1 | `GET /dashboard` | Role-appropriate dashboard data |
-| 1 | `GET /categories` | Category choices for all users |
+| 1 | `GET /dashboard` | Role-appropriate home page data |
+| 1 | `POST /knowledge/sources/{id}/approve` | Approval. Rejection is added in Phase 2 |
+| 1 | `GET /tickets/{id}/messages` | Ticket discussion |
+| 1 | `POST /dev/ai-test` | Test prompt on the development status page. Disabled in production |
+| 2 | `POST /auth/refresh` | Keep active users signed in |
+| 2 | `GET /reviews/queue` | Reported answers for reviewers, with articles added in Phase 4 |
+| 2 | `GET /categories`, `GET /teams` | Choices for all signed-in users |
 | 2 | `POST /conversations/{id}/messages/stream` | Streamed answer |
 | 2 | `POST /messages/{id}/retry` | Retry or edit the last prompt |
-| 2 | `POST /knowledge/sources/{id}/approve`, `/versions`, `GET …/download` | Approval, replacement and file access |
-| 3 | `POST /tickets/{id}/submit`, `/accept`, `/decline`, `/cancel`, `/reject` | Remaining transitions |
-| 3 | `GET /tickets/{id}/messages`, `GET /tickets/{id}/events` | Discussion and timeline |
+| 2 | `POST /knowledge/sources/{id}/reject`, `/versions`, `GET …/download` | Rejection, replacement and file access |
+| 3 | `POST /tickets/{id}/submit`, `/accept`, `/decline`, `/resume`, `/cancel`, `/reject` | Remaining transitions |
+| 3 | `GET /tickets/{id}/events` | Timeline |
 | 3 | `GET /tickets/{id}/attachments/{attachmentId}` | Access-checked download |
 | 4 | `GET /knowledge/articles/{id}/versions` | Version history |
 | 4 | `POST /knowledge/articles/{id}/archive`, `/restore`, `/flag` | Lifecycle and quality |
-| 4 | `GET /reviews/queue`, `PATCH /reviews/reports/{id}` | Reviewer work |
+| 4 | `PATCH /reviews/reports/{id}` | Close a report |
 | 5 | `GET /users/me/skills`, `PUT /users/me/skills/{skillId}` | Self-assessment and goals |
-| 5 | `PATCH /learning/modules/{id}`, plus lesson and question management | Module editing |
-| 5 | `POST /learning/modules/{id}/recommend`, `PUT /learning/sharing` | Mentor recommendation and consent |
+| 5 | `PATCH /learning/modules/{id}`, plus skill, lesson and question management | Learning content |
+| 5 | `POST /learning/modules/{id}/recommend`, `PUT /learning/sharing`, `GET /learning/progress/{userId}` | Mentor recommendation, consent and shared progress |
 | 5 | `GET /mentor-requests`, `PATCH /mentor-requests/{id}`, `PATCH /mentors/me` | Request handling and mentor settings |
-| 6 | `PATCH` for teams and categories; management of departments, tags, skills, mentor assignments and routing rules | Complete administration |
+| 5 | `POST /confidence-checks` | Optional before and after check (D19) |
+| 6 | `POST /auth/accept-invitation` | Invitations |
+| 6 | `POST /admin/users/{id}/reset-link` | Admin-issued password reset link (D22) |
+| 6 | `PATCH` for teams and categories; management of departments, tags, mentor assignments and routing rules | Complete administration |
 | 6 | `GET` and `PATCH /admin/settings`, `/admin/announcements` | Settings and announcements |
 | 6 | `GET /analytics/me`, `GET /analytics/mentor` | Role-scoped analytics |
 | 6 | `GET /search` | Global search |
 
 ## 16. Screens by phase
 
-| # | Screen (§8.2) | Phase |
-|---|---|---|
-| 1 | Login, invitation acceptance, password reset | 1 |
-| 2 | First-time onboarding | 1 |
-| 3 | Junior dashboard | 1, extended in 2 to 6 |
-| 4 | AI chat and conversation history | 2 |
-| 5 | Escalation creation form | 3 |
-| 6 | Junior ticket list and detail | 3 |
-| 7 | Mentor dashboard and ticket queue | 1 shell, 3 complete |
-| 8 | Mentor ticket detail with reply and review controls | 3 |
-| 9 | Mentor directory and profile | 5 |
-| 10 | Mentoring session list, request and detail | 7 |
-| 11 | Knowledge base list, search and detail | 4 |
-| 12 | Article editor and review workflow | 4 |
-| 13 | Learning catalogue | 5 |
-| 14 | Learning module and lesson | 5 |
-| 15 | Quiz and results | 5 |
-| 16 | Employee learning progress | 5 |
-| 17 | Notifications centre | 3 |
-| 18 | User profile and settings | 1, preferences in 3 |
-| 19 | Admin user, team and role management | 6 |
-| 20 | Admin document management and ingestion status | 2 |
-| 21 | Admin escalation and category settings | 6 |
-| 22 | Admin analytics and audit logs | 6 |
+Core screens appear in a simple, working form in Phase 1 and grow with their features.
+
+| # | Screen (§8.2) | First version | Complete |
+|---|---|---|---|
+| 1 | Login, invitation acceptance, password reset | 1, login | 6 |
+| 2 | First-time onboarding | 5 | 5 |
+| 3 | Junior dashboard | 1 | 3, with later panels in 4 to 6 |
+| 4 | AI chat and conversation history | 1 | 2, with ticket updates and review labels in 3 |
+| 5 | Escalation creation form | 1 | 3 |
+| 6 | Junior ticket list and detail | 1 | 3 |
+| 7 | Mentor dashboard and ticket queue | 1 | 3 |
+| 8 | Mentor ticket detail with reply and review controls | 1 | 3 |
+| 9 | Mentor directory and profile | 5 | 5 |
+| 10 | Mentoring session list, request and detail | 7 | 7 |
+| 11 | Knowledge base list, search and detail | 4 | 4 |
+| 12 | Article editor and review workflow | 4 | 4 |
+| 13 | Learning catalogue | 5 | 5 |
+| 14 | Learning module and lesson | 5 | 5 |
+| 15 | Quiz and results | 5 | 5 |
+| 16 | Employee learning progress | 5 | 5 |
+| 17 | Notifications centre | 3 | 3, with later types in 4 to 7 |
+| 18 | User profile and settings | 3, preferences | 5 |
+| 19 | Admin user, team and role management | 6 | 6 |
+| 20 | Admin document management and ingestion status | 1 | 2 |
+| 21 | Admin escalation and category settings | 6 | 6 |
+| 22 | Admin analytics and audit logs | 6 | 6 |
 
 ## 17. Test plan
 
-Automated tests use the fake AI provider, so they are repeatable and free. Real-provider checks are run by hand at the Phase 2 exit, the core gate and the final demonstration.
+Every slice includes its own tests. Automated tests use the fake AI provider, so they are repeatable and free. Checks with the real local model are run by hand at the end of Phases 1 and 2, at the core gate and for the final demonstration.
 
 | Type | Coverage required by §16 | Phase |
 |---|---|---|
-| Unit | Permission and role rules, input validation | 1 onward |
-| Unit | Source filtering, chunking, metadata extraction | 2 |
-| Unit | Ticket transitions, escalation routing | 3 |
-| Unit | Skill recommendations, quiz scoring | 5 |
-| Integration | Login and protected routes | 1 |
-| Integration | Conversation and message, authorised retrieval only, upload and index | 2 |
-| Integration | Escalate, claim, respond, junior sees reply, review stored, notification and read state | 3 |
-| Integration | Approved article retrievable, unapproved article not retrieved | 4 |
-| Integration | Enrolment and progress update | 5 |
-| End to end | Journey A: AI assistance | 2 |
-| End to end | Journey B: Human escalation | 3 |
-| End to end | Journey E: Access control | 3, completed in 4 |
+| End to end | **Core workflow:** upload, ask, escalate, resolve | 1, then run in every phase |
+| End to end | Journey A: AI assistance | First part in 1, complete in 2 |
+| End to end | Journey B: Human escalation | First part in 1, complete in 3 |
+| End to end | Journey E: Access control | Conversations and tickets in 1, internal notes in 3, article approval in 4 |
 | End to end | Journey C: Knowledge lifecycle | 4 |
 | End to end | Journey D: Learning | 5 |
+| Unit | Permission and role rules, input validation | 1 onward |
+| Unit | Source filtering, chunking, metadata extraction | 1, extended in 2 |
+| Unit | Ticket transitions | 1, extended in 3 |
+| Unit | Escalation routing | 3 |
+| Unit | Skill recommendations, quiz scoring | 5 |
+| Integration | Login and protected routes | 1 |
+| Integration | Conversation and message, upload and index | 1 |
+| Integration | Authorised retrieval only | 1 for approval, 2 for teams and groups |
+| Integration | Escalate, claim, respond, junior sees reply | 1 |
+| Integration | Review stored, notification and read state | 3 |
+| Integration | Approved article retrievable, unapproved article not retrieved | 4 |
+| Integration | Enrolment and progress update | 5 |
 | Frontend | Forms, chat display, sanitisation, status badges, loading, empty and error states | Each phase |
-| Evaluation | Retrieval hit rate, citation correctness, human-rated groundedness | 2, repeated after retrieval changes |
+| Evaluation | Retrieval hit rate, citation correctness, human-rated groundedness | First questions in 1, full report in 2, repeated after AI changes |
 
 Integration tests run on real PostgreSQL, not SQLite, because locking, sequences and full-text search behave differently.
 
@@ -744,8 +985,9 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 
 | Input | Needed by | If unavailable |
 |---|---|---|
-| Local model server details: serving software, address, exact served model name, configured context limit, access key if any, and whether it is reachable from the development machine. Model confirmed: Qwen4-35B-A3B | Start of task 2.18 | Development continues with the fake provider, but Phase 2 and the gate cannot be signed off |
-| Confirmation of section 3 decisions | Done: approved by the user on 2026-12-15 | Not applicable |
+| Local model server details: serving software, address, exact served model name, configured context limit, access key if any, and whether it is reachable from the development machine. Model confirmed: Qwen4-35B-A3B | **Phase 1, slice 1.1**, because Phase 1 now includes the real AI | Development continues with the fake provider. If the server is still unavailable at slice 1.4, the Gemini adapter is brought forward from slice 2.5, which needs a Gemini API key. Without a real model, Phase 1, Phase 2 and the gate cannot be signed off |
+| Confirmation of section 3 decisions | D1 to D20 approved by the user on 2026-12-15. D21 follows the reviewer's direction. D22 is new and needs confirmation by slice 6.1 | The listed default is used |
+| Reviewer's time for a demonstration | End of every phase | The next phase waits, or the user accepts the phase instead |
 | Hosting target | Phase 6 | Deployment is documented and tested locally only |
 | S3, email or calendar credentials | Phases 6 and 7 | Local storage and in-app notifications are used |
 
@@ -753,14 +995,16 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 
 | Risk | Response |
 |---|---|
+| Phase 1 grows until it is no longer a simple first version | Anything in "What Phase 1 leaves simple on purpose" stays out, however small it looks |
+| Early simple code has to be rewritten later | Phase 1 uses the final status names, adapters, permission model and data snapshot rules, so later slices extend them |
 | AI gives confident but unsupported answers | Relevance threshold, validated sources, refusal cases in the evaluation set, and constant access to mentors |
 | Restricted content leaks through retrieval | Filter in the vector query, re-check in PostgreSQL, and run leak tests in every phase |
 | Prompt injection in documents | Content treated as data, no tools for the model, injection cases in the evaluation set |
 | Embedding model makes images large and first start slow | CPU-only build and cached model volume. Expected delay documented in the README |
 | Celery is not supported on Windows | The worker always runs in its Linux container |
-| Local model server is offline, busy or unreachable outside the college network | Timeouts and outage handling, tickets still work, and Gemini can be selected by configuration. Confirm access from the demonstration venue beforehand |
-| Local model is weaker at structured output, citations or refusals | The Qwen4 model card does not mention structured output, so test it early in Phase 2. Use schema-constrained output if the server supports it, strict validation with safe fallback, and evaluation results checked before Phase 2 is signed off |
-| Scope grows before the core works | The gate in section 9 |
+| Local model server is offline, busy or unreachable outside the college network | Timeouts and outage handling, tickets still work, and from slice 2.5, or earlier if needed, Gemini can be selected by configuration. Confirm access from the demonstration venue beforehand |
+| Local model is weaker at structured output, citations or refusals | The Qwen4 model card does not mention structured output, so it is tested in slice 1.1. Use schema-constrained output if the server supports it, strict validation with safe fallback, and evaluation results checked before Phase 2 is signed off |
+| Scope grows before the core is complete | The gate in section 9 |
 
 ## 19. Definition of done
 
@@ -789,42 +1033,44 @@ All P0 requirements from §22:
 
 ## 20. Spec coverage map
 
+Numbers refer to slices.
+
 | Spec section | Covered by |
 |---|---|
-| §1 to §3 Purpose, vision, problem | Guides the whole plan; gate in section 9 |
+| §1 to §3 Purpose, vision, problem | Guides the whole plan; Phase 1 and the gate in section 9 |
 | §4.1 Product goals | Phases 1 to 6 |
-| §4.2 Success measures | 6.15 |
+| §4.2 Success measures | 5.7, 6.9 |
 | §4.3 Out of scope | Section 13 |
-| §5 Roles and permissions | 1.12, section 15, 6.19 |
-| §6 Domain and terminology | 1.24, 6.4 |
-| §7.1 Authentication and accounts | 1.9 to 1.17 |
-| §7.2 Onboarding | 1.18, 1.19 |
-| §7.3 Junior dashboard | 1.22, 2.41, 3.32, 5.15, 6.7 |
-| §7.4 AI assistant | 2.18 to 2.41 |
-| §7.5 RAG | 2.1 to 2.17, 2.42, 2.43 |
-| §7.6 Escalation | 3.1 to 3.22 |
-| §7.7 Mentor workflow | 3.12 to 3.25, 4.1 |
-| §7.8 Answer verification | 3.24 to 3.27, 4.1 |
-| §7.9 Knowledge base | 4.1 to 4.15 |
-| §7.10 Mentor discovery and sessions | 5.16 to 5.19, 7.1 |
-| §7.11 Learning | 5.1 to 5.15 |
-| §7.12 Notifications | 3.28 to 3.31, 4.13, 5.15, 5.19, 6.7, 7.1, 7.7 |
-| §7.13 Search | 2.38, 3.22, 4.9, 5.4, 5.17, 6.17 |
-| §7.14 Admin and reviewer console | 2.12, 4.6, 6.1 to 6.11 |
-| §7.15 Analytics | 3.23, 6.12 to 6.16 |
-| §8 Interface and screens | 1.20, 1.21, 6.21, sections 5 and 16 |
-| §9 Technology stack | Section 4 |
-| §10 Architecture and flows | Section 4, Phases 2 and 3 |
+| §5 Roles and permissions | 1.2, 2.4, 4.3, 4.7, 5.7, 6.3, 6.4, 6.7, 6.9, 6.11, section 15 |
+| §6 Domain and terminology | 2.3, 6.4 |
+| §7.1 Authentication and accounts | 1.2, 2.10, 5.2, 6.1, 6.2 |
+| §7.2 Onboarding | 5.3 |
+| §7.3 Junior dashboard | 1.2, 1.4, 1.5, 3.9, 4.5, 5.6, 5.8, 6.5 |
+| §7.4 AI assistant | 1.4, 1.5, 2.5 to 2.10, 3.2, 3.6 |
+| §7.5 RAG | 1.3, 1.4, 2.1 to 2.5, 2.11 |
+| §7.6 Escalation | 1.5, 1.6, 3.1 to 3.6 |
+| §7.7 Mentor workflow | 1.6, 3.1, 3.4 to 3.7, 3.9, 4.1 |
+| §7.8 Answer verification | 3.7, 4.1, 4.7 |
+| §7.9 Knowledge base | 4.1 to 4.6 |
+| §7.10 Mentor discovery and sessions | 5.8, 7.1 |
+| §7.11 Learning | 5.1, 5.4 to 5.7 |
+| §7.12 Notifications | 3.8, 4.3, 5.6, 5.8, 6.3, 6.5, 7.1, 7.7 |
+| §7.13 Search | 2.7, 3.5, 4.5, 5.4, 5.8, 6.10 |
+| §7.14 Admin and reviewer console | 1.3, 2.1 to 2.4, 4.3, 5.4, 6.1 to 6.6, 6.9 |
+| §7.15 Analytics | 3.5, 4.6, 6.8, 6.9 |
+| §8 Interface and screens | 1.2, 6.11, sections 5 and 16 |
+| §9 Technology stack | Section 4, 1.1, 2.1, 6.12 |
+| §10 Architecture and flows | Section 4, 1.4 to 1.6, 3.2, 3.4, 4.1 |
 | §11 Database | Section 14 |
 | §12 API | Section 15 |
-| §13 Prompts and structured output | 2.19 to 2.25 |
-| §14 Security and responsible AI | Section 5, 1.9 to 1.16, 2.25, 6.10, 6.18 |
-| §15 Errors and operations | 1.3, 1.6, 2.40, 2.44, 6.20 |
-| §16 Testing | Section 17 |
-| §17 Phases and priorities | Section 2 |
+| §13 Prompts and structured output | 1.4, 2.5, 2.6 |
+| §14 Security and responsible AI | Section 5, 1.2, 1.4, 2.2, 2.4, 2.6, 2.9, 3.3, 4.7, 6.6, 6.7, 6.11, 6.12 |
+| §15 Errors and operations | 1.1, 2.1, 2.10, 6.11 |
+| §16 Testing | Sections 5 and 17, 6.11 |
+| §17 Phases and priorities | Section 2, with P2 items in 7.1 to 7.8 |
 | §18 Repository structure | 1.1 |
-| §19 Environment configuration | 1.1, 1.3, 2.18 |
-| §20 Demo data and demonstration | 1.24, 2.13, 4.15, 5.14, 6.27 |
-| §21 Deployment and developer experience | 1.2, 1.7, 6.23 to 6.26 |
+| §19 Environment configuration | 1.1, 2.10 |
+| §20 Demo data and demonstration | 1.2, 1.3, 2.4, 4.5, 5.1, 5.4, 6.13 |
+| §21 Deployment and developer experience | 1.1, 6.12, 6.13 |
 | §22 Definition of done | Section 19 |
-| §23 Agent instructions and build order | Sections 1, 2 and 5; 6.28 |
+| §23 Agent instructions and build order | Sections 1, 2 and 5; D21; 6.13 |
