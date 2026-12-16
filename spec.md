@@ -1567,3 +1567,22 @@ workflow over an impressive but unreliable collection of AI features.
 ExpertBridge AI must demonstrate that AI can make expertise accessible
 while senior employees remain involved in complex problem-solving,
 validation and mentorship.
+
+------------------------------------------------------------------------
+
+## 24. Implementation notes
+
+These notes record where the project differs from this specification, as
+§23 rule 5 requires. The sections above are unchanged.
+
+-   **AI provider (§9, §19).** The first provider is a local model,
+    Qwen4-35B-A3B on the college club server, reached through an
+    OpenAI-compatible API (`LLM_PROVIDER=local`). Gemini stays planned as
+    a configurable alternative. The reasons are in
+    `docs/decisions/0001-local-ai-model-first.md`.
+-   **Build order (§17, §23).** As directed by the project reviewer, the
+    first phase builds a simple version of the complete workflow, and
+    later phases add features to it. Every item is kept. The mapping is in
+    `IMPLEMENTATION_PLAN.md`, section 2.3.
+-   **Other open points.** Decisions about gaps and contradictions are
+    listed in `IMPLEMENTATION_PLAN.md`, section 3.
