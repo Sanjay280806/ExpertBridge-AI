@@ -94,6 +94,8 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
 3. Click **Back to the home page**.
 
 > **Say:** "The website, the API, the database, the search, the background worker and the AI model are all connected."
+>
+> **With simulated answers (choice B), say:** "Every part is connected. Today a small program simulates the AI answers, because we cannot reach the model server from here."
 
 ### Part 2: The AI answers with its source (2 minutes, junior)
 
@@ -161,7 +163,7 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
 
 5. **Junior:** press **F5**. The green **Resolution** is at the top.
 
-> **Say:** "AI answers are always blue and human answers are always orange, with a written label. So everyone knows who wrote what."
+> **Say:** "Boxes from the AI assistant are blue, replies from a mentor are orange, and the final solution is green. Each one has a written label, so everyone knows who wrote what."
 
 ### Part 6: Private data stays private (1 minute, optional)
 

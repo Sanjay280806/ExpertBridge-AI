@@ -86,6 +86,15 @@ export function safeNextPath(next: string | null): string {
   }
 }
 
+/**
+ * Joins pages that start with the newest one, oldest item first. A new item moves the older ones
+ * to the next page, where they are loaded again, so repeated items are removed.
+ */
+export function oldestFirst<T extends { id: string }>({ pages }: { pages: Page<T>[] }): T[] {
+  const items = pages.toReversed().flatMap((page) => page.items);
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}
+
 /** Where the next page of a list starts, or undefined when everything is loaded. */
 export function nextOffset<T>(last: Page<T>, pages: Page<T>[]): number | undefined {
   const loaded = pages.reduce((count, page) => count + page.items.length, 0);

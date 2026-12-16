@@ -90,7 +90,7 @@ Claiming locks the ticket row, so two mentors cannot claim the same ticket. In P
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
 - **Administrators** cannot open other people's conversations or tickets.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. If Redis is down, each backend process counts in its own memory instead.
-- **Size of requests:** the backend stops reading a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. The website passes on at most 25 MB.
+- **Size of requests:** the backend refuses a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. Up to 25 MB, which is the most that the website passes on, it first reads the rest and throws it away, so that the website can show the reason.
 - **Demo accounts:** their password is public, so they cannot sign in when `APP_ENV=production`.
 - **Text from people, documents and the AI:** HTML in it is shown as plain text and never runs. Text typed by people is shown as typed, except code blocks, lists, quotes, links and tables.
 - **Uploads:** type, size and content are checked. Files are stored under random names outside the website.

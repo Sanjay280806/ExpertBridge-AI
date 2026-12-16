@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "@/app/providers";
 import { AppShell } from "@/components/app-shell";
@@ -70,6 +70,32 @@ test.each([
   expect(await screen.findByText(text)).toBeInTheDocument();
 });
 
+test.each([
+  ["the session is open", { status: 204, body: undefined }, true],
+  ["the session has ended", failure(401, "NOT_AUTHENTICATED", "Please sign in.")(), true],
+  ["the server does not answer", failure(503, "X", "Try again in a moment.")(), false],
+])("signing out when %s", async (_, reply, leaves) => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  mockApi({ "GET /ai/status": { mode: "live" }, "POST /auth/logout": () => reply });
+  show(
+    <>
+      <AppShell>Page</AppShell>
+      <Toaster />
+    </>,
+    junior,
+    createQueryClient(),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  if (leaves) {
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+    expect(screen.queryByText("Your session has ended")).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByText("Try again in a moment.")).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  }
+});
+
 test("a page without permission explains why", () => {
   show(<RequirePermission permission="knowledge.manage">Secret</RequirePermission>, junior);
   expect(screen.queryByText("Secret")).not.toBeInTheDocument();
@@ -103,9 +129,20 @@ test("an answer shows its source, and the passage opens from the citation", asyn
   expect(within(card).getByRole("button", { name: "Show source 1" })).toHaveFocus();
 });
 
+test("the source panel shows a passage word for word", async () => {
+  const excerpt = "Step 1: stop\nStep 2: copy\n# only on Mondays\ncp /etc/*.conf /backup/*.conf";
+  const source = { ...answer.sources[0], excerpt };
+  conversationApi([question, { ...answer, sources: [source] }]);
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Show source 1" }));
+  const passage = within(await screen.findByRole("dialog")).getByText(/Step 1/);
+  expect(passage.textContent).toBe(excerpt);
+  expect(passage).toHaveClass("whitespace-pre-wrap");
+});
+
 test.each([
   [false, "No approved document fits this question, so the AI model was not asked."],
-  [true, "The AI model read the closest passages and found no answer in them."],
+  [true, "The AI model read the closest passages but gave no answer with a valid source."],
 ])("a fixed text is not presented as AI-generated (model asked: %s)", async (asked, reason) => {
   const reply = { ...answer, content: "I do not know.", model_asked: asked, sources: [] };
   conversationApi([question, { ...reply, evidence_status: "insufficient" }]);
@@ -207,7 +244,7 @@ test("escalating shows exactly what is shared and sends the chosen answer", asyn
   expect(within(dialog).getByLabelText("Title")).toHaveValue("How do I undo a commit?");
   const shared = within(dialog).getByRole("region", { name: "What will be shared" });
   expect(shared).toHaveTextContent("How do I undo a commit?");
-  expect(shared).toHaveTextContent("Use git revert");
+  expect(shared).toHaveTextContent("Use git revert 1.");
   expect(shared).toHaveTextContent("Git Workflow");
   expect(shared).not.toHaveTextContent("An older private question");
 
@@ -244,9 +281,118 @@ test("an answer that arrives does not close the window of someone who is writing
   items.push(answer);
   // The page looks for a late answer every four seconds.
   await screen.findByRole("article", { name: "AI answer", hidden: true }, { timeout: 8_000 });
+  const title = screen.getByLabelText("Title");
+  expect(title).toHaveValue("How do I undo a commit? again");
+
+  // Closed by accident: the text can still be found, and deleted.
+  await userEvent.keyboard("{Escape}");
+  expect(await screen.findByText(/about “How do I undo a commit\?”/)).toBeInTheDocument();
+  expect(screen.queryByText(/no answer to this question/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Continue writing" }));
   expect(screen.getByLabelText("Title")).toHaveValue("How do I undo a commit? again");
   await userEvent.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByText(/no answer to this question/)).toBeNull());
+  await userEvent.click(await screen.findByRole("button", { name: "Delete my text" }));
+  expect(screen.queryByText(/Your text is still here/)).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Ask a senior employee" })).toHaveLength(1);
+}, 15_000);
+
+test("asking the AI again does not repeat the question or hide the text for a senior", async () => {
+  const items: Message[] = [question];
+  let finish = () => {};
+  const calls = conversationApi(items, {
+    "POST /conversations/c1/messages": () => {
+      // The API saves the repeated question as a new message.
+      items.push(
+        { ...question, id: "question-2" },
+        { ...answer, id: "answer-2", question_id: "question-2" },
+      );
+      return { body: new Promise((resolve) => (finish = () => resolve({}))) };
+    },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  await userEvent.type(screen.getByLabelText("Title"), " again");
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(await screen.findByRole("button", { name: "Ask the AI again" }));
+
+  expect(await screen.findByText(/Searching company documents/)).toBeInTheDocument();
+  expect(screen.getAllByRole("region", { name: "Your question" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Ask the AI again" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Your text is still here/)).toBeInTheDocument();
+  finish();
+  expect(await screen.findByRole("article", { name: "AI answer" })).toBeInTheDocument();
+  expect(screen.queryByText(/no answer to this question/)).not.toBeInTheDocument();
+  expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+});
+
+test("a repeated question that was refused is called not sent", async () => {
+  conversationApi([question, answer], {
+    "POST /conversations/c1/messages": failure(503, "X", "The server is busy."),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.type(
+    await screen.findByLabelText("Write your question"),
+    `${question.content}{Enter}`,
+  );
+  expect(await screen.findByText("This question was not sent")).toBeInTheDocument();
+});
+
+test("a late answer also counts after asking again has failed", async () => {
+  const items: Message[] = [{ ...question, created_at: new Date().toISOString() }];
+  conversationApi(items, {
+    "POST /conversations/c1/messages": failure(503, "X", "The server is busy."),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask the AI again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
+  items.push(answer);
+  await screen.findByRole("article", { name: "AI answer" }, { timeout: 8_000 });
+  expect(screen.queryByText("This question was not sent")).not.toBeInTheDocument();
+}, 12_000);
+
+test("a question asked in the meantime does not show older messages twice", async () => {
+  const all = Array.from({ length: 52 }, (_, index) => ({
+    ...question,
+    id: `q${index}`,
+    content: `Question number ${index}`,
+  }));
+  conversationApi([], {
+    "GET /conversations/c1/messages": ({ path }: { path: string }) => {
+      const offset = Number(new URL(path, "http://x").searchParams.get("offset"));
+      // The last question is saved after the first page was loaded.
+      const saved = offset === 0 ? all.slice(0, 51) : all;
+      const end = saved.length - offset;
+      return { body: { items: saved.slice(Math.max(0, end - 50), end), total: saved.length } };
+    },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Show older messages" }));
+  expect(await screen.findByText("Question number 0")).toBeInTheDocument();
+  expect(screen.getAllByText(/^Question number/)).toHaveLength(51);
+});
+
+test("after a lost connection, a late answer is not called a question that was not sent", async () => {
+  const items: Message[] = [
+    { ...question, id: "question-0" },
+    { ...answer, id: "answer-0" },
+  ];
+  conversationApi(items, {
+    "POST /conversations/c1/messages": () => {
+      // The same text was asked before. The API saves it and works on, but the reply gets lost.
+      items.push({ ...question, created_at: new Date().toISOString() });
+      throw new Error("connection lost");
+    },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.type(
+    await screen.findByLabelText("Write your question"),
+    `${question.content}{Enter}`,
+  );
+  expect(await screen.findByText(/no answer to this question yet/)).toBeInTheDocument();
+  items.push(answer);
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2), { timeout: 8_000 });
+  expect(screen.queryByText("This question was not sent")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
 }, 12_000);
 
 // --- Ticket --------------------------------------------------------------------------------------
@@ -276,6 +422,32 @@ test("the AI answer and the mentor's reply are clearly different", async () => {
   const reply = (await screen.findByText("Use revert, not reset.")).closest("li")!;
   expect(reply).toHaveTextContent("Senior mentor");
   expect(reply).not.toHaveTextContent("AI");
+});
+
+test("a reply that arrives in the meantime does not show older replies twice", async () => {
+  const replies = Array.from({ length: 52 }, (_, index) => ({
+    id: `m${index}`,
+    body: `Reply number ${index}`,
+    created_at: "2026-12-01T11:00:00Z",
+    sender: { id: mentor.id, name: mentor.name, job_title: null },
+  }));
+  ticketApi(
+    {},
+    {
+      "GET /tickets/ticket-1/messages": ({ path }: { path: string }) => {
+        const offset = Number(new URL(path, "http://x").searchParams.get("offset"));
+        // The last reply is written after the first page was loaded.
+        const all = offset === 0 ? replies.slice(0, 51) : replies;
+        const end = all.length - offset;
+        return { body: { items: all.slice(Math.max(0, end - 50), end), total: all.length } };
+      },
+    },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Show older replies" }));
+  expect(await screen.findByText("Reply number 0")).toBeInTheDocument();
+  const shown = screen.getAllByText(/^Reply number/).map((reply) => reply.textContent);
+  expect(shown).toEqual(replies.slice(0, 51).map((reply) => reply.body));
 });
 
 test("only the actions that the API allows are offered", async () => {

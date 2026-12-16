@@ -1,5 +1,6 @@
 """Requests from outside must not be able to block the system or reveal private text."""
 
+import asyncio
 import json
 import logging
 import sys
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app import seed
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import get_settings
 from app.core.logging import JsonFormatter, redact
 from app.main import app, create_app
@@ -102,6 +104,26 @@ def test_a_large_request_is_refused_before_signing_in():
     assert (too_long.status_code, too_long.json()["error"]["code"]) == (413, "REQUEST_TOO_LARGE")
     assert (too_big.status_code, too_big.json()["error"]["code"]) == (413, "FILE_TOO_LARGE")
     assert "1 MB" in too_big.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(("megabytes", "left_unread"), [(20, 0), (30, 30)])
+def test_a_large_file_is_read_to_its_end_before_the_refusal(megabytes, left_unread):
+    """Otherwise the website, which is still sending, shows an error of its own instead."""
+    parts = [b"x" * 1024 * 1024] * megabytes
+    unread_at_answer = []
+
+    async def receive():
+        parts.pop()
+        return {"type": "http.request", "body": b"", "more_body": bool(parts)}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            unread_at_answer.append((message["status"], len(parts)))
+
+    length = str(megabytes * 1024 * 1024).encode()
+    scope = {"type": "http", "path": UPLOAD, "headers": [(b"content-length", length)]}
+    asyncio.run(BodyLimitMiddleware(app, 5 * 1024 * 1024)(scope, receive, send))
+    assert unread_at_answer == [(413, left_unread)]
 
 
 def test_a_large_request_without_a_declared_size_is_refused():

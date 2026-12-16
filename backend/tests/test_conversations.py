@@ -20,7 +20,7 @@ def test_covered_question_gets_a_cited_answer(add_document, sign_in, db):
     assert reply["evidence_status"] == "supported"
     assert reply["model_asked"] is True
     assert "git reset --soft" in reply["content"]
-    assert "[1]" in reply["content"]
+    assert "[S1]" in reply["content"]
     assert reply["simulated"] is True
     (citation,) = reply["sources"]
     assert citation["source_title"] == source["title"]

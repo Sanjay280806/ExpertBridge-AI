@@ -7,6 +7,7 @@ parameters they accept, so a rejected request is retried with fewer options.
 import logging
 import re
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -18,6 +19,8 @@ logger = logging.getLogger("app.ai.local")
 _UNAVAILABLE = "The AI assistant is not available right now."
 # Each waiting question holds one of the 40 request threads. The rest stay free for tickets.
 _MAX_PARALLEL = 20
+# A VPN can need a moment after a pause. Only connecting is repeated, never a question.
+_WAIT_BEFORE_NEXT_TRY = (0.5, 1.0)
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
@@ -54,8 +57,7 @@ class LocalProvider:
             base_url=base_url,
             headers=headers,
             timeout=httpx.Timeout(timeout, connect=5),
-            # A VPN can need a moment after a pause. Only connecting is repeated, never a question.
-            transport=transport or httpx.HTTPTransport(retries=2),
+            transport=transport,
         )
 
     def generate(
@@ -111,6 +113,12 @@ class LocalProvider:
                 diagnostic="too many questions at once",
             )
         try:
+            for seconds in _WAIT_BEFORE_NEXT_TRY:
+                try:
+                    return self._client.post("chat/completions", json=body)
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    logger.info("The model server did not accept the connection; trying again")
+                    time.sleep(seconds)
             return self._client.post("chat/completions", json=body)
         except httpx.TimeoutException as exc:
             raise AIUnavailable(

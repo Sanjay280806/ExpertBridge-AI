@@ -12,6 +12,11 @@ from app.services.ai.provider import AIUnavailable
 SCHEMA = {"type": "object"}
 
 
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    monkeypatch.setattr(local_provider, "_WAIT_BEFORE_NEXT_TRY", (0, 0))
+
+
 def _provider(handler, **options) -> LocalProvider:
     return LocalProvider(
         "http://model.test/v1", "qwen4", transport=httpx.MockTransport(handler), **options
@@ -133,10 +138,32 @@ def test_reachability_check():
     assert not _provider(_raise(httpx.ConnectError("refused"))).is_reachable()
 
 
-def test_a_short_connection_problem_is_tried_again():
-    class Model(BaseHTTPRequestHandler):
+def test_only_connecting_is_tried_again():
+    """A question that was already sent must not be sent twice."""
+    problems = [httpx.ConnectError("refused"), httpx.ConnectTimeout("silent")]
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        if problems:
+            raise problems.pop()
+        return _ok("hello")
+
+    assert _provider(handler).generate("system", "user").text == "hello"
+
+    calls = []
+
+    def slow(_: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(AIUnavailable):
+        _provider(slow).generate("system", "user")
+    assert len(calls) == 1
+
+
+def test_the_proxy_of_the_network_is_used(monkeypatch):
+    class Proxy(BaseHTTPRequestHandler):
         def do_POST(self):
-            body = _ok("hello").content
+            body = _ok(f"through the proxy to {self.path}").content
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -145,14 +172,13 @@ def test_a_short_connection_problem_is_tried_again():
         def log_message(self, *_):
             pass
 
-    # The address exists, but nothing answers there until a moment later.
-    server = HTTPServer(("127.0.0.1", 0), Model, bind_and_activate=False)
-    server.server_bind()
-    start = threading.Timer(0.2, lambda: (server.server_activate(), server.handle_request()))
-    start.start()
-    try:
-        provider = LocalProvider(f"http://127.0.0.1:{server.server_address[1]}/v1", "qwen4")
-        assert provider.generate("system", "user").text == "hello"
-    finally:
-        start.join()
-        server.server_close()
+    with HTTPServer(("127.0.0.1", 0), Proxy) as proxy:
+        proxy.timeout = 5
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_address[1]}")
+        worker = threading.Thread(target=proxy.handle_request)
+        worker.start()
+        try:
+            reply = LocalProvider("http://model.test/v1", "qwen4").generate("system", "user")
+        finally:
+            worker.join()
+    assert reply.text == "through the proxy to http://model.test/v1/chat/completions"

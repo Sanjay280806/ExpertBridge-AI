@@ -29,7 +29,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useCurrentUser } from "@/features/auth/session";
-import { api } from "@/lib/api";
+import { api, isSignedOut } from "@/lib/api";
 import { roleNames } from "@/lib/format";
 import { announceUser } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
@@ -148,7 +148,11 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
 function Account() {
   const user = useCurrentUser();
   const logout = useMutation({
-    mutationFn: () => api("/auth/logout", { method: "POST" }),
+    mutationFn: () =>
+      api("/auth/logout", { method: "POST" }).catch((error) => {
+        // When the session has already ended, the user is signed out, which is what they want.
+        if (!isSignedOut(error)) throw error;
+      }),
     onSuccess: () => {
       announceUser(null);
       // A full page load removes everything this user had open from memory.

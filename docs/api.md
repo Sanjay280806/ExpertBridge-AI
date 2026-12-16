@@ -54,6 +54,8 @@ Lists accept `limit` (1 to 100, default 20) and `offset`. They return:
 
 For messages of a conversation and replies on a ticket, `offset=0` returns the newest ones. Inside each page the oldest comes first, ready to show.
 
+The text of an answer is Markdown. `[S1]` in it belongs to the source with `citation_number` 1. Other numbers in brackets, such as "choose [1] Repair", are normal text. In code, `[S1]` is not a source either, so read the Markdown first.
+
 ## Errors
 
 Every error has the same form. `message` is safe to show to the user.

@@ -53,8 +53,8 @@ Last complete run: 16 December 2026, with `python scripts/verify.py` on Windows 
 
 | Check | Result |
 |---|---|
-| Backend: style, migrations and tests | 223 tests passed |
-| Website: style, types and tests | 69 tests passed |
+| Backend: style, migrations and tests | 256 tests passed |
+| Website: style, types and tests | 88 tests passed |
 | Browser tests, with simulated AI answers | 6 passed. One of them is the whole workflow, from a new document to a solved ticket |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system |
 | Search and answer quality | See [evaluation.md](evaluation.md) |

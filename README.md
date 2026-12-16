@@ -58,7 +58,7 @@ The application works with any model server that has an OpenAI-compatible API, s
 
 If the model runs on the same computer, use `http://host.docker.internal:PORT/v1`, because `localhost` inside a container means the container itself.
 
-**No model available?** Set `LLM_PROVIDER=fake` in `.env`. You then get simulated answers with a clear "simulated" label. They are for testing only.
+**No model available?** Set `LLM_PROVIDER=fake` in `.env`, then run `docker compose up --detach --wait`. You then get simulated answers with a clear "simulated" label. They are for testing only.
 
 ## Demo accounts
 
@@ -117,7 +117,12 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
 
-After a change, run `docker compose up --detach --wait`. If you change `FRONTEND_PORT`, change `FRONTEND_URL` to match, or signing in is refused.
+After a change, run `docker compose up --detach --wait`. Some settings belong together:
+
+- `FRONTEND_PORT` and `FRONTEND_URL`: if they do not match, signing in is refused.
+- `BACKEND_PORT` and `BACKEND_URL`: if they do not match, signing in from the API reference (`/docs` on the backend) is refused. The website is not affected.
+
+Choose `POSTGRES_PASSWORD`, `POSTGRES_USER` and `POSTGRES_DB` before the first start. Later, the database keeps its first values, and the application can no longer connect.
 
 ## Database migrations
 

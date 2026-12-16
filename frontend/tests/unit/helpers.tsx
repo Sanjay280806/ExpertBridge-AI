@@ -28,7 +28,7 @@ export const mentor: Me = {
 export const answer: Message = {
   id: "answer-1",
   sender_type: "assistant",
-  content: "Use `git revert` [1].",
+  content: "Use `git revert` [S1].",
   content_format: "markdown",
   created_at: "2026-12-01T10:00:00Z",
   evidence_status: "supported",
@@ -96,7 +96,7 @@ export function mockApi(routes: Record<string, unknown | ((call: Call) => Reply)
     if (route === undefined) throw new Error(`No test answer for ${call.method} ${call.path}`);
     const { status = 200, body } =
       typeof route === "function" ? (route as (call: Call) => Reply)(call) : { body: route };
-    return new Response(status === 204 ? null : JSON.stringify(body), { status });
+    return new Response(status === 204 ? null : JSON.stringify(await body), { status });
   });
   return calls;
 }

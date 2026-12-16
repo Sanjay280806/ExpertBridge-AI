@@ -14,6 +14,7 @@ from app.models import KnowledgeSource, User
 from app.services import registry
 from app.services.ingestion import service as ingestion
 from app.services.rag import vector_store
+from app.services.rag.embeddings import SentenceTransformerEmbeddings
 from app.services.rag.vector_store import ChromaVectorStore, VectorStoreError
 from app.workers import queue, tasks
 
@@ -43,12 +44,15 @@ def test_a_lost_database_connection_is_retried_later(source_id, db, monkeypatch)
     assert _source(db, source_id).status == "processing", "not marked as failed"
 
 
-def test_a_document_that_takes_too_long_is_marked_as_failed(source_id, db, monkeypatch):
-    def slow(*_args):
-        raise SoftTimeLimitExceeded
+def test_a_document_that_takes_too_long_is_marked_as_failed(source_id, db):
+    class Slow:
+        def encode(self, *_args, **_options):
+            raise SoftTimeLimitExceeded  # Celery raises it wherever the work is at that moment.
 
-    monkeypatch.setattr(ingestion, "_index", slow)
-    ingestion.ingest_source(db, source_id)
+    model = SentenceTransformerEmbeddings("test")
+    model._loaded = Slow()
+    with registry.override(embeddings=model):
+        ingestion.ingest_source(db, source_id)
     source = _source(db, source_id)
     assert source.status == "failed"
     assert "too long" in source.error_message
@@ -61,17 +65,14 @@ def test_unfinished_documents_are_queued_again_after_a_restart(source_id, monkey
     assert queued == [str(source_id)]
 
 
-def test_a_repeated_job_leaves_a_finished_document_alone(add_document, db):
-    class Broken:
-        model = "broken"
-
-        def embed_documents(self, _texts):
-            raise AssertionError("must not be processed again")
-
-    source = add_document()
-    with registry.override(embeddings=Broken()):
-        ingestion.ingest_source(db, uuid.UUID(source["id"]))
-    assert _source(db, uuid.UUID(source["id"])).status == "indexed"
+@pytest.mark.parametrize("status", ["indexed", "failed"])
+def test_a_repeated_job_leaves_a_finished_document_alone(source_id, db, monkeypatch, status):
+    db.execute(update(KnowledgeSource).values(status=status, error_message="The reason"))
+    db.commit()
+    monkeypatch.setattr(ingestion, "_index", lambda *_: pytest.fail("must not be processed again"))
+    ingestion.ingest_source(db, source_id)
+    source = _source(db, source_id)
+    assert (source.status, source.error_message) == (status, "The reason")
 
 
 def test_a_frozen_search_index_is_given_up(monkeypatch):
