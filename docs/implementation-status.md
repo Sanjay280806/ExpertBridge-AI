@@ -4,7 +4,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 
 | Phase | Status |
 |---|---|
-| 1. Working end-to-end workflow | Built. STATUS_PLACEHOLDER |
+| 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
 | 2. Trustworthy AI help | Not started |
 | 3. Full mentor collaboration | Not started |
 | 4. Reusable knowledge | Not started |
@@ -16,7 +16,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 
 - **Sign in:** four roles (junior, mentor, reviewer, administrator), each with its own home page. Signing out ends access at once.
 - **Documents:** upload of text and Markdown files, processing in the background, and approval.
-- **AI assistant:** answers from approved documents with their sources, or a clear "not enough evidence". Conversations are saved and private.
+- **AI assistant:** answers from approved documents with their sources, or a clear "not enough evidence". The page says whether the AI model was asked. Conversations are saved and private.
 - **Tickets:** send a question to a senior employee, see the status, and reply.
 - **Mentors:** queue, claim, reply and resolve. Two mentors cannot claim the same ticket.
 - **System status:** shows which part is down. Without an AI model, everything except AI answers keeps working.
@@ -43,13 +43,25 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 ## Known limits of this version
 
 - **Sign-in limit behind the website.** The backend sees the address of the website container, not of each person. The wider limit of 60 sign-in attempts per minute is therefore shared by everyone. This is fine on one computer and must be solved for production (slice 6.12).
+- **The search model cannot be changed later.** After a change of `EMBEDDING_MODEL`, the AI finds nothing in documents that were added before, although they still show "Used by the AI". Slice 2.2 adds a command that prepares them again.
+- **Failed uploads stay in the list.** They are counted on the home page until documents can be deleted (slice 2.3).
 - **Not for the internet.** See "Deployment" in the [README](../README.md).
 
 ## Checks
 
-CHECKS_PLACEHOLDER
+Last complete run: 16 December 2026, with `python scripts/verify.py` on Windows 11.
+
+| Check | Result |
+|---|---|
+| Backend: style, migrations and tests | 223 tests passed |
+| Website: style, types and tests | 69 tests passed |
+| Browser tests, with simulated AI answers | 6 passed. One of them is the whole workflow, from a new document to a solved ticket |
+| The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system |
+| Search and answer quality | See [evaluation.md](evaluation.md) |
+| GitHub Actions file | Checked with actionlint. It has not run on GitHub yet |
 
 ## Waiting for a decision or information
 
-- **Club AI server:** address, exact model name, and whether it can be reached from home and from the place of the demo.
+- **Reviewer:** the demo of Phase 1 has not been shown yet. [guide.md](../guide.md) describes it step by step.
+- **Club AI server:** whether it can be reached from the place of the demo. If not, use simulated answers there.
 - **Decision D22:** until email exists, an administrator passes on single-use links for new accounts and password resets. This needs a confirmation before slice 6.1.

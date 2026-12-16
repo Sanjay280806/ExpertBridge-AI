@@ -1,7 +1,7 @@
 "use client";
 
 import { Bot, FileSearch } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
@@ -18,16 +18,31 @@ import type { SharedContext, Source } from "@/types/api";
 
 type Answer = NonNullable<SharedContext["answer"]>;
 
+/** Says who wrote the text, because "not enough evidence" is a fixed text and not from the AI. */
+function originOf({ evidence_status, model_asked }: Answer): string {
+  if (evidence_status === "supported") return "AI-generated; verify important guidance.";
+  if (model_asked === null) return "Standard text, not written by the AI.";
+  return model_asked
+    ? "Standard text, not written by the AI. The AI model read the closest passages and found no answer in them."
+    : "Standard text, not written by the AI. No approved document fits this question, so the AI model was not asked.";
+}
+
 /** An AI answer, always labelled as one. Also used on tickets, next to human replies. */
 export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactNode }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const showSource = useCallback((number: number) => {
+    pressed.current = document.activeElement as HTMLElement | null;
+    setSelected(number);
+  }, []);
   const insufficient = answer.evidence_status !== "supported";
+  const label = insufficient ? "AI assistant" : "AI answer";
 
   return (
-    <article aria-label="AI answer" className="rounded-xl border border-ai/20 bg-ai-soft">
+    <article aria-label={label} className="rounded-xl border border-ai/20 bg-ai-soft">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 text-sm">
         <span className="flex items-center gap-1.5 font-semibold text-ai">
-          <Bot aria-hidden className="size-4" /> AI answer
+          <Bot aria-hidden className="size-4" /> {label}
         </span>
         {answer.simulated && <Badge variant="outline">Simulated</Badge>}
         {insufficient && (
@@ -41,7 +56,7 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
       <div className="px-4 py-3">
         <Markdown
           citations={answer.sources.map((source) => source.citation_number)}
-          onCitation={setSelected}
+          onCitation={showSource}
         >
           {answer.content}
         </Markdown>
@@ -54,7 +69,7 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
               <li key={source.citation_number} className="max-w-full">
                 <button
                   type="button"
-                  onClick={() => setSelected(source.citation_number)}
+                  onClick={() => showSource(source.citation_number)}
                   className="flex max-w-full items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-left text-sm outline-none hover:border-ai/50 focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   <span className="font-semibold text-ai tabular-nums">
@@ -74,11 +89,19 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
       )}
 
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-ai/15 px-4 py-2.5">
-        <p className="text-xs text-muted-foreground">AI-generated; verify important guidance.</p>
+        <p className="max-w-prose flex-1 basis-64 text-xs text-muted-foreground">
+          {originOf(answer)}
+        </p>
         {actions}
       </footer>
 
-      <SourcePanel sources={answer.sources} selected={selected} onClose={() => setSelected(null)} />
+      <SourcePanel
+        sources={answer.sources}
+        selected={selected}
+        onClose={() => setSelected(null)}
+        // Keyboard users continue where they were.
+        onClosed={() => pressed.current?.focus({ preventScroll: true })}
+      />
     </article>
   );
 }
@@ -87,14 +110,22 @@ function SourcePanel({
   sources,
   selected,
   onClose,
+  onClosed,
 }: {
   sources: Source[];
   selected: number | null;
   onClose: () => void;
+  onClosed: () => void;
 }) {
   return (
     <Sheet open={selected !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-md!">
+      <SheetContent
+        className="w-full overflow-y-auto sm:max-w-md!"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onClosed();
+        }}
+      >
         <SheetHeader className="pb-0">
           <SheetTitle className="flex items-center gap-2">
             <FileSearch aria-hidden className="size-4 text-ai" /> Sources for this answer

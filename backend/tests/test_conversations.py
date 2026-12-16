@@ -18,6 +18,7 @@ def test_covered_question_gets_a_cited_answer(add_document, sign_in, db):
     reply = result["reply"]
     assert reply["sender_type"] == "assistant"
     assert reply["evidence_status"] == "supported"
+    assert reply["model_asked"] is True
     assert "git reset --soft" in reply["content"]
     assert "[1]" in reply["content"]
     assert reply["simulated"] is True
@@ -36,6 +37,7 @@ def test_uncovered_question_is_not_answered(add_document, sign_in):
     add_document()
     reply = ask(sign_in("junior1"), "When does the cafeteria open?")["reply"]
     assert reply["evidence_status"] == "insufficient"
+    assert reply["model_asked"] is False  # a fixed text, so the page must not call it AI-generated
     assert reply["sources"] == []
     assert "senior employee" in reply["content"]
 

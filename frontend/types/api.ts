@@ -56,6 +56,8 @@ export type Message = {
   content_format: string;
   created_at: string;
   evidence_status: "supported" | "insufficient" | null;
+  /** False when the search found nothing, so that the reply is a fixed text. */
+  model_asked: boolean;
   simulated: boolean;
   kind: "ai_unavailable" | "ai_not_configured" | null;
   question_id: string | null;
@@ -80,10 +82,12 @@ export type TicketSummary = {
 
 export type SharedContext = {
   question: string | null;
-  answer: Pick<
-    Message,
-    "content" | "evidence_status" | "simulated" | "created_at" | "sources"
-  > | null;
+  answer:
+    | (Pick<Message, "content" | "evidence_status" | "simulated" | "created_at" | "sources"> & {
+        /** null for tickets from before this was saved. */
+        model_asked: boolean | null;
+      })
+    | null;
 };
 
 export type Ticket = TicketSummary & {
@@ -97,9 +101,9 @@ export type Ticket = TicketSummary & {
 export type TicketMessage = { id: string; body: string; created_at: string; sender: Person };
 
 export type Dashboard = {
-  employee: { recent_conversations: Conversation[]; open_tickets: TicketSummary[] };
+  employee: { recent_conversations: Conversation[]; open_tickets: Page<TicketSummary> };
   mentor: { unassigned: Page<TicketSummary>; assigned: Page<TicketSummary> } | null;
-  knowledge: { in_use: number; awaiting_approval: KnowledgeSource[]; failed: number } | null;
+  knowledge: { in_use: number; awaiting_approval: Page<KnowledgeSource>; failed: number } | null;
 };
 
 export type AIMode = "live" | "simulated" | "not_configured";

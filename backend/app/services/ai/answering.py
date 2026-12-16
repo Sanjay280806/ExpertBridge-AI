@@ -26,9 +26,12 @@ INSUFFICIENT_EVIDENCE = (
     "not guess.\n\nA senior employee can help with this, or you can try asking in a different way."
 )
 
-# Matches [S1], [S1, S2] and [S1][S2].
-_MARKER = re.compile(r"\[\s*(S\d+(?:\s*[,;]\s*S\d+)*)\s*\]", re.IGNORECASE)
-_OUR_TAGS = re.compile(r"<(/?)(company_documents|document|question)\b", re.IGNORECASE)
+# Matches [S1], [S1, S2] and [S1][S2]. Models sometimes leave the S out, so [1] is read as [S1].
+_LABEL = r"(?:S\d+|\d{1,2})"
+_MARKER = re.compile(rf"\[\s*({_LABEL}(?:\s*[,;]\s*{_LABEL})*)\s*\]", re.IGNORECASE)
+_OUR_TAGS = re.compile(r"<(\s{0,5}/?\s{0,5})(company_documents|document|question)\b", re.IGNORECASE)
+# Some model servers read markers such as <|im_start|> as the start of a new message.
+_CHAT_MARKERS = re.compile(r"<\|(\w{1,40})\|>")
 _CODE = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]+`)", re.DOTALL)
 
 
@@ -66,8 +69,8 @@ class Answer:
 
 
 def _as_data(text: str) -> str:
-    """Stop document text from closing or imitating the tags that surround it."""
-    return _OUR_TAGS.sub(r"‹\1\2", text)
+    """Stop text from closing or imitating the tags and messages that surround it."""
+    return _CHAT_MARKERS.sub(r"‹|\1|›", _OUR_TAGS.sub(r"‹\1\2", text))
 
 
 def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
@@ -106,13 +109,20 @@ def check_citations(
     numbers: dict[str, int] = {}
 
     def number_for(label: str) -> int | None:
-        label = label.strip().upper()
+        label = f"S{label.strip().upper().removeprefix('S')}"
         if label not in known:
             return None
         return numbers.setdefault(label, len(numbers) + 1)
 
     def replace(match: re.Match[str]) -> str:
-        found = [number_for(label) for label in re.split(r"[,;]", match.group(1))]
+        labels = re.split(r"[,;]", match.group(1))
+        if "S" not in match.group(1).upper() and any(
+            f"S{label.strip()}" not in known for label in labels
+        ):
+            # Normal text such as "items[0]" or "a value in [0, 10]" stays. An invented [9] goes.
+            is_text = len(labels) > 1 or match.string[: match.start()][-1:].isalnum()
+            return match.group(0) if is_text else ""
+        found = [number_for(label) for label in labels]
         return "".join(f"[{number}]" for number in dict.fromkeys(found) if number)
 
     # Code is left untouched: "[S1]" inside a code block is code, not a citation.

@@ -2,14 +2,18 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 
+import { createQueryClient } from "@/app/providers";
 import { AppShell } from "@/components/app-shell";
+import { Toaster } from "@/components/ui/sonner";
+import { StatusView } from "@/features/admin/status-view";
 import { AssistantView } from "@/features/assistant/assistant-view";
 import { LoginForm } from "@/features/auth/login-form";
 import { RequirePermission } from "@/features/auth/session";
+import { HomeView } from "@/features/dashboard/home-view";
 import { TicketView } from "@/features/tickets/ticket-view";
 import type { Me, Message } from "@/types/api";
 
-import { answer, junior, mentor, mockApi, question, show, ticket } from "./helpers";
+import { answer, failure, junior, mentor, mockApi, question, show, ticket } from "./helpers";
 import { routerPush } from "./setup";
 
 beforeEach(() => routerPush.mockClear());
@@ -27,10 +31,7 @@ test("the login form checks its fields before sending", async () => {
 
 test("a refused login is explained", async () => {
   mockApi({
-    "POST /auth/login": () => ({
-      status: 401,
-      body: { error: { code: "INVALID", message: "Email or password is incorrect.", details: [] } },
-    }),
+    "POST /auth/login": failure(401, "INVALID_CREDENTIALS", "Email or password is incorrect."),
   });
   show(<LoginForm />);
   await userEvent.type(screen.getByLabelText("Work email"), "a@b.co");
@@ -97,15 +98,22 @@ test("an answer shows its source, and the passage opens from the citation", asyn
   await userEvent.click(within(card).getByRole("button", { name: "Show source 1" }));
   const panel = await screen.findByRole("dialog");
   expect(panel).toHaveTextContent("Run git revert to undo a shared commit.");
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(within(card).getByRole("button", { name: "Show source 1" })).toHaveFocus();
 });
 
-test("an answer without evidence is marked", async () => {
-  conversationApi([
-    question,
-    { ...answer, content: "I do not know.", evidence_status: "insufficient", sources: [] },
-  ]);
+test.each([
+  [false, "No approved document fits this question, so the AI model was not asked."],
+  [true, "The AI model read the closest passages and found no answer in them."],
+])("a fixed text is not presented as AI-generated (model asked: %s)", async (asked, reason) => {
+  const reply = { ...answer, content: "I do not know.", model_asked: asked, sources: [] };
+  conversationApi([question, { ...reply, evidence_status: "insufficient" }]);
   show(<AssistantView conversationId="c1" />, junior);
-  expect(await screen.findByText("Not enough evidence")).toBeInTheDocument();
+  const card = await screen.findByRole("article", { name: "AI assistant" });
+  expect(card).toHaveTextContent("Not enough evidence");
+  expect(card).toHaveTextContent(`Standard text, not written by the AI. ${reason}`);
+  expect(card).not.toHaveTextContent("AI-generated");
 });
 
 test("a question that could not be sent is kept and can be sent again", async () => {
@@ -130,16 +138,59 @@ test("a question that could not be sent is kept and can be sent again", async ()
 });
 
 test("another person's conversation is simply not found", async () => {
-  const notFound = () => ({
-    status: 404,
-    body: { error: { code: "NOT_FOUND", message: "We could not find this.", details: [] } },
-  });
+  const notFound = failure(404, "NOT_FOUND", "We could not find this.");
   conversationApi([], {
     "GET /conversations/c1": notFound,
     "GET /conversations/c1/messages": notFound,
   });
   show(<AssistantView conversationId="c1" />, junior);
   expect(await screen.findByText("This conversation was not found")).toBeInTheDocument();
+});
+
+test("a damaged address is also not found", async () => {
+  const invalid = failure(422, "VALIDATION_ERROR", "Please check the submitted information.");
+  conversationApi([], {
+    "GET /conversations/c1": invalid,
+    "GET /conversations/c1/messages": invalid,
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  expect(await screen.findByText("This conversation was not found")).toBeInTheDocument();
+});
+
+test("when asking again fails, the reason is shown", async () => {
+  conversationApi([question], {
+    "POST /conversations/c1/messages": failure(503, "X", "The server is busy."),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask the AI again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
+});
+
+test("a double click on an example starts only one conversation", async () => {
+  const calls = conversationApi([], {
+    "POST /conversations": { id: "c1", title: "x", status: "active" },
+    "POST /conversations/c1/messages": {},
+  });
+  show(<AssistantView />, junior);
+  await userEvent.dblClick(await screen.findByRole("button", { name: /name a branch/ }));
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/assistant/c1"));
+  expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([
+    "/conversations",
+    "/conversations/c1/messages",
+  ]);
+});
+
+test("a failed attempt to load older messages is explained", async () => {
+  conversationApi([], {
+    "GET /conversations/c1/messages": ({ path }: { path: string }) =>
+      path.endsWith("offset=0")
+        ? { body: { items: [question, answer], total: 80 } }
+        : failure(500, "X", "Something went wrong.")(),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Show older messages" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+  expect(screen.getByRole("article", { name: "AI answer" })).toBeInTheDocument();
 });
 
 // --- Escalation ----------------------------------------------------------------------------------
@@ -171,6 +222,32 @@ test("escalating shows exactly what is shared and sends the chosen answer", asyn
     message_id: "answer-1",
   });
 });
+
+test("closing the window by accident keeps the text", async () => {
+  conversationApi([question, answer]);
+  show(<AssistantView conversationId="c1" />, junior);
+  const open = await screen.findByRole("button", { name: "Ask a senior employee" });
+  await userEvent.click(open);
+  await userEvent.type(screen.getByLabelText("Title"), " again");
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await userEvent.click(open);
+  expect(screen.getByLabelText("Title")).toHaveValue("How do I undo a commit? again");
+});
+
+test("an answer that arrives does not close the window of someone who is writing", async () => {
+  const items: Message[] = [{ ...question, created_at: new Date().toISOString() }];
+  conversationApi(items);
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  await userEvent.type(screen.getByLabelText("Title"), " again");
+  items.push(answer);
+  // The page looks for a late answer every four seconds.
+  await screen.findByRole("article", { name: "AI answer", hidden: true }, { timeout: 8_000 });
+  expect(screen.getByLabelText("Title")).toHaveValue("How do I undo a commit? again");
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByText(/no answer to this question/)).toBeNull());
+}, 12_000);
 
 // --- Ticket --------------------------------------------------------------------------------------
 
@@ -227,4 +304,123 @@ test("resolving needs a summary", async () => {
       summary: "Use revert.",
     }),
   );
+});
+
+test("a reply is not lost when the ticket was resolved in the meantime", async () => {
+  let resolved = false;
+  ticketApi(
+    {},
+    {
+      "GET /tickets/ticket-1": () => ({
+        body: resolved ? { ...ticket, status: "resolved", allowed_actions: [] } : ticket,
+      }),
+      "POST /tickets/ticket-1/messages": () => {
+        resolved = true;
+        return failure(409, "TICKET_FINISHED", "This ticket is resolved.")();
+      },
+    },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  await userEvent.type(await screen.findByLabelText("Your reply"), "A long explanation");
+  await userEvent.click(screen.getByRole("button", { name: "Send reply" }));
+  expect(await screen.findByLabelText("Your reply was not sent")).toHaveValue("A long explanation");
+  expect(screen.getByRole("alert")).toHaveTextContent("Replies to this ticket are closed.");
+  expect(screen.queryByRole("button", { name: "Send reply" })).not.toBeInTheDocument();
+});
+
+test("after claiming, the result is confirmed and the reply field is ready", async () => {
+  let claimed = false;
+  const mine = { ...ticket, status: "in_progress", allowed_actions: ["reply", "resolve"] };
+  ticketApi(
+    {},
+    {
+      "GET /tickets/ticket-1": () => ({
+        body: claimed ? mine : { ...ticket, allowed_actions: ["claim"] },
+      }),
+      "POST /tickets/ticket-1/claim": () => {
+        claimed = true;
+        return { body: mine };
+      },
+    },
+  );
+  show(
+    <>
+      <TicketView id="ticket-1" />
+      <Toaster />
+    </>,
+    mentor,
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Claim this ticket" }));
+  await waitFor(() => expect(screen.getByLabelText("Your reply")).toHaveFocus());
+  expect(await screen.findByText("EB-000001 is now yours")).toBeInTheDocument();
+});
+
+test("each person reads what they are waiting for", async () => {
+  const noReplies = { "GET /tickets/ticket-1/messages": { items: [], total: 0 } };
+  const claimed = { status: "in_progress", assigned_to: ticket.created_by };
+  ticketApi({ ...claimed, assigned_to: { ...ticket.created_by, name: mentor.name } }, noReplies);
+  const { unmount } = show(<TicketView id="ticket-1" />, junior);
+  expect(await screen.findByText(/Meera Iyer has your ticket and will reply/)).toBeInTheDocument();
+  unmount();
+
+  const own = { ...ticket.created_by, id: mentor.id, name: mentor.name };
+  ticketApi({ created_by: own }, noReplies);
+  show(<TicketView id="ticket-1" />, mentor);
+  expect(await screen.findByText(/another mentor has to claim it/)).toBeInTheDocument();
+});
+
+test("when the session has ended, typed text stays and the user is told", async () => {
+  const signedOut = failure(401, "NOT_AUTHENTICATED", "Please sign in to continue.");
+  let ended = false;
+  ticketApi(
+    {},
+    {
+      "GET /users/me": () => (ended ? signedOut() : { body: junior }),
+      "GET /tickets/ticket-1": () => (ended ? signedOut() : { body: ticket }),
+      "POST /tickets/ticket-1/messages": () => {
+        ended = true;
+        return signedOut();
+      },
+    },
+  );
+  show(
+    <>
+      <TicketView id="ticket-1" />
+      <Toaster />
+    </>,
+    junior,
+    createQueryClient(),
+  );
+  await userEvent.type(await screen.findByLabelText("Your reply"), "A long explanation");
+  await userEvent.click(screen.getByRole("button", { name: "Send reply" }));
+  expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+  expect(screen.getByLabelText("Your reply")).toHaveValue("A long explanation");
+});
+
+// --- Home page and status page -------------------------------------------------------------------
+
+test("the home page says how many open tickets there are", async () => {
+  mockApi({
+    "GET /dashboard": {
+      employee: { recent_conversations: [], open_tickets: { items: [ticket], total: 13 } },
+      mentor: null,
+      knowledge: null,
+    },
+    "GET /ai/status": { mode: "live" },
+  });
+  show(<HomeView />, junior);
+  const heading = await screen.findByRole("heading", { name: /Your open tickets/ });
+  expect(heading.parentElement).toHaveTextContent("13");
+});
+
+test.each([
+  ["down", "Down"],
+  ["degraded", "Partly working"],
+  ["ok", "Connected"],
+])("in production the status page shows the overall state %s", async (status, label) => {
+  mockApi({ "GET /health/ready": { status, components: null } });
+  show(<StatusView />);
+  const row = (await screen.findByText("Everything else")).closest("li");
+  expect(row).toHaveTextContent(label);
+  expect(screen.queryByRole("button", { name: "Send test message" })).not.toBeInTheDocument();
 });

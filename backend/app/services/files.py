@@ -62,7 +62,13 @@ class CheckedFile:
 def clean_file_name(name: str) -> str:
     """Keep only the last path part and drop control characters. Used for display only."""
     base = PurePosixPath(name.replace("\\", "/")).name
-    return re.sub(r"[\x00-\x1f\x7f]", "", base).strip()[:200] or "document"
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base).strip()
+    if len(base) > 200:
+        stem, dot, extension = base.rpartition(".")
+        # Shorten the name, but keep its extension.
+        short = dot and len(extension) <= 10
+        base = f"{stem[: 199 - len(extension)]}.{extension}" if short else base[:200]
+    return base or "document"
 
 
 def check_text_upload(

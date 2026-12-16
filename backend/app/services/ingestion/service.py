@@ -3,7 +3,9 @@
 import logging
 import uuid
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import delete, select
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -16,16 +18,23 @@ from app.services.rag.vector_store import VectorRecord, VectorStoreError
 logger = logging.getLogger("app.ingestion")
 
 
+# The database is away for a moment. The worker tries these jobs again later.
+DATABASE_AWAY = (OperationalError, InterfaceError)
+
+
 class IngestionFailed(Exception):
     """The message is shown to the person who manages documents."""
 
 
 def ingest_source(db: Session, source_id: uuid.UUID) -> None:
-    """Safe to run more than once for the same document: each run replaces the last one."""
+    """Safe to run more than once for the same document.
+
+    A repeated job leaves a finished document alone, because answers may be using it.
+    """
     source = db.scalar(
         select(KnowledgeSource).where(KnowledgeSource.id == source_id).with_for_update()
     )
-    if source is None or source.status == "archived":
+    if source is None or source.status in ("indexed", "archived"):
         return
     source.status = "processing"
     source.error_message = None
@@ -33,6 +42,8 @@ def ingest_source(db: Session, source_id: uuid.UUID) -> None:
 
     try:
         count = _index(db, source)
+    except DATABASE_AWAY:
+        raise
     except Exception as exc:
         db.rollback()
         source = db.get(KnowledgeSource, source_id)
@@ -95,10 +106,12 @@ def _index(db: Session, source: KnowledgeSource) -> int:
 def _explain(exc: Exception) -> str:
     if isinstance(exc, IngestionFailed):
         return str(exc)
+    if isinstance(exc, SoftTimeLimitExceeded):
+        return "This document takes too long to process. Please split it into smaller files."
     if isinstance(exc, EmbeddingError):
         return (
             "The text could not be prepared for search. Check that the search model is available."
         )
     if isinstance(exc, VectorStoreError):
-        return "The search index could not be reached."
+        return "The search index could not be reached. Please upload the document again."
     return "This document could not be processed because of an unexpected problem."

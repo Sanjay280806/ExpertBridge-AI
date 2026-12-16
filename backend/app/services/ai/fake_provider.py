@@ -10,7 +10,7 @@ from typing import Any
 
 from app.services.ai.provider import AIMode, LLMResult
 
-_DOCUMENT = re.compile(r'<document id="(S\d+)"[^>]*>\n(.*?)\n</document>', re.DOTALL)
+_DOCUMENT = re.compile(r'<document id="(S\d+)"[^\n]*>\n(.*?)\n</document>', re.DOTALL)
 _QUESTION = re.compile(r"<question>\n(.*?)\n</question>", re.DOTALL)
 _STOP_WORDS = set(
     "a an and are can do does for from how i if in is it me my of on or our should tell the to we "  # noqa: SIM905

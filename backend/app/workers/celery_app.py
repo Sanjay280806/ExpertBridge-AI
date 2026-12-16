@@ -1,7 +1,9 @@
 """Background worker. Start it with: celery -A app.workers.celery_app worker"""
 
+import logging
+
 from celery import Celery
-from celery.signals import setup_logging
+from celery.signals import setup_logging, worker_process_init, worker_ready
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -23,3 +25,21 @@ celery_app.conf.update(
 @setup_logging.connect
 def _use_our_logging(**_: object) -> None:
     configure_logging()
+
+
+@worker_ready.connect
+def _resume(**_: object) -> None:
+    from app.workers.tasks import resume_unfinished
+
+    try:
+        resume_unfinished()
+    except Exception:
+        # The worker must start anyway, so that new documents are processed.
+        logging.getLogger("app.worker").warning("Could not look for unfinished documents")
+
+
+@worker_process_init.connect
+def _prepare_search_model(**_: object) -> None:
+    from app.services import registry
+
+    registry.warm_up_search()

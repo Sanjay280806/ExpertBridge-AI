@@ -1,5 +1,6 @@
 """Finds passages the AI is allowed to use."""
 
+import logging
 import uuid
 from dataclasses import dataclass
 
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import KnowledgeChunk, KnowledgeSource
 from app.services import registry
+
+logger = logging.getLogger("app.rag.retrieval")
 
 
 @dataclass(frozen=True)
@@ -30,12 +33,21 @@ def retrieve(db: Session, question: str) -> list[RetrievedChunk]:
     """Return relevant passages, best first. An empty list means there is no evidence."""
     settings = get_settings()
     allowed = [str(id_) for id_ in db.scalars(select(KnowledgeSource.id).where(usable_sources()))]
+    db.commit()  # give the database connection back while searching
     if not allowed:
         return []
 
     vector = registry.embeddings().embed_query(question)
     hits = registry.vector_store().search(vector, settings.ai_retrieval_top_k, allowed)
     scores = {hit.id: hit.score for hit in hits if hit.score >= settings.ai_min_relevance}
+    if not scores:
+        logger.info(
+            "No passage fits the question, so the AI model is not asked",
+            extra={
+                "best_score": round(max((hit.score for hit in hits), default=0), 3),
+                "minimum": settings.ai_min_relevance,
+            },
+        )
 
     # PostgreSQL decides what may be used. Anything stale in the vector store is dropped here.
     rows = db.execute(

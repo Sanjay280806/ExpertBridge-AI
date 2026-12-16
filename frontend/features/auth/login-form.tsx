@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api, safeNextPath } from "@/lib/api";
+import { announceUser } from "@/lib/session-events";
 import type { Me } from "@/types/api";
 
 const schema = z.object({
@@ -33,6 +34,7 @@ export function LoginForm() {
     onSuccess: (me) => {
       queryClient.clear();
       queryClient.setQueryData(["me"], me);
+      announceUser(me.id);
       router.replace(next);
     },
   });

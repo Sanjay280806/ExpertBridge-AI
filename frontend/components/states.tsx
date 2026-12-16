@@ -76,6 +76,38 @@ export function LoadingRows({ rows = 3, className }: { rows?: number; className?
   );
 }
 
+/** Loads the next part of a list that grows on the page. */
+export function LoadMore({
+  list,
+  label,
+  className,
+}: {
+  list: {
+    hasNextPage: boolean;
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    error: unknown;
+    fetchNextPage: () => unknown;
+  };
+  label: string;
+  className?: string;
+}) {
+  if (!list.hasNextPage) return null;
+  return (
+    <div className={cn("flex flex-col items-center gap-2", className)}>
+      {list.isFetchNextPageError && <ErrorState error={list.error} />}
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={list.isFetchingNextPage}
+        onClick={() => void list.fetchNextPage()}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+}
+
 /** Moves through a long list one page at a time. Hidden when everything fits on one page. */
 export function Pager({
   offset,

@@ -27,6 +27,8 @@ docker compose up --build --detach --wait
 docker compose exec backend python -m app.seed
 ```
 
+On Linux and macOS, write `python3` instead of `python` if the first command is not found.
+
 1. The first command creates your `.env` file with a random secret key.
 2. The second builds and starts everything, and creates the database tables. The first time, it downloads a lot and can take 20 minutes or more on a slow connection.
 3. The third adds the demo accounts and five demo documents. It is safe to run again.
@@ -45,6 +47,8 @@ The application works with any model server that has an OpenAI-compatible API, s
    LOCAL_LLM_BASE_URL=http://ADDRESS-OF-THE-SERVER:PORT/v1
    LOCAL_LLM_MODEL=name-of-the-model
    ```
+
+   The short form `ADDRESS-OF-THE-SERVER:PORT` also works.
 
    To find the exact model name, open `http://ADDRESS-OF-THE-SERVER:PORT/v1/models`.
 
@@ -107,7 +111,9 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `SECRET_KEY` | Signs the login cookies. `scripts/setup.py` creates it |
 | `LLM_PROVIDER` | `local` for a real model, or `fake` for simulated answers |
 | `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` | Address and name of the AI model |
-| `LOCAL_LLM_REASONING_EFFORT` | `off`, `low`, `high` or `xhigh`. Lower is faster |
+| `LOCAL_LLM_REASONING_EFFORT` | `off`, `low`, `high` or `xhigh`. Lower is faster. Some servers, such as Ollama, may ignore it |
+| `LLM_TIMEOUT_SECONDS` | How long to wait for the model. At most 140 |
+| `EMBEDDING_MODEL` | The search model. Do not change it after documents were added, or the AI finds nothing in them |
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
 
@@ -137,8 +143,17 @@ To measure search and answer quality on a fixed set of questions, see [docs/eval
 
 ```bash
 docker compose down             # stop, keep all data
-docker compose down --volumes   # stop and delete all data
+docker compose down --volumes   # stop and delete all data, also the downloaded search model
 ```
+
+To delete the data but keep the search model, so that nothing has to be downloaded again:
+
+```bash
+docker compose down
+docker volume rm expertbridge_postgres expertbridge_redis expertbridge_chroma expertbridge_uploads
+```
+
+After both ways, start again with the second and third command from [Start the project](#start-the-project).
 
 ## Common problems
 
@@ -148,9 +163,12 @@ docker compose down --volumes   # stop and delete all data
 | The site opens, but signing in fails with "unexpected address" | Open the site with the exact address in `FRONTEND_URL`. `127.0.0.1` and `localhost` count as different addresses |
 | "Too many attempts" when signing in | Wait one minute |
 | No AI answers | Open the status page. Check that the model server is running and reachable from this computer |
-| AI answers are slow | Set `LOCAL_LLM_REASONING_EFFORT=off`, or raise `LLM_TIMEOUT_SECONDS` |
+| `service "backend" is not running` | The system is not started, or a setting in `.env` is wrong. Run `docker compose up --detach --wait`, then read the reason with `docker compose logs migrate` |
+| "Not enough evidence", although a document covers the question | On **Company documents**, check the file name and that the document shows **Used by the AI**. The line below the answer says whether the AI model was asked |
+| AI answers are slow | Set `LOCAL_LLM_REASONING_EFFORT=off` |
+| "The AI assistant is not available" after a long wait | Raise `LLM_TIMEOUT_SECONDS`, to 140 at most |
 | A document stays on "Waiting to be processed" | The worker may be stopped. Check `docker compose ps` and `docker compose logs worker` |
-| Something else | `docker compose logs backend worker` shows recent errors. Each one has a request ID, which is also in the response headers |
+| Something else | `docker compose logs backend worker` shows recent errors. An error that belongs to a request has its request ID, which is also in the response header `X-Request-ID` |
 
 ## Known limitations
 
@@ -158,7 +176,7 @@ This is Phase 1: every part of the main workflow works, but in a simple form. Th
 
 ## Deployment
 
-The Docker Compose setup is for development on one computer. It is not ready for the internet: the default database password is public, and there is no HTTPS or backup. Production deployment is planned for slice 6.12. Setting `APP_ENV=production` already turns on secure cookies and refuses simulated answers, the demo data and the example secret key.
+The Docker Compose setup is for development on one computer. It is not ready for the internet: the default database password is public, and there is no HTTPS or backup. Production deployment is planned for slice 6.12. Setting `APP_ENV=production` already turns on secure cookies and refuses simulated answers, the demo data, the demo accounts and the example secret key.
 
 ## More documentation
 

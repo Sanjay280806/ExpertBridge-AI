@@ -58,7 +58,7 @@ class RequestContextMiddleware:
                     "request",
                     extra={
                         "method": scope["method"],
-                        "path": scope["path"],
+                        "path": scope["path"][:300],
                         "status": status,
                         "duration_ms": round((time.perf_counter() - started) * 1000),
                     },

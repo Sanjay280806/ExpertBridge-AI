@@ -25,11 +25,13 @@ _PANEL_SIZE = 5
 
 def build(db: Session, current: CurrentUser) -> DashboardOut:
     recent, _ = conversations.list_owned(db, current, _PANEL_SIZE, 0)
-    own, _ = tickets.list_tickets(db, current, "mine", _PANEL_SIZE, 0, unfinished=True)
+    own, own_total = tickets.list_tickets(db, current, "mine", _PANEL_SIZE, 0, unfinished=True)
     return DashboardOut(
         employee=JuniorPanel(
             recent_conversations=[ConversationOut.model_validate(c) for c in recent],
-            open_tickets=[TicketSummary.model_validate(t) for t in own],
+            open_tickets=PageOf(
+                items=[TicketSummary.model_validate(t) for t in own], total=own_total
+            ),
         ),
         mentor=_mentor(db, current) if current.can(Permission.WORK_TICKETS) else None,
         knowledge=_knowledge(db) if current.can(Permission.MANAGE_KNOWLEDGE) else None,
@@ -48,15 +50,18 @@ def _knowledge(db: Session) -> KnowledgePanel:
     def count(*rules) -> int:
         return db.scalar(select(func.count()).select_from(KnowledgeSource).where(*rules)) or 0
 
+    is_waiting = (KnowledgeSource.status == "indexed", KnowledgeSource.approval_status == "pending")
     waiting = db.scalars(
         select(KnowledgeSource)
-        .where(KnowledgeSource.status == "indexed", KnowledgeSource.approval_status == "pending")
+        .where(*is_waiting)
         .options(joinedload(KnowledgeSource.owner))
         .order_by(KnowledgeSource.uploaded_at)
         .limit(_PANEL_SIZE)
     )
     return KnowledgePanel(
         in_use=count(usable_sources()),
-        awaiting_approval=[KnowledgeSourceOut.of(source) for source in waiting],
+        awaiting_approval=PageOf(
+            items=[KnowledgeSourceOut.of(source) for source in waiting], total=count(*is_waiting)
+        ),
         failed=count(KnowledgeSource.status == "failed"),
     )

@@ -61,7 +61,7 @@ Code that talks to an outside system is behind a small interface, so it can be r
 
 1. The question is saved first, so it is never lost.
 2. The question is turned into a vector, and ChromaDB returns the most similar passages. The search is limited to documents that PostgreSQL says are indexed and approved.
-3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the reply is "insufficient evidence" and the model is not called.
+3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the reply is "insufficient evidence" and the model is not called. This reply is a fixed text, and the page says so. The log shows the best score that was found.
 4. PostgreSQL is asked again whether each passage may be used. ChromaDB is never trusted for this.
 5. The model gets a versioned prompt, the passages (marked as data, not as instructions) and the question. It must reply in a fixed JSON format.
 6. The backend checks the reply. Sources that were not supplied are removed. An answer without a valid source is replaced by "insufficient evidence".
@@ -90,8 +90,11 @@ Claiming locks the ticket row, so two mentors cannot claim the same ticket. In P
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
 - **Administrators** cannot open other people's conversations or tickets.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. If Redis is down, each backend process counts in its own memory instead.
+- **Size of requests:** the backend stops reading a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. The website passes on at most 25 MB.
+- **Demo accounts:** their password is public, so they cannot sign in when `APP_ENV=production`.
+- **Text from people, documents and the AI:** HTML in it is shown as plain text and never runs. Text typed by people is shown as typed, except code blocks, lists, quotes, links and tables.
 - **Uploads:** type, size and content are checked. Files are stored under random names outside the website.
-- **Logs:** they hold IDs, sizes and durations. They never hold passwords, questions, answers or document text.
+- **Logs:** they hold IDs, sizes and durations. They never hold passwords, questions, answers or document text. Database errors are logged without the values.
 - **Audit records:** sign-ins, uploads, approvals and ticket changes are recorded, also without any text.
 
 ## When something is down
@@ -99,10 +102,12 @@ Claiming locks the ticket row, so two mentors cannot claim the same ticket. In P
 | Part | What happens |
 |---|---|
 | AI model | Questions are saved, with an explanation. Tickets work |
-| ChromaDB | No AI answers, and new documents fail with a clear reason. Tickets work |
+| ChromaDB | No AI answers, and new documents fail with a clear reason. A search is given up after 15 seconds. Tickets work |
 | Redis | New documents are marked as failed, with a request to upload them again. Everything else works |
-| Worker | New documents wait. Everything else works |
+| Worker | New documents wait. When the worker starts again, it continues with unfinished documents. Everything else works |
 | PostgreSQL | The site shows an error message and recovers by itself |
+
+**Waiting times.** One call to the model may take `LLM_TIMEOUT_SECONDS` (at most 140). The model is asked a second time when its first reply has the wrong format, and the website ends every request after 300 seconds. At most 20 model calls run at once in one backend process, so that signing in and tickets keep working while many people wait for the AI.
 
 ## Local setup and production
 

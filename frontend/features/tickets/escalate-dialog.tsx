@@ -4,8 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, LifeBuoy } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { useForm, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
 import { Markdown } from "@/components/markdown";
@@ -24,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { shorten } from "@/lib/format";
+import { useMounted } from "@/lib/use-mounted";
 import type { Message } from "@/types/api";
 
 import { useCreateTicket } from "./queries";
@@ -45,14 +45,30 @@ export function EscalateDialog({
   label,
   variant = "default",
   share,
+  onOpenChange,
 }: {
   label: string;
   variant?: "default" | "outline";
   share?: Share;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+  // Kept outside the window, so that closing it by accident does not delete the text.
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      title: share?.question ? shorten(share.question, 120) : "",
+      description: share ? firstDescription(share).slice(0, 5000) : "",
+      priority: "normal",
+    },
+  });
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button variant={variant}>
           <LifeBuoy aria-hidden /> {label}
@@ -65,7 +81,7 @@ export function EscalateDialog({
             This creates a ticket. Any senior mentor can pick it up and reply to you there.
           </DialogDescription>
         </DialogHeader>
-        <TicketForm share={share} onCancel={() => setOpen(false)} />
+        <TicketForm form={form} share={share} onCancel={() => changeOpen(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -81,30 +97,29 @@ function firstDescription({ message, question }: Share): string {
   return question ? `${reason}\n\n${question}` : reason;
 }
 
-function TicketForm({ share, onCancel }: { share?: Share; onCancel: () => void }) {
+function TicketForm({
+  form,
+  share,
+  onCancel,
+}: {
+  form: UseFormReturn<Values>;
+  share?: Share;
+  onCancel: () => void;
+}) {
   const router = useRouter();
   const create = useCreateTicket();
-  const form = useForm<Values>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      title: share?.question ? shorten(share.question, 120) : "",
-      description: share ? firstDescription(share).slice(0, 5000) : "",
-      priority: "normal",
-    },
-  });
+  const mounted = useMounted();
   const { errors } = form.formState;
 
-  const submit = form.handleSubmit((values) =>
-    create.mutate(
-      { ...values, message_id: share?.message.id ?? null },
-      {
-        onSuccess: (ticket) => {
-          toast.success(`Ticket ${ticket.ticket_number} created`);
-          router.push(`/tickets/${ticket.id}`);
-        },
-      },
-    ),
-  );
+  const submit = form.handleSubmit(async (values) => {
+    const ticket = await create
+      .mutateAsync({ ...values, message_id: share?.message.id ?? null })
+      .catch(() => null); // The error is shown above the form.
+    if (!ticket) return;
+    form.reset();
+    // Whoever closed the window in the meantime stays on this page.
+    if (mounted.current) router.push(`/tickets/${ticket.id}`);
+  });
 
   return (
     <form noValidate onSubmit={submit}>

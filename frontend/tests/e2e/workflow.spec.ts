@@ -21,7 +21,15 @@ async function ask(page: Page, question: string) {
   await page.getByLabel("Write your question").fill(question);
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page).toHaveURL(/\/assistant\/[0-9a-f-]{36}$/);
-  return page.getByRole("article", { name: "AI answer" });
+  // "AI assistant" is the name of the fixed reply "not enough evidence".
+  return page.getByRole("article", { name: /^AI (answer|assistant)$/ });
+}
+
+async function expectNoSidewaysScroll(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, `${page.url()} must not scroll sideways`).toBeLessThanOrEqual(0);
 }
 
 test("the core workflow, from a document to a resolved ticket", async ({ browser }) => {
@@ -38,6 +46,7 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
   await test.step("the AI does not know the subject yet", async () => {
     const answer = await ask(junior, question);
     await expect(answer).toContainText("Not enough evidence");
+    await expect(answer).toContainText("the AI model was not asked");
   });
 
   await test.step("an admin uploads a document and watches it become ready", async () => {
@@ -99,7 +108,7 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
   await test.step("a mentor claims the ticket and replies", async () => {
     await mentor.getByRole("link", { name: "Mentor queue", exact: true }).click();
     await mentor.getByRole("link", { name: new RegExp(ticketTitle) }).click();
-    await expect(mentor.getByRole("article", { name: "AI answer" })).toBeVisible();
+    await expect(mentor.getByRole("article", { name: "AI assistant" })).toBeVisible();
     await mentor.getByRole("button", { name: "Claim this ticket" }).click();
     await mentor.getByLabel("Your reply").fill("It opens at 8 in the morning.");
     await mentor.getByRole("button", { name: "Send reply" }).click();
@@ -121,6 +130,7 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
     await dialog.getByLabel("Summary of the solution").fill("The cafeteria opens at 8.");
     await dialog.getByRole("button", { name: "Resolve ticket" }).click();
     await expect(mentor.getByRole("region", { name: "Resolution" })).toBeVisible();
+    await expect(mentor.getByText(/^EB-\d{6} resolved$/)).toBeVisible();
   });
 
   await test.step("the junior reads the resolution", async () => {
@@ -220,10 +230,7 @@ test("the pages fit on a phone and work with the keyboard", async ({ browser }) 
   for (const path of ["/", "/assistant", "/tickets", "/queue", "/status"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(overflow, `${path} must not scroll sideways`).toBeLessThanOrEqual(0);
+    await expectNoSidewaysScroll(page);
   }
 
   await page.goto("/");
@@ -231,4 +238,87 @@ test("the pages fit on a phone and work with the keyboard", async ({ browser }) 
   await page.getByRole("dialog").getByRole("link", { name: "Mentor queue" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mentor queue");
   await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("long texts fit on a phone and a long summary can still be saved", async ({ browser }) => {
+  const junior = await signIn(browser, "junior2");
+  const mentor = await signIn(browser, "mentor1");
+  const admin = await signIn(browser, "admin");
+  const phone = { width: 360, height: 740 };
+  const longWord = "packages/authentication/".repeat(6);
+  const title = "How should I name a branch for a bug fix when two teams work on the same part?";
+
+  await test.step("an answer with a source, and a question with a long path", async () => {
+    await junior.setViewportSize(phone);
+    const answer = await ask(junior, "How should I name a branch for a bug fix?");
+    await expect(answer.getByRole("button", { name: "Show source 1" })).toBeVisible();
+    await expectNoSidewaysScroll(junior);
+    await ask(junior, `What is in ${longWord}?`);
+    await expectNoSidewaysScroll(junior);
+    await expect(junior.getByRole("button", { name: "Ask", exact: true })).toBeInViewport();
+  });
+
+  await test.step("a ticket with a long title, on the ticket page and the home page", async () => {
+    await junior.goto("/tickets");
+    await junior.getByRole("button", { name: /Ask a senior employee/ }).click();
+    await junior.getByLabel("Title").fill(title);
+    await junior.getByLabel("What do you need help with?").fill(`The folder is ${longWord}`);
+    await junior.getByRole("button", { name: "Create ticket" }).click();
+    await expect(junior.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expectNoSidewaysScroll(junior);
+    await junior.goto("/");
+    await expect(junior.getByRole("link", { name: /two teams/ })).toBeVisible();
+    await expectNoSidewaysScroll(junior);
+  });
+
+  await test.step("the document list", async () => {
+    await admin.setViewportSize(phone);
+    await admin.goto("/admin/knowledge");
+    await expect(admin.getByText("Used by the AI").first()).toBeVisible();
+    await expectNoSidewaysScroll(admin);
+  });
+
+  await test.step("a summary of 45 lines", async () => {
+    await mentor.goto("/queue");
+    await mentor.getByRole("link", { name: /two teams/ }).click();
+    await mentor.getByRole("button", { name: "Claim this ticket" }).click();
+    await mentor.getByRole("button", { name: "Resolve ticket" }).click();
+    const dialog = mentor.getByRole("dialog");
+    await dialog.getByLabel("Summary of the solution").fill("One more step\n".repeat(45));
+    await dialog.getByRole("button", { name: "Resolve ticket" }).click();
+    await expect(mentor.getByRole("region", { name: "Resolution" })).toBeVisible();
+  });
+});
+
+test("problems are explained instead of leaving the user waiting", async ({ browser }) => {
+  await test.step("a file above 10 MB reaches the API, and one above 20 MB is stopped", async () => {
+    const admin = await signIn(browser, "admin");
+    await admin.goto("/admin/knowledge");
+    const upload = async (megabytes: number) => {
+      const buffer = Buffer.alloc(megabytes * 1024 * 1024);
+      const file = { name: "large.txt", mimeType: "text/plain", buffer };
+      await admin.getByLabel("File").setInputFiles(file);
+      await admin.getByRole("button", { name: "Upload" }).click();
+    };
+    await upload(12);
+    // The file holds no text, so the API itself refuses it.
+    await expect(admin.getByRole("alert").filter({ hasText: /text/ })).toBeVisible();
+    await upload(21);
+    await expect(admin.getByText("Choose a file of at most 20 MB")).toBeVisible();
+  });
+
+  await test.step("without a connection, the text stays and can be sent later", async () => {
+    const junior = await signIn(browser, "junior3");
+    await junior.goto("/tickets");
+    await junior.getByRole("button", { name: /Ask a senior employee/ }).click();
+    const dialog = junior.getByRole("dialog");
+    await dialog.getByLabel("Title").fill("Wi-Fi is gone");
+    await dialog.getByLabel("What do you need help with?").fill("Nothing loads");
+    await junior.context().setOffline(true);
+    await dialog.getByRole("button", { name: "Create ticket" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("connection");
+    await junior.context().setOffline(false);
+    await dialog.getByRole("button", { name: "Create ticket" }).click();
+    await expect(junior.getByRole("heading", { level: 1 })).toHaveText("Wi-Fi is gone");
+  });
 });

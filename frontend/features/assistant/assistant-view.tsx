@@ -2,14 +2,14 @@
 
 import { Bot, MessageCircleQuestion, Plus, RotateCw, TriangleAlert, UserRound } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
-import { EmptyState, ErrorState, LoadingRows } from "@/components/states";
+import { EmptyState, ErrorState, LoadingRows, LoadMore } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useAIMode } from "@/components/app-shell";
 import { EscalateDialog } from "@/features/tickets/escalate-dialog";
-import { ApiError, errorMessage } from "@/lib/api";
+import { errorMessage, isNotFound } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/types/api";
@@ -20,7 +20,7 @@ import { useAsk, useConversation, useConversations, useLatestAsk, useMessages } 
 
 export function AssistantView({ conversationId }: { conversationId?: string }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
       <div className="lg:border-r lg:pr-5">
         <Button asChild variant="outline" className="mb-3 w-full">
           <Link href="/assistant">
@@ -50,7 +50,7 @@ export function AssistantView({ conversationId }: { conversationId?: string }) {
 function ConversationList({ currentId }: { currentId?: string }) {
   const list = useConversations();
   if (list.isPending) return <LoadingRows rows={3} />;
-  if (list.isError) return <ErrorState error={list.error} onRetry={() => list.refetch()} />;
+  if (!list.data) return <ErrorState error={list.error} onRetry={() => list.refetch()} />;
 
   const conversations = list.data.pages.flatMap((page) => page.items);
   if (conversations.length === 0) {
@@ -73,23 +73,13 @@ function ConversationList({ currentId }: { currentId?: string }) {
                 id === currentId ? "bg-accent text-accent-foreground" : "hover:bg-muted",
               )}
             >
-              <span className="line-clamp-2">{title}</span>
+              <span className="line-clamp-2 wrap-break-word">{title}</span>
               <span className="text-xs text-muted-foreground">{formatDateTime(updated_at)}</span>
             </Link>
           </li>
         ))}
       </ul>
-      {list.hasNextPage && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="mt-1 w-full"
-          disabled={list.isFetchingNextPage}
-          onClick={() => list.fetchNextPage()}
-        >
-          Show more
-        </Button>
-      )}
+      <LoadMore list={list} label="Show more" className="mt-1" />
     </nav>
   );
 }
@@ -150,7 +140,11 @@ function ExistingConversation({ id }: { id: string }) {
   const messages = useMessages(id);
   const latest = useLatestAsk(id);
   const { send } = useAsk(id);
+  // The question whose "Ask a senior employee" window is open.
+  const [helpFor, setHelpFor] = useState<Message | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const newest = useRef<HTMLDivElement>(null);
+  const shownId = useRef<string | null>(null);
 
   const items = messages.data ?? [];
   const last = items.at(-1);
@@ -159,12 +153,27 @@ function ExistingConversation({ id }: { id: string }) {
   // The question is saved before the AI starts, so a refresh can already include it.
   const questionIsSaved = last?.sender_type === "user" && last.content === sentText;
 
+  // Kept while its window is open, because an answer may arrive while the user is writing.
+  const unanswered = helpFor ?? (!isAsking && last?.sender_type === "user" ? last : null);
+
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [last?.id, isAsking]);
+    if (isAsking) end.current?.scrollIntoView({ block: "end" });
+  }, [isAsking]);
+
+  const isLoaded = messages.data !== undefined;
+  const lastId = last?.id ?? "";
+  const lastIsAnswer = last !== undefined && last.sender_type !== "user";
+  useEffect(() => {
+    if (!isLoaded) return;
+    // A new answer is shown from its beginning, everything else from the end.
+    const isNewAnswer = shownId.current !== null && lastIsAnswer;
+    shownId.current = lastId;
+    if (isNewAnswer) newest.current?.scrollIntoView({ block: "start" });
+    else end.current?.scrollIntoView({ block: "end" });
+  }, [isLoaded, lastId, lastIsAnswer]);
 
   const error = conversation.error ?? messages.error;
-  if (error instanceof ApiError && error.status === 404) {
+  if (isNotFound(error)) {
     return (
       <EmptyState
         icon={MessageCircleQuestion}
@@ -186,35 +195,38 @@ function ExistingConversation({ id }: { id: string }) {
 
   return (
     <div className="flex min-h-[calc(100dvh-10rem)] flex-col">
-      <h1 className="mb-5 text-lg font-semibold">{conversation.data?.title ?? "Conversation"}</h1>
-      {messages.hasNextPage && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="mx-auto mb-4"
-          disabled={messages.isFetchingNextPage}
-          onClick={() => messages.fetchNextPage()}
-        >
-          Show older messages
-        </Button>
-      )}
+      <h1 className="mb-5 text-lg font-semibold wrap-break-word">
+        {conversation.data?.title ?? "Conversation"}
+      </h1>
+      <LoadMore list={messages} label="Show older messages" className="mb-4" />
 
       <div role="log" aria-label="Messages" className="flex flex-1 flex-col gap-5 pb-6">
         {items.map((message) => (
-          <MessageItem
+          <div
             key={message.id}
-            message={message}
-            question={items.find((item) => item.id === message.question_id)}
-            onRetry={isAsking ? undefined : send}
-          />
+            ref={message === last ? newest : undefined}
+            className="flex scroll-mt-20 flex-col"
+          >
+            <MessageItem
+              message={message}
+              question={items.find((item) => item.id === message.question_id)}
+              onRetry={isAsking ? undefined : send}
+            />
+          </div>
         ))}
         {isAsking && !questionIsSaved && sentText && <QuestionText text={sentText} />}
         {isAsking && <Thinking />}
         {latest?.status === "error" && !questionIsSaved && sentText && (
           <NotSent text={sentText} error={latest.error} onRetry={() => void send(sentText)} />
         )}
-        {!isAsking && last?.sender_type === "user" && (
-          <Unanswered question={last} onRetry={() => void send(last.content)} />
+        {unanswered && (
+          <Unanswered
+            key={unanswered.id}
+            question={unanswered}
+            error={latest?.status === "error" && questionIsSaved ? latest.error : null}
+            onRetry={() => void send(unanswered.content)}
+            onHelpOpenChange={(open) => setHelpFor(open ? unanswered : null)}
+          />
         )}
         <div ref={end} className="scroll-mb-40" />
       </div>
@@ -294,7 +306,7 @@ function Thinking() {
   return (
     <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <Bot aria-hidden className="size-4 animate-pulse text-ai" />
-      Searching company documents and writing an answer. This can take up to a minute.
+      Searching company documents and writing an answer. This can take a few minutes.
     </div>
   );
 }
@@ -315,12 +327,27 @@ function NotSent({ text, error, onRetry }: { text: string; error: unknown; onRet
   );
 }
 
-function Unanswered({ question, onRetry }: { question: Message; onRetry: () => void }) {
+function Unanswered({
+  question,
+  error,
+  onRetry,
+  onHelpOpenChange,
+}: {
+  question: Message;
+  error: unknown;
+  onRetry: () => void;
+  onHelpOpenChange: (open: boolean) => void;
+}) {
   return (
     <section aria-label="System message" className="rounded-xl border border-dashed px-4 py-3">
       <p className="text-sm">
         There is no answer to this question yet. It may still arrive, or the connection was lost.
       </p>
+      {error !== null && (
+        <p role="alert" className="mt-1 text-sm text-destructive">
+          {errorMessage(error)}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={onRetry}>
           <RotateCw aria-hidden /> Ask the AI again
@@ -329,6 +356,7 @@ function Unanswered({ question, onRetry }: { question: Message; onRetry: () => v
           label="Ask a senior employee"
           variant="outline"
           share={{ message: question, question: question.content }}
+          onOpenChange={onHelpOpenChange}
         />
       </div>
     </section>

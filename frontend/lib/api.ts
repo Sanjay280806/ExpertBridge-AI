@@ -1,3 +1,5 @@
+import type { Page } from "@/types/api";
+
 type FieldProblem = { field: string; message: string };
 
 /** A failed request, with a message that is safe to show to the user. */
@@ -60,7 +62,12 @@ export function errorMessage(error: unknown): string {
 }
 
 export function isSignedOut(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401;
+  return error instanceof ApiError && error.code === "NOT_AUTHENTICATED";
+}
+
+/** A damaged address (422) is the same to the reader as an address that does not exist. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 422);
 }
 
 /** Only addresses inside this app are accepted, so a link cannot send people elsewhere. */
@@ -68,9 +75,19 @@ export function safeNextPath(next: string | null): string {
   if (!next) return "/";
   try {
     const url = new URL(next, "http://app.invalid");
-    const inside = url.origin === "http://app.invalid" && next.startsWith("/");
+    const inside =
+      url.origin === "http://app.invalid" &&
+      next.startsWith("/") &&
+      // "/.//other.site" becomes "//other.site", which browsers read as another website.
+      !url.pathname.startsWith("//");
     return inside && !url.pathname.startsWith("/login") ? url.pathname + url.search : "/";
   } catch {
     return "/";
   }
+}
+
+/** Where the next page of a list starts, or undefined when everything is loaded. */
+export function nextOffset<T>(last: Page<T>, pages: Page<T>[]): number | undefined {
+  const loaded = pages.reduce((count, page) => count + page.items.length, 0);
+  return last.items.length > 0 && loaded < last.total ? loaded : undefined;
 }

@@ -6,19 +6,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { useRef } from "react";
 
-import { api } from "@/lib/api";
+import { api, nextOffset } from "@/lib/api";
+import { useMounted } from "@/lib/use-mounted";
 import type { AskResult, Conversation, Message, Page } from "@/types/api";
 
 const CONVERSATIONS = ["conversations"];
 const messagesKey = (conversationId: string) => ["conversations", conversationId, "messages"];
 const ASK = ["ask"];
 const ANSWER_LIMIT_MS = 5 * 60_000;
-
-function nextOffset<T>(last: Page<T>, pages: Page<T>[]): number | undefined {
-  const loaded = pages.reduce((count, page) => count + page.items.length, 0);
-  return last.items.length > 0 && loaded < last.total ? loaded : undefined;
-}
 
 export function useConversations() {
   return useInfiniteQuery({
@@ -62,6 +59,8 @@ type Question = { conversationId: string; content: string };
 export function useAsk(conversationId?: string) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const mounted = useMounted();
+  const isCreating = useRef(false);
   const create = useMutation({
     mutationFn: () => api<Conversation>("/conversations", { method: "POST" }),
   });
@@ -79,17 +78,23 @@ export function useAsk(conversationId?: string) {
   });
 
   return {
-    isStarting: create.isPending,
+    // Still true after success, until the page of the new conversation opens.
+    isStarting: create.isPending || create.isSuccess,
     /** Returns false when the question could not be sent, so that the text can be kept. */
     send: async (content: string): Promise<boolean> => {
       if (conversationId) {
         ask.mutate({ conversationId, content });
         return true;
       }
+      // A double click must not start two conversations.
+      if (isCreating.current) return false;
+      isCreating.current = true;
       const conversation = await create.mutateAsync().catch(() => null);
+      isCreating.current = conversation !== null;
       if (!conversation) return false;
       ask.mutate({ conversationId: conversation.id, content });
-      router.push(`/assistant/${conversation.id}`);
+      // Whoever opened another page in the meantime stays there. The question is in the list.
+      if (mounted.current) router.push(`/assistant/${conversation.id}`);
       return true;
     },
   };

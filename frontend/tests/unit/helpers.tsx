@@ -32,6 +32,7 @@ export const answer: Message = {
   content_format: "markdown",
   created_at: "2026-12-01T10:00:00Z",
   evidence_status: "supported",
+  model_asked: true,
   simulated: false,
   kind: null,
   question_id: "question-1",
@@ -72,6 +73,11 @@ export const ticket: Ticket = {
   allowed_actions: ["reply"],
 };
 
+/** An error as the API sends it. */
+export function failure(status: number, code: string, message: string) {
+  return () => ({ status, body: { error: { code, message, details: [] } } });
+}
+
 type Reply = { status?: number; body: unknown };
 type Call = { method: string; path: string; body: unknown; headers: Headers };
 
@@ -95,8 +101,11 @@ export function mockApi(routes: Record<string, unknown | ((call: Call) => Reply)
   return calls;
 }
 
-export function show(element: ReactNode, user?: Me) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+export function show(
+  element: ReactNode,
+  user?: Me,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   if (user) client.setQueryData(["me"], user);
   return render(
     <QueryClientProvider client={client}>

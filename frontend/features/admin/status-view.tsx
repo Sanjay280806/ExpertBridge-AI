@@ -20,6 +20,11 @@ const PARTS: Record<string, { name: string; purpose: string }> = {
 const STATES: Record<string, { label: string; icon: LucideIcon; className: string }> = {
   up: { label: "Connected", icon: CircleCheck, className: "bg-success-soft text-success" },
   down: { label: "Down", icon: CircleX, className: "bg-destructive/10 text-destructive" },
+  degraded: {
+    label: "Partly working",
+    icon: CircleMinus,
+    className: "bg-warning-soft text-warning",
+  },
   simulated: {
     label: "Simulated",
     icon: FlaskConical,
@@ -63,6 +68,13 @@ export function StatusView() {
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           <Part name="API" purpose="Answers every request from this website" state="up" />
+          {!health.data.components && (
+            <Part
+              name="Everything else"
+              purpose="Database, document search and AI. Details are hidden in production."
+              state={health.data.status === "ok" ? "up" : health.data.status}
+            />
+          )}
           {Object.entries(health.data.components ?? {}).map(([key, state]) => (
             <Part
               key={key}
@@ -73,7 +85,7 @@ export function StatusView() {
           ))}
         </ul>
       )}
-      <AITestPart />
+      {health.data?.components && <AITestPart />}
     </div>
   );
 }

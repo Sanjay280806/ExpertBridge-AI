@@ -3,13 +3,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CircleCheck, Hand, MessagesSquare, SearchX, UserRound } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
 import { Markdown } from "@/components/markdown";
-import { EmptyState, ErrorState, LoadingRows } from "@/components/states";
+import { EmptyState, ErrorState, LoadingRows, LoadMore } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,7 +23,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Textarea } from "@/components/ui/textarea";
 import { AIAnswer } from "@/features/assistant/ai-answer";
 import { useCurrentUser } from "@/features/auth/session";
-import { ApiError } from "@/lib/api";
+import { isNotFound } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { SharedContext, Ticket, TicketMessage } from "@/types/api";
@@ -41,7 +40,7 @@ import { TicketPriorityLabel, TicketStatus } from "./ticket-list";
 export function TicketView({ id }: { id: string }) {
   const ticket = useTicket(id);
 
-  if (ticket.error instanceof ApiError && ticket.error.status === 404) {
+  if (isNotFound(ticket.error)) {
     return (
       <div className="mx-auto max-w-lg pt-12">
         <h1 className="sr-only">Ticket not found</h1>
@@ -65,7 +64,12 @@ export function TicketView({ id }: { id: string }) {
 }
 
 function TicketDetails({ ticket }: { ticket: Ticket }) {
+  const user = useCurrentUser();
   const actions = ticket.allowed_actions;
+  const isOwnWaitingTicket =
+    ticket.status === "open" &&
+    ticket.created_by.id === user.id &&
+    user.permissions.includes("tickets.work");
   return (
     <div className="grid items-start gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <header className="min-w-0">
@@ -76,6 +80,11 @@ function TicketDetails({ ticket }: { ticket: Ticket }) {
       </header>
       <aside className="space-y-4 lg:sticky lg:top-8 lg:col-start-2 lg:row-start-2">
         {actions.includes("claim") && <ClaimButton ticket={ticket} />}
+        {isOwnWaitingTicket && (
+          <p className="rounded-xl border bg-card p-4 text-sm">
+            This is your own ticket, so another mentor has to claim it.
+          </p>
+        )}
         {actions.includes("resolve") && <ResolveDialog ticket={ticket} />}
         <dl className="grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 text-sm lg:grid-cols-1">
           <Fact label="Status">
@@ -158,9 +167,22 @@ function SharedConversation({ context }: { context: SharedContext }) {
   );
 }
 
+function noRepliesText({ status, created_by, assigned_to }: Ticket, userId: string): string {
+  const isOwn = created_by.id === userId;
+  if (status === "resolved") return "The ticket was resolved without a separate reply.";
+  if (status === "open") {
+    return isOwn
+      ? "A senior mentor will reply here after claiming the ticket. You can add details in the meantime."
+      : "Claim the ticket to write the first reply.";
+  }
+  return isOwn
+    ? `${assigned_to?.name ?? "A senior mentor"} has your ticket and will reply here. Refresh the page later to see the reply.`
+    : "Write the first reply below.";
+}
+
 function Replies({ ticket }: { ticket: Ticket }) {
+  const user = useCurrentUser();
   const messages = useTicketMessages(ticket.id);
-  const canReply = ticket.allowed_actions.includes("reply");
 
   return (
     <section aria-labelledby="replies" className="space-y-3">
@@ -173,25 +195,19 @@ function Replies({ ticket }: { ticket: Ticket }) {
         <ErrorState error={messages.error} onRetry={() => messages.refetch()} />
       ) : messages.data.length === 0 ? (
         <EmptyState icon={MessagesSquare} title="No replies yet">
-          {ticket.status === "open"
-            ? "A senior mentor will reply here after claiming the ticket. You can add details in the meantime."
-            : ticket.status === "resolved"
-              ? "The ticket was resolved without a separate reply."
-              : "Write the first reply below."}
+          {noRepliesText(ticket, user.id)}
         </EmptyState>
       ) : (
-        <ol className="space-y-3">
-          {messages.data.map((message) => (
-            <Reply key={message.id} message={message} ticket={ticket} />
-          ))}
-        </ol>
+        <>
+          <LoadMore list={messages} label="Show older replies" />
+          <ol className="space-y-3">
+            {messages.data.map((message) => (
+              <Reply key={message.id} message={message} ticket={ticket} />
+            ))}
+          </ol>
+        </>
       )}
-      {messages.hasNextPage && (
-        <Button variant="outline" size="sm" onClick={() => messages.fetchNextPage()}>
-          Show newer replies
-        </Button>
-      )}
-      {canReply && <ReplyForm ticketId={ticket.id} />}
+      <ReplyForm ticketId={ticket.id} canReply={ticket.allowed_actions.includes("reply")} />
     </section>
   );
 }
@@ -237,21 +253,46 @@ const replySchema = z.object({
 });
 const resolveSchema = text("Write a short summary of the solution");
 
-function ReplyForm({ ticketId }: { ticketId: string }) {
+function ReplyForm({ ticketId, canReply }: { ticketId: string; canReply: boolean }) {
   const reply = useReplyToTicket(ticketId);
   const form = useForm({ resolver: zodResolver(replySchema), defaultValues: { text: "" } });
   const error = form.formState.errors.text;
+  const draft = useWatch({ control: form.control, name: "text" });
 
+  // After claiming, the claim button is gone, so keyboard users continue in the reply field.
+  const couldReply = useRef(canReply);
+  useEffect(() => {
+    if (canReply && !couldReply.current) {
+      document.getElementById("reply")?.focus({ preventScroll: true });
+    }
+    couldReply.current = canReply;
+  }, [canReply]);
+
+  if (!canReply) {
+    // The ticket was closed while someone was still writing, so the text must not just vanish.
+    if (!draft.trim()) return null;
+    return (
+      <Field>
+        <FieldLabel htmlFor="unsent-reply">Your reply was not sent</FieldLabel>
+        <Textarea
+          id="unsent-reply"
+          rows={4}
+          className="max-h-60"
+          readOnly
+          value={draft}
+          aria-describedby="unsent-reply-help"
+        />
+        <FieldDescription id="unsent-reply-help" role="alert">
+          Replies to this ticket are closed. Copy your text if you still need it.
+        </FieldDescription>
+      </Field>
+    );
+  }
   return (
     <form
       noValidate
       onSubmit={form.handleSubmit((values) =>
-        reply.mutate(values.text, {
-          onSuccess: () => {
-            form.reset();
-            toast.success("Reply sent");
-          },
-        }),
+        reply.mutate(values.text, { onSuccess: () => form.reset() }),
       )}
     >
       <FieldGroup className="gap-3">
@@ -260,6 +301,8 @@ function ReplyForm({ ticketId }: { ticketId: string }) {
           <Textarea
             id="reply"
             rows={4}
+            className="max-h-96"
+            readOnly={reply.isPending}
             aria-invalid={!!error}
             aria-describedby="reply-help reply-error"
             {...form.register("text")}
@@ -286,15 +329,7 @@ function ClaimButton({ ticket }: { ticket: Ticket }) {
         Nobody is helping {ticket.created_by.name} yet. After you claim the ticket, only you can
         answer it.
       </p>
-      <Button
-        className="w-full"
-        disabled={claim.isPending}
-        onClick={() =>
-          claim.mutate(undefined, {
-            onSuccess: () => toast.success(`${ticket.ticket_number} is now yours`),
-          })
-        }
-      >
+      <Button className="w-full" disabled={claim.isPending} onClick={() => claim.mutate()}>
         <Hand aria-hidden /> Claim this ticket
       </Button>
     </div>
@@ -314,7 +349,7 @@ function ResolveDialog({ ticket }: { ticket: Ticket }) {
           <CircleCheck aria-hidden /> Resolve ticket
         </Button>
       </DialogTrigger>
-      <DialogContent className="p-5 sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-lg">Resolve {ticket.ticket_number}</DialogTitle>
           <DialogDescription>
@@ -325,12 +360,7 @@ function ResolveDialog({ ticket }: { ticket: Ticket }) {
         <form
           noValidate
           onSubmit={form.handleSubmit((values) =>
-            resolve.mutate(values.text, {
-              onSuccess: () => {
-                setOpen(false);
-                toast.success(`${ticket.ticket_number} resolved`);
-              },
-            }),
+            resolve.mutate(values.text, { onSuccess: () => setOpen(false) }),
           )}
         >
           <FieldGroup>
@@ -340,6 +370,7 @@ function ResolveDialog({ ticket }: { ticket: Ticket }) {
               <Textarea
                 id="resolution-summary"
                 rows={5}
+                className="max-h-60"
                 aria-invalid={!!error}
                 aria-describedby="resolution-error"
                 {...form.register("text")}

@@ -101,6 +101,7 @@ def list_tickets(
 def list_messages(
     db: Session, ticket: Ticket, limit: int, offset: int
 ) -> tuple[list[TicketMessage], int]:
+    """Newest page first in paging, oldest first inside the page."""
     # Internal notes arrive in slice 3.6. The filter is here now so that they can never leak.
     rule = (TicketMessage.ticket_id == ticket.id) & (TicketMessage.visibility == "public")
     total = db.scalar(select(func.count()).select_from(TicketMessage).where(rule)) or 0
@@ -108,11 +109,11 @@ def list_messages(
         select(TicketMessage)
         .where(rule)
         .options(joinedload(TicketMessage.sender))
-        .order_by(TicketMessage.created_at, TicketMessage.id)
+        .order_by(TicketMessage.created_at.desc(), TicketMessage.id)
         .limit(limit)
         .offset(offset)
     )
-    return list(items), total
+    return list(reversed(list(items))), total
 
 
 # --- Changing ----------------------------------------------------------------------------------
@@ -179,6 +180,7 @@ def _snapshot(db: Session, message: Message) -> dict[str, Any]:
         "answer": {
             "content": message.content,
             "evidence_status": message.metadata_json.get("evidence_status"),
+            "model_asked": message.metadata_json.get("model") is not None,
             "simulated": message.metadata_json.get("simulated", False),
             "created_at": message.created_at.isoformat(),
             "sources": [

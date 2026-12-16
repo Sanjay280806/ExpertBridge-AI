@@ -49,3 +49,46 @@ test("links to other websites do not give them access to this page", () => {
   const link = screen.getByRole("link", { name: "docs" });
   expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
 });
+
+const COMMAND =
+  "Run git reset --hard <commit> and then __init__.py, or List<String>, <user>@<host>";
+
+test.each([true, false])("words in angle brackets stay visible (typed by people: %s)", (typed) => {
+  const { container } = render(<Markdown keepLines={typed}>{COMMAND}</Markdown>);
+  expect(container).toHaveTextContent(COMMAND);
+});
+
+test.each([
+  String.raw`\\fileserver\builds and C:\[temp]\_out`,
+  "copy src/*.ts and lib/*.ts, not **this**",
+  "# a comment in a script",
+  "[name]: https://example.com",
+  "&amp; stays &amp;",
+])("text typed by people is shown exactly: %s", (text) => {
+  const { container } = render(<Markdown keepLines>{text}</Markdown>);
+  expect(container.textContent).toBe(text);
+  expect(container.querySelector("h1, em, strong")).toBeNull();
+});
+
+test("people can still use code blocks, lists and links", () => {
+  const { container } = render(
+    <Markdown keepLines>
+      {"- one\n- two\n\n```\na <b>\n```\n\n[docs](https://example.com)"}
+    </Markdown>,
+  );
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(container.querySelector("pre code")).toHaveTextContent("a <b>");
+  expect(screen.getByRole("link", { name: "docs" })).toBeInTheDocument();
+});
+
+test("text cannot imitate a source that was not supplied", () => {
+  render(<Markdown citations={[1]}>{"Real [1], invented [9](#source-9)"}</Markdown>);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  expect(screen.getByText(/invented 9/)).toBeInTheDocument();
+});
+
+test.each([">", "- ", "1. "])("thousands of nested %j do not stop the page", (mark) => {
+  const { container } = render(<Markdown keepLines>{`${mark.repeat(1600)} end`}</Markdown>);
+  expect(container).toHaveTextContent(/end$/);
+});

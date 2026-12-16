@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.core.config import get_settings
+from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.errors import AppError
 from app.core.permissions import Permission, permissions_for
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
@@ -33,6 +33,15 @@ class CurrentUser:
         return permission in self.permissions
 
 
+def is_demo_account(email: str) -> bool:
+    return email.endswith(f"@{DEMO_DOMAIN}")
+
+
+def _may_enter(user: User) -> bool:
+    """The password of the demo accounts is public, so they are refused in production."""
+    return user.is_active and not (get_settings().is_production and is_demo_account(user.email))
+
+
 def login(db: Session, email: str, password: str, client: str) -> UserSession:
     settings = get_settings()
     email = email.strip().lower()
@@ -43,7 +52,7 @@ def login(db: Session, email: str, password: str, client: str) -> UserSession:
 
     user = db.scalar(select(User).where(User.email == email))
     password_ok = verify_password(password, user.password_hash if user else None)
-    if user is None or not password_ok or not user.is_active:
+    if user is None or not password_ok or not _may_enter(user):
         audit.record(db, "auth.login_failed", "user", user.id if user else None, None)
         db.commit()
         # One message for every reason, so it does not reveal which accounts exist.
@@ -82,7 +91,7 @@ def load_session(db: Session, session_id: uuid.UUID) -> CurrentUser | None:
     )
     if session is None or session.revoked_at or session.expires_at <= utcnow():
         return None
-    if not session.user.is_active:
+    if not _may_enter(session.user):
         return None
     roles = [role.name for role in session.user.roles]
     return CurrentUser(session.user, session.id, roles, permissions_for(roles))

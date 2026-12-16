@@ -44,7 +44,7 @@ export function MentorQueueView() {
             view="unassigned"
             empty={
               <EmptyState icon={Inbox} title="Nobody is waiting">
-                New tickets appear here as soon as an employee asks for help.
+                New tickets appear here. Refresh the page to see the latest.
               </EmptyState>
             }
           />

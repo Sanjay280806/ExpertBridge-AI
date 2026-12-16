@@ -52,7 +52,7 @@ Lists accept `limit` (1 to 100, default 20) and `offset`. They return:
 { "items": [], "total": 0 }
 ```
 
-In a conversation, `offset=0` returns the newest messages. Inside each page the oldest comes first, ready to show.
+For messages of a conversation and replies on a ticket, `offset=0` returns the newest ones. Inside each page the oldest comes first, ready to show.
 
 ## Errors
 
@@ -74,7 +74,7 @@ Every error has the same form. `message` is safe to show to the user.
 | 403 | Your role may not do this (`PERMISSION_DENIED`), or the security token is missing (`CSRF_FAILED`) |
 | 404 | It does not exist, **or** you may not know that it exists |
 | 409 | Not possible in the current state, for example `TICKET_ALREADY_CLAIMED` |
-| 413, 415 | The file is too large, or of a type that is not supported |
+| 413, 415 | The request or file is too large, or the file type is not supported |
 | 422 | Some fields are not valid. `details` names each field |
 | 429 | Too many attempts. The header `Retry-After` says how many seconds to wait |
 | 503 | A needed part is not available |

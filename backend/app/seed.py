@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.db import session_scope
 from app.core.permissions import ROLE_DESCRIPTIONS, RoleName
 from app.core.security import hash_password
@@ -20,7 +20,6 @@ from app.services import audit, knowledge
 from app.services.files import check_text_upload
 from app.workers import queue
 
-DEMO_DOMAIN = "demo.expertbridge.example"
 DEMO_PASSWORD = "ExpertBridge-demo-1"  # noqa: S105 - local demo only, documented in the README
 DEMO_DOCUMENT_NOTE = "Fictional demo document"
 SAMPLE_DOCUMENTS = Path("/srv/data/sample_documents")
@@ -90,6 +89,10 @@ def seed_documents(db: Session, owner_id: uuid.UUID, folder: Path) -> list[uuid.
             title = file.data.decode("utf-8").splitlines()[0].lstrip("# ").strip()
             existing = knowledge.add_source(db, owner_id, file, title, DEMO_DOCUMENT_NOTE)
         elif existing.status != "indexed":
+            # Forget the earlier result first. Otherwise it would be reported as the new one.
+            existing.status = "pending"
+            existing.error_message = None
+            db.commit()
             queue.enqueue_ingestion(existing.id)
         ids.append(existing.id)
     return ids
@@ -128,7 +131,11 @@ def main() -> int:
         if not SAMPLE_DOCUMENTS.is_dir():
             print(f"No sample documents found in {SAMPLE_DOCUMENTS}", file=sys.stderr)
             return 1
-        ids = seed_documents(db, users["admin"].id, SAMPLE_DOCUMENTS)
+        try:
+            ids = seed_documents(db, users["admin"].id, SAMPLE_DOCUMENTS)
+        except queue.QueueUnavailable:
+            print("The document worker could not be reached. Check: docker compose ps")
+            return 1
         print(f"Preparing {len(ids)} documents. The first run can take a few minutes...")
         if not approve_when_indexed(db, users["admin"].id, ids, timeout=900):
             print("Some documents are not ready. Check: docker compose logs worker")

@@ -3,12 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import Link from "next/link";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useEffect } from "react";
 
 import { EmptyState, ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, isSignedOut } from "@/lib/api";
+import { watchUser } from "@/lib/session-events";
 import type { Me, Permission } from "@/types/api";
 
 const CurrentUser = createContext<Me | null>(null);
@@ -16,6 +17,8 @@ const CurrentUser = createContext<Me | null>(null);
 /** Loads the signed-in user before any page inside it is shown. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/users/me"), staleTime: 60_000 });
+  const userId = me.data?.id;
+  useEffect(() => (userId ? watchUser(userId) : undefined), [userId]);
 
   if (me.data) return <CurrentUser value={me.data}>{children}</CurrentUser>;
   if (me.error && !isSignedOut(me.error)) {

@@ -31,6 +31,7 @@ import {
 import { useCurrentUser } from "@/features/auth/session";
 import { api } from "@/lib/api";
 import { roleNames } from "@/lib/format";
+import { announceUser } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import type { AIMode, Permission } from "@/types/api";
 
@@ -148,9 +149,12 @@ function Account() {
   const user = useCurrentUser();
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", { method: "POST" }),
-    // A full page load removes everything this user had open from memory.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    onSuccess: () => window.location.assign("/login"),
+    onSuccess: () => {
+      announceUser(null);
+      // A full page load removes everything this user had open from memory.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    },
   });
 
   return (

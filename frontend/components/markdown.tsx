@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
@@ -9,14 +9,55 @@ import { cn } from "@/lib/utils";
 
 type MarkdownNode = {
   type: string;
+  position?: { start: { offset?: number } };
   value?: string;
   label?: string | null;
   url?: string;
   children?: MarkdownNode[];
 };
 
+/** Switched off everywhere, so that <branch-name> stays visible as text. */
+const NO_HTML = ["htmlFlow", "htmlText"];
+
+/**
+ * Also switched off for text typed by people, who do not expect it: src/*.ts, \\server\share,
+ * __init__.py and "# a comment" would change. Code, lists, quotes, links and tables still work.
+ */
+const AS_TYPED = [
+  ...NO_HTML,
+  "attention",
+  "strikethrough",
+  "characterEscape",
+  "characterReference",
+  "hardBreakEscape",
+  "headingAtx",
+  "setextUnderline",
+  "thematicBreak",
+  "definition",
+  "gfmFootnoteDefinition",
+];
+
+/** Removes rules from the parser. The names are those of the micromark library. */
+function withoutRules(this: { data: () => object }, names: string[]) {
+  const data: { micromarkExtensions?: unknown[] } = this.data();
+  (data.micromarkExtensions ??= []).push({ disable: { null: names } });
+}
+
+/** Very deep quotes or lists would freeze the page, so such text is shown without formatting. */
+const TOO_DEEP = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]))){30}/m;
+
 function citationLink(number: string): MarkdownNode {
   return { type: "link", url: `#source-${number}`, children: [{ type: "text", value: number }] };
+}
+
+/** Shows __init__ with its underscores. In these texts it is a name more often than bold text. */
+function keepUnderscores(node: MarkdownNode, source: string): void {
+  node.children = node.children?.flatMap((child) => {
+    keepUnderscores(child, source);
+    if (child.type !== "strong" || source[child.position?.start.offset ?? -1] !== "_") return child;
+    const marks: MarkdownNode = { type: "text", value: "__" };
+    return [marks, ...(child.children ?? []), marks];
+  });
 }
 
 /** Turns [1] into a link to source 1. Code is never changed, because it has no text nodes. */
@@ -54,18 +95,49 @@ export function Markdown({
   children: string;
   citations?: number[];
   onCitation?: (number: number) => void;
-  /** For text typed by people, who expect every new line to stay. */
+  /** For text typed by people, who expect every line and character to stay. */
   keepLines?: boolean;
 }) {
   const citationKey = citations.join(",");
-  const remarkPlugins = useMemo(() => {
+  const remarkPlugins = useMemo((): Options["remarkPlugins"] => {
     const known = new Set(citationKey.split(","));
-    return [remarkGfm, () => (tree: unknown) => linkCitations(tree as MarkdownNode, known)];
-  }, [citationKey]);
+    return [
+      [remarkGfm, { singleTilde: false }],
+      [withoutRules, keepLines ? AS_TYPED : NO_HTML],
+      () => (tree: unknown, file: unknown) => {
+        keepUnderscores(tree as MarkdownNode, String(file));
+        linkCitations(tree as MarkdownNode, known);
+      },
+    ];
+  }, [citationKey, keepLines]);
+  const components = useMemo(
+    () => createComponents(citationKey, onCitation),
+    [citationKey, onCitation],
+  );
 
-  const components: Components = {
+  if (TOO_DEEP.test(children)) {
+    return <p className="prose-text whitespace-pre-wrap">{children}</p>;
+  }
+  return (
+    <div className={cn("prose-text", keepLines && "[&_br]:hidden [&_p]:whitespace-pre-wrap")}>
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={[rehypeSanitize]}
+        disallowedElements={["img"]}
+        components={components}
+      >
+        {children}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+function createComponents(citationKey: string, onCitation?: (number: number) => void): Components {
+  return {
     a: ({ href, children: text }) => {
       const number = /^#source-(\d+)$/.exec(href ?? "")?.[1];
+      // A link such as [9](#source-9) in the text itself must not look like a real source.
+      if (number && !citationKey.split(",").includes(number)) return text;
       if (number) {
         return (
           <button
@@ -93,17 +165,4 @@ export function Markdown({
       </pre>
     ),
   };
-
-  return (
-    <div className={cn("prose-text", keepLines && "[&_p]:whitespace-pre-line")}>
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={[rehypeSanitize]}
-        disallowedElements={["img"]}
-        components={components}
-      >
-        {children}
-      </ReactMarkdown>
-    </div>
-  );
 }

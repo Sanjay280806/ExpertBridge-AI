@@ -1,5 +1,7 @@
 """Creates the configured adapters. Tests replace them with `override`."""
 
+import logging
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
@@ -10,8 +12,14 @@ from app.services.ai.fake_provider import FakeProvider
 from app.services.ai.local_provider import LocalProvider
 from app.services.ai.provider import LLMProvider, UnconfiguredProvider
 from app.services.files import FileStorage, LocalFileStorage
-from app.services.rag.embeddings import EmbeddingProvider, SentenceTransformerEmbeddings
+from app.services.rag.embeddings import (
+    EmbeddingError,
+    EmbeddingProvider,
+    SentenceTransformerEmbeddings,
+)
 from app.services.rag.vector_store import ChromaVectorStore, VectorStore
+
+logger = logging.getLogger("app")
 
 _overrides: dict[str, Any] = {}
 
@@ -80,3 +88,17 @@ def vector_store() -> VectorStore:
 
 def storage() -> FileStorage:
     return _overrides.get("storage") or _build_storage()
+
+
+def warm_up_search() -> None:
+    """Load the search model in the background, so the first question or document is not slow."""
+
+    def load() -> None:
+        provider = embeddings()
+        if isinstance(provider, SentenceTransformerEmbeddings):
+            try:
+                provider.load()
+            except EmbeddingError:
+                logger.warning("The search model could not be loaded yet", exc_info=True)
+
+    threading.Thread(target=load, daemon=True).start()

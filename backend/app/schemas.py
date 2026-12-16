@@ -4,14 +4,23 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 from app.models import KnowledgeSource, Message, Ticket, TicketMessage, User
-from app.services.auth import CurrentUser
+from app.services.auth import CurrentUser, is_demo_account
+
+
+def _without_nul(value: Any) -> Any:
+    """PostgreSQL cannot store this character, which copied terminal output can contain."""
+    return value.replace("\x00", "") if isinstance(value, str) else value
 
 
 def _text(max_length: int, min_length: int = 1) -> Any:
-    return StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length)
+    return Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length),
+        BeforeValidator(_without_nul),
+    ]
 
 
 class Schema(BaseModel):
@@ -27,7 +36,7 @@ class PageOf[T](BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: Annotated[str, _text(320, 3)]
+    email: _text(320, 3)
     password: Annotated[str, Field(min_length=1, max_length=200)]
 
 
@@ -60,7 +69,7 @@ class Me(BaseModel):
             experience_level=user.experience_level,
             roles=current.roles,
             permissions=sorted(current.permissions),
-            is_demo=user.email.endswith("@demo.expertbridge.example"),
+            is_demo=is_demo_account(user.email),
         )
 
 
@@ -99,7 +108,7 @@ class ConversationOut(Schema):
 
 
 class AskIn(BaseModel):
-    content: Annotated[str, _text(4000)]
+    content: _text(4000)
 
 
 class SourceOut(Schema):
@@ -116,6 +125,7 @@ class MessageOut(BaseModel):
     content_format: str
     created_at: datetime
     evidence_status: str | None
+    model_asked: bool
     simulated: bool
     kind: str | None
     question_id: uuid.UUID | None
@@ -131,6 +141,8 @@ class MessageOut(BaseModel):
             content_format=message.content_format,
             created_at=message.created_at,
             evidence_status=facts.get("evidence_status"),
+            # The model is not asked when the search finds nothing. The reply is then a fixed text.
+            model_asked=facts.get("model") is not None,
             simulated=facts.get("simulated", False),
             kind=facts.get("kind"),
             question_id=facts.get("question_id"),
@@ -147,24 +159,25 @@ class AskOut(BaseModel):
 
 
 class TicketIn(BaseModel):
-    title: Annotated[str, _text(200, 3)]
-    description: Annotated[str, _text(5000, 3)]
+    title: _text(200, 3)
+    description: _text(5000, 3)
     # "urgent" needs a reason and extra rules, which slice 3.2 adds.
     priority: Literal["low", "normal", "high"] = "normal"
     message_id: uuid.UUID | None = None
 
 
 class TicketReplyIn(BaseModel):
-    body: Annotated[str, _text(5000)]
+    body: _text(5000)
 
 
 class TicketResolveIn(BaseModel):
-    summary: Annotated[str, _text(5000, 3)]
+    summary: _text(5000, 3)
 
 
 class SharedAnswer(BaseModel):
     content: str
     evidence_status: str | None
+    model_asked: bool | None = None  # unknown for tickets from before this was saved
     simulated: bool
     created_at: datetime
     sources: list[SourceOut]
@@ -223,7 +236,7 @@ class TicketMessageOut(Schema):
 
 class JuniorPanel(BaseModel):
     recent_conversations: list[ConversationOut]
-    open_tickets: list[TicketSummary]
+    open_tickets: PageOf[TicketSummary]
 
 
 class MentorPanel(BaseModel):
@@ -233,7 +246,7 @@ class MentorPanel(BaseModel):
 
 class KnowledgePanel(BaseModel):
     in_use: int
-    awaiting_approval: list[KnowledgeSourceOut]
+    awaiting_approval: PageOf[KnowledgeSourceOut]
     failed: int
 
 
