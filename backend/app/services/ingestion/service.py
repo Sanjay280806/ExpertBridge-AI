@@ -1,0 +1,104 @@
+"""Reads an uploaded document, splits it, and makes it searchable."""
+
+import logging
+import uuid
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models import KnowledgeChunk, KnowledgeSource, utcnow
+from app.services import registry
+from app.services.ingestion.chunking import chunk_document
+from app.services.rag.embeddings import EmbeddingError
+from app.services.rag.vector_store import VectorRecord, VectorStoreError
+
+logger = logging.getLogger("app.ingestion")
+
+
+class IngestionFailed(Exception):
+    """The message is shown to the person who manages documents."""
+
+
+def ingest_source(db: Session, source_id: uuid.UUID) -> None:
+    """Safe to run more than once for the same document: each run replaces the last one."""
+    source = db.scalar(
+        select(KnowledgeSource).where(KnowledgeSource.id == source_id).with_for_update()
+    )
+    if source is None or source.status == "archived":
+        return
+    source.status = "processing"
+    source.error_message = None
+    db.commit()
+
+    try:
+        count = _index(db, source)
+    except Exception as exc:
+        db.rollback()
+        source = db.get(KnowledgeSource, source_id)
+        if source is None:
+            return
+        source.status = "failed"
+        source.error_message = _explain(exc)
+        source.processed_at = utcnow()
+        db.commit()
+        logger.warning(
+            "Document could not be indexed",
+            extra={"source_id": str(source_id)},
+            exc_info=None if isinstance(exc, IngestionFailed) else exc,
+        )
+        return
+    logger.info("Document indexed", extra={"source_id": str(source_id), "chunks": count})
+
+
+def _index(db: Session, source: KnowledgeSource) -> int:
+    settings = get_settings()
+    try:
+        data = registry.storage().read(source.storage_key)
+    except OSError as exc:
+        raise IngestionFailed("The stored file could not be read. Please upload it again.") from exc
+    chunks = chunk_document(
+        data, source.mime_type, settings.ai_chunk_size, settings.ai_chunk_overlap
+    )
+    if not chunks:
+        raise IngestionFailed("No readable text was found in this document.")
+
+    # The title and section are embedded too, so a short passage keeps its topic.
+    vectors = registry.embeddings().embed_documents(
+        [f"{source.title}. {chunk.location or ''}\n{chunk.text}" for chunk in chunks]
+    )
+
+    db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.knowledge_source_id == source.id))
+    records = []
+    for chunk, vector in zip(chunks, vectors, strict=True):
+        chunk_id = uuid.uuid4()
+        db.add(
+            KnowledgeChunk(
+                id=chunk_id,
+                knowledge_source_id=source.id,
+                chunk_index=chunk.index,
+                content=chunk.text,
+                page_or_section=chunk.location,
+                vector_id=str(chunk_id),
+            )
+        )
+        records.append(VectorRecord(str(chunk_id), vector, chunk.text, str(source.id)))
+    db.flush()
+    registry.vector_store().replace_source(str(source.id), records)
+
+    source.status = "indexed"
+    source.processed_at = utcnow()
+    db.commit()
+    return len(chunks)
+
+
+def _explain(exc: Exception) -> str:
+    if isinstance(exc, IngestionFailed):
+        return str(exc)
+    if isinstance(exc, EmbeddingError):
+        return (
+            "The text could not be prepared for search. Check that the search model is available."
+        )
+    if isinstance(exc, VectorStoreError):
+        return "The search index could not be reached."
+    return "This document could not be processed because of an unexpected problem."

@@ -1,0 +1,79 @@
+"""Access rules for the whole API. New endpoints are checked automatically."""
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+PUBLIC = {
+    ("GET", "/api/v1/health"),
+    ("GET", "/api/v1/health/ready"),
+    ("POST", "/api/v1/auth/login"),
+}
+
+# Endpoints that only some roles may use. Everyone else must get 403.
+RESTRICTED = {
+    ("GET", "/api/v1/knowledge/sources"): {"admin", "reviewer"},
+    ("POST", "/api/v1/knowledge/sources"): {"admin", "reviewer"},
+    ("GET", "/api/v1/knowledge/sources/{source_id}"): {"admin", "reviewer"},
+    ("POST", "/api/v1/knowledge/sources/{source_id}/approve"): {"admin", "reviewer"},
+    ("POST", "/api/v1/tickets/{ticket_id}/claim"): {"mentor1"},
+    ("POST", "/api/v1/tickets/{ticket_id}/resolve"): {"mentor1"},
+    ("POST", "/api/v1/dev/ai-test"): {"admin"},
+}
+
+# Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
+# which the tests for conversations and tickets check.
+SIGNED_IN = {
+    ("POST", "/api/v1/auth/logout"),
+    ("GET", "/api/v1/users/me"),
+    ("GET", "/api/v1/ai/status"),
+    ("GET", "/api/v1/dashboard"),
+    ("GET", "/api/v1/conversations"),
+    ("POST", "/api/v1/conversations"),
+    ("GET", "/api/v1/conversations/{conversation_id}"),
+    ("GET", "/api/v1/conversations/{conversation_id}/messages"),
+    ("POST", "/api/v1/conversations/{conversation_id}/messages"),
+    ("GET", "/api/v1/tickets"),
+    ("POST", "/api/v1/tickets"),
+    ("GET", "/api/v1/tickets/{ticket_id}"),
+    ("GET", "/api/v1/tickets/{ticket_id}/messages"),
+    ("POST", "/api/v1/tickets/{ticket_id}/messages"),
+}
+
+
+def _endpoints() -> list[tuple[str, str]]:
+    return [
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        for method in operations
+    ]
+
+
+def _url(path: str) -> str:
+    return "/".join(str(uuid.uuid4()) if part.startswith("{") else part for part in path.split("/"))
+
+
+def test_every_endpoint_has_a_declared_access_rule():
+    """Fails when an endpoint is added without deciding who may use it."""
+    assert set(_endpoints()) == PUBLIC | set(RESTRICTED) | SIGNED_IN
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(set(RESTRICTED) | SIGNED_IN))
+def test_signing_in_is_required(method, path):
+    with TestClient(app) as client:
+        response = client.request(method, _url(path))
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "NOT_AUTHENTICATED"
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(RESTRICTED))
+def test_other_roles_are_refused(sign_in, method, path):
+    for name in ("junior1", "mentor1", "reviewer", "admin"):
+        status = sign_in(name).request(method, _url(path)).status_code
+        if name in RESTRICTED[(method, path)]:
+            assert status != 403, f"{name} should be allowed"
+        else:
+            assert status == 403, f"{name} should be refused"

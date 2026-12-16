@@ -1,0 +1,95 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, created, short_text, updated, uuid_pk
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid_pk]
+    name: Mapped[short_text]
+    email: Mapped[str] = mapped_column(String(320), unique=True)  # always stored in lower case
+    password_hash: Mapped[str] = mapped_column(String(255))
+    avatar_url: Mapped[str | None] = mapped_column(String(500))
+    job_title: Mapped[str | None] = mapped_column(String(200))
+    experience_level: Mapped[str | None] = mapped_column(String(50))
+    is_active: Mapped[bool] = mapped_column(default=True, server_default="true")
+    onboarding_completed: Mapped[bool] = mapped_column(default=False, server_default="false")
+    created_at: Mapped[created]
+    updated_at: Mapped[updated]
+    last_login_at: Mapped[datetime | None]
+
+    roles: Mapped[list["Role"]] = relationship(
+        secondary="user_roles",
+        primaryjoin="User.id == UserRole.user_id",
+        secondaryjoin="Role.id == UserRole.role_id",
+        order_by="Role.name",
+        viewonly=True,
+    )
+
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[uuid_pk]
+    name: Mapped[str] = mapped_column(String(50), unique=True)
+    description: Mapped[str] = mapped_column(Text)
+
+
+class UserRole(Base):
+    """Every role is assigned explicitly. A user may have several."""
+
+    __tablename__ = "user_roles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("roles.id", ondelete="RESTRICT"), primary_key=True
+    )
+    assigned_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+
+
+class UserSession(Base):
+    """Checked on every request, so signing out ends access at once."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid_pk]
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[created]
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+
+    user: Mapped[User] = relationship()
+
+
+class AuditLog(Base):
+    """Who did what and when. Holds IDs and small facts, never message text."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index(None, "created_at"),
+        Index(None, "actor_user_id", "created_at"),
+        Index(None, "entity_type", "entity_id"),
+    )
+
+    id: Mapped[uuid_pk]
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    action: Mapped[str] = mapped_column(String(100))
+    entity_type: Mapped[str] = mapped_column(String(50))
+    entity_id: Mapped[uuid.UUID | None]
+    metadata_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[created]

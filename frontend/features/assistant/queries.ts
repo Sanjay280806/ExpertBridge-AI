@@ -1,0 +1,109 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+
+import { api } from "@/lib/api";
+import type { AskResult, Conversation, Message, Page } from "@/types/api";
+
+const CONVERSATIONS = ["conversations"];
+const messagesKey = (conversationId: string) => ["conversations", conversationId, "messages"];
+const ASK = ["ask"];
+const ANSWER_LIMIT_MS = 5 * 60_000;
+
+function nextOffset<T>(last: Page<T>, pages: Page<T>[]): number | undefined {
+  const loaded = pages.reduce((count, page) => count + page.items.length, 0);
+  return last.items.length > 0 && loaded < last.total ? loaded : undefined;
+}
+
+export function useConversations() {
+  return useInfiniteQuery({
+    queryKey: CONVERSATIONS,
+    queryFn: ({ pageParam }) =>
+      api<Page<Conversation>>(`/conversations?limit=20&offset=${pageParam}`),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+}
+
+export function useConversation(id: string) {
+  return useQuery({
+    queryKey: ["conversations", id],
+    queryFn: () => api<Conversation>(`/conversations/${id}`),
+  });
+}
+
+/** The newest messages first load; older ones are added on request. Returned oldest first. */
+export function useMessages(conversationId: string) {
+  return useInfiniteQuery({
+    queryKey: messagesKey(conversationId),
+    queryFn: ({ pageParam }) =>
+      api<Page<Message>>(`/conversations/${conversationId}/messages?limit=50&offset=${pageParam}`),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: (data) => data.pages.toReversed().flatMap((page) => page.items),
+    // After a page reload the answer may still be on its way, so look for it for a while.
+    refetchInterval: ({ state }) => {
+      const last = state.data?.pages[0]?.items.at(-1);
+      const waiting =
+        last?.sender_type === "user" && Date.now() - Date.parse(last.created_at) < ANSWER_LIMIT_MS;
+      return waiting ? 4_000 : false;
+    },
+  });
+}
+
+type Question = { conversationId: string; content: string };
+
+/** Sends a question. It keeps running when the user opens another page in the meantime. */
+export function useAsk(conversationId?: string) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const create = useMutation({
+    mutationFn: () => api<Conversation>("/conversations", { method: "POST" }),
+  });
+  const ask = useMutation({
+    mutationKey: ASK,
+    mutationFn: ({ conversationId: id, content }: Question) =>
+      api<AskResult>(`/conversations/${id}/messages`, { method: "POST", body: { content } }),
+    meta: { showsOwnError: true },
+    // Waits for the new messages, so that the question does not disappear for a moment.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: CONVERSATIONS }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]),
+  });
+
+  return {
+    isStarting: create.isPending,
+    /** Returns false when the question could not be sent, so that the text can be kept. */
+    send: async (content: string): Promise<boolean> => {
+      if (conversationId) {
+        ask.mutate({ conversationId, content });
+        return true;
+      }
+      const conversation = await create.mutateAsync().catch(() => null);
+      if (!conversation) return false;
+      ask.mutate({ conversationId: conversation.id, content });
+      router.push(`/assistant/${conversation.id}`);
+      return true;
+    },
+  };
+}
+
+/** The latest question sent from this browser tab in this conversation. */
+export function useLatestAsk(conversationId: string) {
+  const asks = useMutationState({
+    filters: { mutationKey: ASK },
+    select: ({ state }) => ({
+      status: state.status,
+      error: state.error,
+      question: state.variables as Question | undefined,
+    }),
+  });
+  return asks.findLast((ask) => ask.question?.conversationId === conversationId);
+}

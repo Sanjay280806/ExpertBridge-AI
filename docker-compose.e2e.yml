@@ -1,0 +1,29 @@
+# A separate, disposable copy of the system for browser tests. scripts/verify.py starts it with:
+#   docker compose -p expertbridge-e2e -f docker-compose.yml -f docker-compose.e2e.yml up
+# It uses simulated AI answers and its own database, so development data is never touched.
+
+x-test-environment: &test-environment
+  APP_ENV: development
+  LLM_PROVIDER: fake
+  FRONTEND_URL: http://localhost:3100
+  RATE_LIMIT_LOGIN_PER_MINUTE: "100"
+
+services:
+  postgres:
+    ports: !reset []
+  migrate:
+    environment: *test-environment
+  backend:
+    environment: *test-environment
+    ports: !override
+      - "127.0.0.1:8100:8000"
+  worker:
+    environment: *test-environment
+  frontend:
+    ports: !override
+      - "127.0.0.1:3100:3000"
+
+volumes:
+  # Created by the development setup, or by scripts/verify.py.
+  models:
+    external: true

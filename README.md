@@ -1,0 +1,169 @@
+# ExpertBridge AI
+
+ExpertBridge AI helps junior software developers get reliable answers at work.
+
+1. A junior asks a question.
+2. The AI answers from approved company documents and shows its sources. If the documents do not cover the question, it says so instead of guessing.
+3. The junior can send the question to a senior employee with one form.
+4. A mentor sees the question and the AI answer, replies, and resolves it.
+
+The full specification is in [spec.md](spec.md), and the build plan is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). What works today, and what does not yet, is listed in [docs/implementation-status.md](docs/implementation-status.md).
+
+> This version is for local use with fictional data only. Do not put real company documents, customer data or passwords into it.
+
+## What you need
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), running, with about 8 GB of free disk space
+- [Python](https://www.python.org/downloads/) 3.11 or newer, for the two helper scripts
+- [Node.js](https://nodejs.org/) 22 or newer, only for running the tests
+
+## Start the project
+
+Run these commands in the project folder:
+
+```bash
+python scripts/setup.py
+docker compose up --build --detach --wait
+docker compose exec backend python -m app.seed
+```
+
+1. The first command creates your `.env` file with a random secret key.
+2. The second builds and starts everything, and creates the database tables. The first time, it downloads a lot and can take 20 minutes or more on a slow connection.
+3. The third adds the demo accounts and five demo documents. It is safe to run again.
+
+Then open <http://localhost:3000>. The page <http://localhost:3000/status> shows whether each part is working.
+
+Until you connect an AI model, the application runs in **limited mode**: you can sign in, add documents and send questions to mentors, but there are no AI answers.
+
+## Connect the AI model
+
+The application works with any model server that has an OpenAI-compatible API, such as vLLM, SGLang, Ollama or llama.cpp. The planned model is Qwen4-35B-A3B on the college club server.
+
+1. Open `.env` and fill in these two lines:
+
+   ```ini
+   LOCAL_LLM_BASE_URL=http://ADDRESS-OF-THE-SERVER:PORT/v1
+   LOCAL_LLM_MODEL=name-of-the-model
+   ```
+
+   To find the exact model name, open `http://ADDRESS-OF-THE-SERVER:PORT/v1/models`.
+
+2. If the server needs an access key, put it in `LOCAL_LLM_API_KEY`. Never commit `.env` or share the key in chat.
+3. Restart with `docker compose up --detach --wait`.
+4. Sign in as the administrator, open **System status**, and press **Send test message**.
+
+If the model runs on the same computer, use `http://host.docker.internal:PORT/v1`, because `localhost` inside a container means the container itself.
+
+**No model available?** Set `LLM_PROVIDER=fake` in `.env`. You then get simulated answers with a clear "simulated" label. They are for testing only.
+
+## Demo accounts
+
+For local use only. The password for every account is `ExpertBridge-demo-1`.
+
+| Email | Person | Role |
+|---|---|---|
+| `junior1@demo.expertbridge.example` | Arun Kumar | Junior |
+| `junior2@demo.expertbridge.example` | Lena Fischer | Junior |
+| `junior3@demo.expertbridge.example` | Sam Carter | Junior (intern) |
+| `mentor1@demo.expertbridge.example` | Meera Iyer | Mentor |
+| `mentor2@demo.expertbridge.example` | Tomas Silva | Mentor |
+| `reviewer@demo.expertbridge.example` | Daniel Okafor | Reviewer and team lead |
+| `admin@demo.expertbridge.example` | Priya Raman | Administrator |
+
+## Try the whole workflow
+
+1. Sign in as the **administrator**, open **Company documents**, upload a `.txt` or `.md` file, wait until it is ready, and approve it.
+2. Sign in as **junior1** and ask "How do I connect to the staging database?" The answer shows its sources.
+3. Ask "How many vacation days do I get each year?" No document covers this, so the AI says it has too little evidence.
+4. Press **Ask a senior employee**, check what will be shared, and send it.
+5. Sign in as **mentor1**, claim the ticket, reply, and resolve it.
+6. Sign in as **junior1** again and open the ticket to read the answer.
+
+A private browser window lets you stay signed in as two people at once.
+
+## Add knowledge documents
+
+Administrators and reviewers can add documents on the **Company documents** page. This version reads `.txt` and `.md` files up to 20 MB. PDF and DOCX come in slice 2.2.
+
+A document is used in answers only after it has been processed **and** approved. Every signed-in user can receive answers based on it.
+
+## How the answers work
+
+1. An uploaded document is split into short passages. Each passage is stored with its section name in a search index.
+2. For each question, the five most similar passages are found. Passages below the minimum relevance (`AI_MIN_RELEVANCE`) are dropped. If none are left, the AI model is not asked at all.
+3. The model receives only those passages and the question.
+4. The backend checks the model's answer. Any source that was not really supplied is removed, and an answer without a valid source is never shown.
+
+When a question goes to a mentor, only that question, its answer and the sources are copied to the ticket. The mentor cannot open the junior's conversation.
+
+More detail is in [docs/architecture.md](docs/architecture.md).
+
+## Settings
+
+All settings are in `.env`. [.env.example](.env.example) lists each one with a short explanation. These matter most:
+
+| Setting | Meaning |
+|---|---|
+| `SECRET_KEY` | Signs the login cookies. `scripts/setup.py` creates it |
+| `LLM_PROVIDER` | `local` for a real model, or `fake` for simulated answers |
+| `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` | Address and name of the AI model |
+| `LOCAL_LLM_REASONING_EFFORT` | `off`, `low`, `high` or `xhigh`. Lower is faster |
+| `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
+| `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
+
+After a change, run `docker compose up --detach --wait`. If you change `FRONTEND_PORT`, change `FRONTEND_URL` to match, or signing in is refused.
+
+## Database migrations
+
+`docker compose up` applies migrations by itself. To run them by hand:
+
+```bash
+docker compose run --rm migrate alembic upgrade head
+```
+
+## Run the tests
+
+```bash
+python scripts/verify.py
+```
+
+This runs every check: code style, types, migrations, backend tests, frontend tests, and the whole workflow in a real browser. It never changes your development data. Run one part with `python scripts/verify.py backend`, `frontend` or `e2e`.
+
+On Windows the browser tests use Microsoft Edge. On other systems, install a browser once with `npx playwright install chromium` in the `frontend` folder, after `npm ci`.
+
+To measure search and answer quality on a fixed set of questions, see [docs/evaluation.md](docs/evaluation.md).
+
+## Stop or reset
+
+```bash
+docker compose down             # stop, keep all data
+docker compose down --volumes   # stop and delete all data
+```
+
+## Common problems
+
+| Problem | What to do |
+|---|---|
+| "port is already allocated" | Change the port in `.env` (see [Settings](#settings)) |
+| The site opens, but signing in fails with "unexpected address" | Open the site with the exact address in `FRONTEND_URL`. `127.0.0.1` and `localhost` count as different addresses |
+| "Too many attempts" when signing in | Wait one minute |
+| No AI answers | Open the status page. Check that the model server is running and reachable from this computer |
+| AI answers are slow | Set `LOCAL_LLM_REASONING_EFFORT=off`, or raise `LLM_TIMEOUT_SECONDS` |
+| A document stays on "Waiting to be processed" | The worker may be stopped. Check `docker compose ps` and `docker compose logs worker` |
+| Something else | `docker compose logs backend worker` shows recent errors. Each one has a request ID, which is also in the response headers |
+
+## Known limitations
+
+This is Phase 1: every part of the main workflow works, but in a simple form. There is no registration, password reset, PDF support, streaming, notifications or search in tickets yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
+
+## Deployment
+
+The Docker Compose setup is for development on one computer. It is not ready for the internet: the default database password is public, and there is no HTTPS or backup. Production deployment is planned for slice 6.12. Setting `APP_ENV=production` already turns on secure cookies and refuses simulated answers, the demo data and the example secret key.
+
+## More documentation
+
+- [Architecture](docs/architecture.md)
+- [API](docs/api.md)
+- [Decisions](docs/decisions/)
+- [Implementation status](docs/implementation-status.md)
+- [Evaluation results](docs/evaluation.md)

@@ -1,0 +1,76 @@
+type FieldProblem = { field: string; message: string };
+
+/** A failed request, with a message that is safe to show to the user. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details: FieldProblem[] = [],
+  ) {
+    super(message);
+  }
+}
+
+function csrfToken(): string {
+  const prefix = "eb_csrf=";
+  const cookie = document.cookie.split("; ").find((part) => part.startsWith(prefix));
+  return cookie?.slice(prefix.length) ?? "";
+}
+
+type Options = { method?: "GET" | "POST"; body?: unknown };
+
+/** Every call to the backend goes through here. */
+export async function api<T>(path: string, { method = "GET", body }: Options = {}): Promise<T> {
+  const headers = new Headers({ Accept: "application/json" });
+  if (method !== "GET") headers.set("X-CSRF-Token", csrfToken());
+  if (body !== undefined && !(body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+    body = JSON.stringify(body);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, { method, headers, body: body as BodyInit });
+  } catch {
+    throw new ApiError(
+      0,
+      "UNREACHABLE",
+      "The server could not be reached. Check your connection and try again.",
+    );
+  }
+  if (response.status === 204) return undefined as T;
+
+  const data = await response.json().catch(() => null);
+  if (response.ok && data !== null) return data as T;
+  if (data?.error) {
+    const { code, message, details } = data.error;
+    throw new ApiError(response.status, code, message, details);
+  }
+  // Not an answer from the API, for example when the API itself is stopped.
+  throw new ApiError(
+    response.status,
+    "UNREACHABLE",
+    "The server is not available right now. Please try again in a moment.",
+  );
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
+}
+
+export function isSignedOut(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+/** Only addresses inside this app are accepted, so a link cannot send people elsewhere. */
+export function safeNextPath(next: string | null): string {
+  if (!next) return "/";
+  try {
+    const url = new URL(next, "http://app.invalid");
+    const inside = url.origin === "http://app.invalid" && next.startsWith("/");
+    return inside && !url.pathname.startsWith("/login") ? url.pathname + url.search : "/";
+  } catch {
+    return "/";
+  }
+}

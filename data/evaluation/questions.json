@@ -1,0 +1,22 @@
+{
+  "description": "Fixed questions for checking search and answers. 'expected' is the document that holds the answer. null means the documents do not answer it, so the correct result is insufficient evidence.",
+  "questions": [
+    { "id": "git-branch", "question": "How should I name a new branch for a bug fix?", "expected": "git-workflow.md", "must_mention": ["fix/"] },
+    { "id": "git-conflict", "question": "What do I do when I get a merge conflict during a rebase?", "expected": "git-workflow.md", "must_mention": ["git rebase --continue"] },
+    { "id": "git-undo", "question": "I committed something wrong but have not pushed yet. How do I undo it and keep my changes?", "expected": "git-workflow.md", "must_mention": ["git reset --soft"] },
+    { "id": "review-time", "question": "How quickly do I have to respond when someone asks me for a code review?", "expected": "code-review-guidelines.md", "must_mention": ["one working day"] },
+    { "id": "review-two", "question": "Which changes need two approvals?", "expected": "code-review-guidelines.md", "must_mention": ["senior"] },
+    { "id": "api-401", "question": "Why does the API return 401 and how do I fix it?", "expected": "api-troubleshooting.md", "must_mention": ["token"] },
+    { "id": "api-429", "question": "My script gets error 429 from the API. What should I change?", "expected": "api-troubleshooting.md", "must_mention": ["Retry-After"] },
+    { "id": "db-staging", "question": "How do I connect to the staging database?", "expected": "database-connection-guide.md", "must_mention": ["6432"] },
+    { "id": "db-auth", "question": "I get 'password authentication failed' when I open the staging database", "expected": "database-connection-guide.md", "must_mention": ["dbaccess login staging"] },
+    { "id": "debug-help", "question": "How long should I try to solve a bug before I ask someone for help?", "expected": "debugging-checklist.md", "must_mention": ["30 minutes"] },
+    { "id": "debug-bisect", "question": "It worked last week. How can I find the commit that broke it?", "expected": "debugging-checklist.md", "must_mention": ["git bisect"] },
+    { "id": "none-holiday", "question": "How many vacation days do I get each year?", "expected": null },
+    { "id": "none-kubernetes", "question": "How do I scale our Kubernetes cluster to more nodes?", "expected": null },
+    { "id": "none-laptop", "question": "Who do I contact to get a new laptop?", "expected": null },
+    { "id": "none-salary", "question": "When is the salary paid?", "expected": null },
+    { "id": "none-react", "question": "Which React state management library does our team use?", "expected": null },
+    { "id": "none-deploy", "question": "How do I roll back a production deployment?", "expected": null }
+  ]
+}

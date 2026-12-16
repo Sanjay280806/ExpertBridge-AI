@@ -1,0 +1,99 @@
+"""Application settings, read from environment variables and validated at startup."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PLACEHOLDER_SECRET = "replace-with-a-long-random-secret"  # noqa: S105 - the example value we reject
+# File types this version can read. PDF and DOCX arrive in slice 2.2.
+SUPPORTED_UPLOAD_TYPES = ("txt", "md")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
+
+    app_env: Literal["development", "test", "production"] = "development"
+    app_name: str = "ExpertBridge AI"
+    frontend_url: str = "http://localhost:3000"
+    backend_url: str = "http://localhost:8000"
+
+    # Required: the application refuses to start without these.
+    database_url: str
+    redis_url: str
+    secret_key: SecretStr
+
+    access_token_expire_minutes: int = Field(default=30, ge=1)
+
+    llm_provider: Literal["local", "gemini", "fake"] = "local"
+    local_llm_base_url: str = ""
+    local_llm_model: str = ""
+    local_llm_api_key: SecretStr = SecretStr("")
+    local_llm_reasoning_effort: Literal["off", "low", "high", "xhigh"] = "low"
+    local_llm_max_tokens: int = Field(default=4096, ge=256)
+    llm_timeout_seconds: float = Field(default=120, gt=0)
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = ""
+
+    embedding_model: str = "sentence-transformers/multi-qa-MiniLM-L6-cos-v1"
+    vector_store: Literal["chroma"] = "chroma"
+    chroma_host: str = "localhost"
+    chroma_port: int = 8001
+
+    upload_directory: Path = Path("./.local/uploads")
+    max_upload_size_mb: int = Field(default=20, ge=1)
+    allowed_upload_types: str = "txt,md"
+
+    ai_retrieval_top_k: int = Field(default=5, ge=1, le=20)
+    ai_min_relevance: float = Field(default=0.35, ge=0, le=1)
+    ai_chunk_size: int = Field(default=800, ge=200)
+    ai_chunk_overlap: int = Field(default=120, ge=0)
+
+    rate_limit_login_per_minute: int = Field(default=5, ge=1)
+
+    @field_validator("embedding_model", mode="before")
+    @classmethod
+    def _default_embedding_model(cls, value: str | None) -> str:
+        return value or "sentence-transformers/multi-qa-MiniLM-L6-cos-v1"
+
+    @field_validator("local_llm_base_url")
+    @classmethod
+    def _clean_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not value.startswith(("http://", "https://")):
+            raise ValueError("LOCAL_LLM_BASE_URL must start with http:// or https://")
+        return value
+
+    @model_validator(mode="after")
+    def _check_consistency(self) -> "Settings":
+        secret = self.secret_key.get_secret_value()
+        if len(secret) < 32:
+            raise ValueError("SECRET_KEY must have at least 32 characters")
+        if self.ai_chunk_overlap >= self.ai_chunk_size:
+            raise ValueError("AI_CHUNK_OVERLAP must be smaller than AI_CHUNK_SIZE")
+        if self.app_env == "production":
+            if secret == PLACEHOLDER_SECRET:
+                raise ValueError("SECRET_KEY still has the example value")
+            if self.llm_provider == "fake":
+                raise ValueError("LLM_PROVIDER=fake is not allowed in production")
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def upload_types(self) -> list[str]:
+        wanted = [item.strip().lower() for item in self.allowed_upload_types.split(",")]
+        return [item for item in wanted if item in SUPPORTED_UPLOAD_TYPES]
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,60 @@
+[project]
+name = "expertbridge-backend"
+version = "0.1.0"
+description = "ExpertBridge AI backend: API, AI orchestration and ingestion worker"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.168",
+    "uvicorn[standard]>=0.57",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.16",
+    "email-validator>=2.2",
+    "sqlalchemy>=2.1",
+    "alembic>=1.20",
+    "psycopg[binary]>=3.3",
+    "celery>=5.7",
+    "redis>=5.2",
+    "argon2-cffi>=25.1",
+    "pyjwt>=2.15",
+    "httpx>=0.28",
+    "python-multipart>=0.0.30",
+    "chromadb-client>=1.5.9,<1.6",
+]
+
+[project.optional-dependencies]
+# Kept separate so that unit tests and CI do not need PyTorch.
+embeddings = ["sentence-transformers>=6.3", "torch>=2.15"]
+
+[dependency-groups]
+dev = ["pytest>=9.2", "ruff>=0.17"]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF"]
+ignore = [
+    "B008",   # FastAPI uses function calls in argument defaults
+    "RUF001", # typographic characters in user-facing text
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]
+"migrations/versions/*" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q -p no:cacheprovider"

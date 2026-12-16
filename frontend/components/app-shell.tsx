@@ -1,0 +1,209 @@
+"use client";
+
+import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  Activity,
+  FileText,
+  FlaskConical,
+  House,
+  Inbox,
+  LogOut,
+  type LucideIcon,
+  Menu,
+  MessageCircleQuestion,
+  PlugZap,
+  TicketCheck,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { type ReactNode, useState } from "react";
+
+import { Logo } from "@/components/logo";
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import { useCurrentUser } from "@/features/auth/session";
+import { api } from "@/lib/api";
+import { roleNames } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { AIMode, Permission } from "@/types/api";
+
+type NavItem = { href: string; label: string; icon: LucideIcon; permission?: Permission };
+
+const NAVIGATION: NavItem[] = [
+  { href: "/", label: "Home", icon: House },
+  {
+    href: "/assistant",
+    label: "AI assistant",
+    icon: MessageCircleQuestion,
+    permission: "assistant.use",
+  },
+  { href: "/tickets", label: "My tickets", icon: TicketCheck, permission: "tickets.create" },
+  { href: "/queue", label: "Mentor queue", icon: Inbox, permission: "tickets.work" },
+  {
+    href: "/admin/knowledge",
+    label: "Company documents",
+    icon: FileText,
+    permission: "knowledge.manage",
+  },
+  { href: "/status", label: "System status", icon: Activity, permission: "system.view" },
+];
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div className="lg:grid lg:min-h-dvh lg:grid-cols-[15.5rem_1fr]">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Skip to content
+      </a>
+
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-card lg:flex">
+        <div className="px-5 pt-5 pb-4">
+          <Logo />
+        </div>
+        <Navigation />
+        <Account />
+      </aside>
+
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 lg:hidden">
+        <Logo />
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <SheetTrigger asChild>
+            <Button variant="ghost" size="icon-lg" aria-label="Open menu">
+              <Menu aria-hidden />
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="gap-0">
+            <SheetHeader className="px-5 pt-5 pb-4">
+              <SheetTitle asChild>
+                <div>
+                  <Logo />
+                </div>
+              </SheetTitle>
+              <SheetDescription className="sr-only">Main menu</SheetDescription>
+            </SheetHeader>
+            <Navigation onNavigate={() => setMenuOpen(false)} />
+            <Account />
+          </SheetContent>
+        </Sheet>
+      </header>
+
+      <div className="min-w-0">
+        <AIModeBanner />
+        <main id="main" className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const { permissions } = useCurrentUser();
+  const items = NAVIGATION.filter(
+    ({ permission }) => !permission || permissions.includes(permission),
+  );
+
+  return (
+    <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
+      <ul className="space-y-0.5">
+        {items.map(({ href, label, icon: Icon }) => {
+          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          return (
+            <li key={href}>
+              <Link
+                href={href}
+                onClick={onNavigate}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <Icon aria-hidden className="size-4" />
+                {label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function Account() {
+  const user = useCurrentUser();
+  const logout = useMutation({
+    mutationFn: () => api("/auth/logout", { method: "POST" }),
+    // A full page load removes everything this user had open from memory.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    onSuccess: () => window.location.assign("/login"),
+  });
+
+  return (
+    <div className="border-t p-4">
+      <p className="truncate text-sm font-medium">{user.name}</p>
+      <p className="text-xs text-muted-foreground">{roleNames(user.roles)}</p>
+      {user.is_demo && (
+        <p className="mt-1 text-xs text-muted-foreground">Demo account with fictional data</p>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-3 w-full"
+        disabled={logout.isPending || logout.isSuccess}
+        onClick={() => logout.mutate()}
+      >
+        <LogOut aria-hidden /> Sign out
+      </Button>
+    </div>
+  );
+}
+
+export function useAIMode(): AIMode | undefined {
+  const status = useQuery({
+    queryKey: ["ai-status"],
+    queryFn: () => api<{ mode: AIMode }>("/ai/status"),
+    staleTime: 60_000,
+  });
+  return status.data?.mode;
+}
+
+const MODE_TEXT = {
+  simulated: {
+    icon: FlaskConical,
+    text: "Test mode: answers are simulated by a simple program, not by an AI model.",
+  },
+  not_configured: {
+    icon: PlugZap,
+    text: "Limited mode: no AI model is connected yet. You can still ask a senior employee.",
+  },
+};
+
+function AIModeBanner() {
+  const mode = useAIMode();
+  if (!mode || mode === "live") return null;
+  const { icon: Icon, text } = MODE_TEXT[mode];
+  return (
+    <p
+      role="status"
+      className="flex items-center justify-center gap-2 border-b bg-warning-soft px-4 py-2 text-center text-sm font-medium text-warning"
+    >
+      <Icon aria-hidden className="size-4 shrink-0" />
+      {text}
+    </p>
+  );
+}
