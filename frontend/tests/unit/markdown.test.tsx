@@ -8,23 +8,42 @@ test("citation numbers become buttons, but only for real sources", async () => {
   const onCitation = vi.fn();
   render(
     <Markdown citations={[1, 2]} onCitation={onCitation}>
-      {"First [1], both [2][1], unknown [7]."}
+      {"First [S1], both [S2][S1], unknown [S7]."}
     </Markdown>,
   );
   expect(screen.getAllByRole("button", { name: "Show source 1" })).toHaveLength(2);
   expect(screen.queryByRole("button", { name: "Show source 7" })).not.toBeInTheDocument();
-  expect(screen.getByText(/unknown \[7\]/)).toBeInTheDocument();
+  expect(screen.getByText(/unknown \[S7\]/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Show source 2" }));
   expect(onCitation).toHaveBeenCalledWith(2);
 });
 
-test("numbers in code stay as they are", () => {
-  render(<Markdown citations={[1]}>{"Use `items[1]`\n\n```\nitems[1]\n```"}</Markdown>);
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+test.each([
+  ["a menu", "Choose [1] Repair, never [2] Remove [S1].", "Choose [1] Repair, never [2] Remove 1."],
+  ["a link", "See [file [1]](https://a.example) [S1]", "See file [1] 1"],
+  ["indented code", "Read [S1]:\n\n    folder = sys.argv[1]", "Read 1:\nfolder = sys.argv[1]\n"],
+  ["cut code", "Read [S1]:\n```\necho ${servers[1]}", "Read 1:\necho ${servers[1]}\n"],
+])("normal numbers in brackets are not a source: %s", (_, text, shown) => {
+  const { container } = render(
+    <Markdown citations={[1, 2]} onCitation={vi.fn()}>
+      {text}
+    </Markdown>,
+  );
+  expect(container.textContent).toBe(shown);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+});
+
+test("source marks in code stay as they are", () => {
+  render(<Markdown citations={[1]}>{"Use `items[S1]`\n\n```\nitems[S1]\n```"}</Markdown>);
+  expect(screen.getAllByText("items[S1]")).toHaveLength(2);
 });
 
 test("a document cannot turn a citation into a link to another website", () => {
-  render(<Markdown citations={[1]}>{"See [1]\n\n[1]: https://evil.example"}</Markdown>);
+  render(
+    <Markdown citations={[1]} onCitation={vi.fn()}>
+      {"See [S1]\n\n[S1]: https://evil.example"}
+    </Markdown>,
+  );
   expect(screen.getByRole("button", { name: "Show source 1" })).toBeInTheDocument();
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
@@ -70,6 +89,41 @@ test.each([
   expect(container.querySelector("h1, em, strong")).toBeNull();
 });
 
+test.each([
+  ["- restarted\n- installed again\nNothing worked.", "installed again\nNothing worked."],
+  ["1. Open the page\nIt shows a spinner", "Open the page\nIt shows a spinner"],
+])("lines inside a list stay separate: %j", (text, item) => {
+  render(<Markdown keepLines>{text}</Markdown>);
+  // Only paragraphs show their line breaks, so the lines must be inside one.
+  const lines = screen.getAllByRole("listitem").at(-1)!.querySelector("p");
+  expect(lines?.textContent).toBe(item);
+});
+
+test.each([true, false])("an image is shown as a link (typed by people: %s)", (typed) => {
+  const text =
+    "![screenshot](https://a.example/error.png) ![](https://a.example/b.png) " +
+    "[![build](https://a.example/badge.png)](https://a.example/run)";
+  const { container } = render(<Markdown keepLines={typed}>{text}</Markdown>);
+  const links = screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+  expect(links).toEqual([
+    ["screenshot", "https://a.example/error.png"],
+    ["https://a.example/b.png", "https://a.example/b.png"],
+    ["build", "https://a.example/run"],
+  ]);
+  expect(container.querySelector("img")).toBeNull();
+});
+
+test("images with a separate address, or inside a link, are shown as one link", () => {
+  const text = "![logo][r] [**![build](https://a.example/b.png)**][r]\n\n[r]: https://a.example/r";
+  const { container } = render(<Markdown>{text}</Markdown>);
+  const links = screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+  expect(links).toEqual([
+    ["logo", "https://a.example/r"],
+    ["build", "https://a.example/r"],
+  ]);
+  expect(container.querySelector("a a, img")).toBeNull();
+});
+
 test("people can still use code blocks, lists and links", () => {
   const { container } = render(
     <Markdown keepLines>
@@ -82,7 +136,11 @@ test("people can still use code blocks, lists and links", () => {
 });
 
 test("text cannot imitate a source that was not supplied", () => {
-  render(<Markdown citations={[1]}>{"Real [1], invented [9](#source-9)"}</Markdown>);
+  render(
+    <Markdown citations={[1]} onCitation={vi.fn()}>
+      {"Real [S1], invented [9](#source-9)"}
+    </Markdown>,
+  );
   expect(screen.getAllByRole("button")).toHaveLength(1);
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
   expect(screen.getByText(/invented 9/)).toBeInTheDocument();

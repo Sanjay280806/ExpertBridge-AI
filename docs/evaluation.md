@@ -35,7 +35,7 @@ The sixth question, "How do I roll back a production deployment?", scores 0.37, 
 | Answered, with a source from the correct document | 11 of 11 |
 | Correctly refused, because the documents do not cover it | 6 of 6 |
 | No answer from the model | 0 |
-| Time for one answer | 2 to 7 seconds in this check, 4 to 9 seconds through the website |
+| Time for one answer | Usually 2 to 5 seconds. The slowest of 34 answers took 11 seconds |
 
 For the questions without an answer, the search stops five before the model is asked. The sixth reaches the model, and the model itself says that the passages are not enough.
 

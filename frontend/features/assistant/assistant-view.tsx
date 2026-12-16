@@ -2,7 +2,14 @@
 
 import { Bot, MessageCircleQuestion, Plus, RotateCw, TriangleAlert, UserRound } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Markdown } from "@/components/markdown";
 import { EmptyState, ErrorState, LoadingRows, LoadMore } from "@/components/states";
@@ -10,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useAIMode } from "@/components/app-shell";
 import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { errorMessage, isNotFound } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, shorten } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/types/api";
 
@@ -41,7 +48,11 @@ export function AssistantView({ conversationId }: { conversationId?: string }) {
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl">
-        {conversationId ? <ExistingConversation id={conversationId} /> : <NewConversation />}
+        {conversationId ? (
+          <ExistingConversation key={conversationId} id={conversationId} />
+        ) : (
+          <NewConversation />
+        )}
       </div>
     </div>
   );
@@ -140,8 +151,8 @@ function ExistingConversation({ id }: { id: string }) {
   const messages = useMessages(id);
   const latest = useLatestAsk(id);
   const { send } = useAsk(id);
-  // The question whose "Ask a senior employee" window is open.
-  const [helpFor, setHelpFor] = useState<Message | null>(null);
+  // Questions about which the user has started to write to a senior employee.
+  const [writingAbout, setWritingAbout] = useState<Message[]>([]);
   const end = useRef<HTMLDivElement>(null);
   const newest = useRef<HTMLDivElement>(null);
   const shownId = useRef<string | null>(null);
@@ -150,11 +161,18 @@ function ExistingConversation({ id }: { id: string }) {
   const last = items.at(-1);
   const isAsking = latest?.status === "pending";
   const sentText = latest?.question?.content;
-  // The question is saved before the AI starts, so a refresh can already include it.
-  const questionIsSaved = last?.sender_type === "user" && last.content === sentText;
+  const isSent = (item: Message) => item.sender_type === "user" && item.content === sentText;
+  // The question is saved before the AI starts, so a refresh can already include it, also when
+  // the connection was lost in the meantime.
+  const before = items.findIndex(({ id }) => id === latest?.question?.lastMessageId);
+  const questionIsSaved = items.slice(before + 1).some(isSent);
 
-  // Kept while its window is open, because an answer may arrive while the user is writing.
-  const unanswered = helpFor ?? (!isAsking && last?.sender_type === "user" ? last : null);
+  const unanswered = !isAsking && last?.sender_type === "user" ? last : null;
+  // Their box stays on the page, because an answer may arrive while the user is writing.
+  const openQuestions =
+    unanswered && !writingAbout.some(({ id }) => id === unanswered.id)
+      ? [...writingAbout, unanswered]
+      : writingAbout;
 
   useEffect(() => {
     if (isAsking) end.current?.scrollIntoView({ block: "end" });
@@ -219,15 +237,16 @@ function ExistingConversation({ id }: { id: string }) {
         {latest?.status === "error" && !questionIsSaved && sentText && (
           <NotSent text={sentText} error={latest.error} onRetry={() => void send(sentText)} />
         )}
-        {unanswered && (
-          <Unanswered
-            key={unanswered.id}
-            question={unanswered}
+        {openQuestions.map((item) => (
+          <OpenQuestion
+            key={item.id}
+            question={item}
+            isWaiting={item.id === unanswered?.id}
             error={latest?.status === "error" && questionIsSaved ? latest.error : null}
-            onRetry={() => void send(unanswered.content)}
-            onHelpOpenChange={(open) => setHelpFor(open ? unanswered : null)}
+            onRetry={() => void send(item.content)}
+            setWritingAbout={setWritingAbout}
           />
-        )}
+        ))}
         <div ref={end} className="scroll-mb-40" />
       </div>
 
@@ -327,37 +346,59 @@ function NotSent({ text, error, onRetry }: { text: string; error: unknown; onRet
   );
 }
 
-function Unanswered({
+/** A question without an answer, or one about which the user still writes to a senior employee. */
+function OpenQuestion({
   question,
+  isWaiting,
   error,
   onRetry,
-  onHelpOpenChange,
+  setWritingAbout,
 }: {
   question: Message;
+  isWaiting: boolean;
   error: unknown;
   onRetry: () => void;
-  onHelpOpenChange: (open: boolean) => void;
+  setWritingAbout: Dispatch<SetStateAction<Message[]>>;
 }) {
+  const onInUseChange = useCallback(
+    (inUse: boolean) =>
+      setWritingAbout((questions) => {
+        if (!inUse) return questions.filter(({ id }) => id !== question.id);
+        return questions.some(({ id }) => id === question.id)
+          ? questions
+          : [...questions, question];
+      }),
+    [question, setWritingAbout],
+  );
   return (
     <section aria-label="System message" className="rounded-xl border border-dashed px-4 py-3">
-      <p className="text-sm">
-        There is no answer to this question yet. It may still arrive, or the connection was lost.
+      <p className="text-sm wrap-break-word">
+        {isWaiting
+          ? "There is no answer to this question yet. It may still arrive, or the connection was lost."
+          : `You started to write to a senior employee about “${shorten(question.content, 80)}”. Your text is still here.`}
       </p>
-      {error !== null && (
+      {isWaiting && error !== null && (
         <p role="alert" className="mt-1 text-sm text-destructive">
           {errorMessage(error)}
         </p>
       )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RotateCw aria-hidden /> Ask the AI again
-        </Button>
+        {isWaiting && (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RotateCw aria-hidden /> Ask the AI again
+          </Button>
+        )}
         <EscalateDialog
-          label="Ask a senior employee"
+          label={isWaiting ? "Ask a senior employee" : "Continue writing"}
           variant="outline"
           share={{ message: question, question: question.content }}
-          onOpenChange={onHelpOpenChange}
+          onInUseChange={onInUseChange}
         />
+        {!isWaiting && (
+          <Button variant="ghost" onClick={() => onInUseChange(false)}>
+            Delete my text
+          </Button>
+        )}
       </div>
     </section>
   );

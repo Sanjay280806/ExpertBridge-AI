@@ -1,4 +1,4 @@
-"""Refuses requests that are too large before their content is read into memory or to disk."""
+"""Refuses requests that are too large, without keeping their content in memory or on disk."""
 
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -8,6 +8,8 @@ from app.core.errors import error_body
 
 _MEGABYTE = 1024 * 1024
 UPLOAD_PATH = "/api/v1/knowledge/sources"
+# The website passes on at most this much, see proxyClientMaxBodySize in next.config.ts.
+_WEBSITE_LIMIT = 25 * _MEGABYTE
 
 
 class BodyLimitMiddleware:
@@ -25,6 +27,11 @@ class BodyLimitMiddleware:
         limit = _MEGABYTE + (self._max_upload_bytes if is_upload else 0)
         declared = dict(scope["headers"]).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
+            if int(declared) <= _WEBSITE_LIMIT:
+                # The website reports a failure of its own when we answer while it still sends,
+                # so the rest is read and thrown away. Larger requests never arrive completely.
+                while (await receive()).get("more_body", False):
+                    pass
             size = self._max_upload_bytes // _MEGABYTE
             body = (
                 error_body("FILE_TOO_LARGE", f"This file is larger than the {size} MB limit.")

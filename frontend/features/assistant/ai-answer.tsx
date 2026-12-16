@@ -23,7 +23,7 @@ function originOf({ evidence_status, model_asked }: Answer): string {
   if (evidence_status === "supported") return "AI-generated; verify important guidance.";
   if (model_asked === null) return "Standard text, not written by the AI.";
   return model_asked
-    ? "Standard text, not written by the AI. The AI model read the closest passages and found no answer in them."
+    ? "Standard text, not written by the AI. The AI model read the closest passages but gave no answer with a valid source."
     : "Standard text, not written by the AI. No approved document fits this question, so the AI model was not asked.";
 }
 
@@ -155,9 +155,10 @@ function SourcePanel({
                 {source.page_or_section && (
                   <p className="text-xs text-muted-foreground">{source.page_or_section}</p>
                 )}
-                <div className="mt-2 border-t pt-2">
-                  <Markdown>{source.excerpt}</Markdown>
-                </div>
+                {/* Not formatted: Markdown would change commands such as "cp *.conf /backup". */}
+                <p className="mt-2 border-t pt-2 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
+                  {source.excerpt}
+                </p>
               </li>
             );
           })}

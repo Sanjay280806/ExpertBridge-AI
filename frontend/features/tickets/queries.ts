@@ -8,7 +8,7 @@ import {
 
 import { toast } from "sonner";
 
-import { api, nextOffset } from "@/lib/api";
+import { api, nextOffset, oldestFirst } from "@/lib/api";
 import type { Page, Ticket, TicketMessage, TicketPriority, TicketSummary } from "@/types/api";
 
 export type TicketView = "mine" | "assigned" | "unassigned";
@@ -38,7 +38,7 @@ export function useTicketMessages(id: string) {
       api<Page<TicketMessage>>(`/tickets/${id}/messages?limit=50&offset=${pageParam}`),
     initialPageParam: 0,
     getNextPageParam: nextOffset,
-    select: (data) => data.pages.toReversed().flatMap((page) => page.items),
+    select: oldestFirst,
   });
 }
 

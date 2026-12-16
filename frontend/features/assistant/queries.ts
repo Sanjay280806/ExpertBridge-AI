@@ -1,4 +1,5 @@
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useMutationState,
@@ -8,7 +9,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 
-import { api, nextOffset } from "@/lib/api";
+import { api, nextOffset, oldestFirst } from "@/lib/api";
 import { useMounted } from "@/lib/use-mounted";
 import type { AskResult, Conversation, Message, Page } from "@/types/api";
 
@@ -42,7 +43,7 @@ export function useMessages(conversationId: string) {
       api<Page<Message>>(`/conversations/${conversationId}/messages?limit=50&offset=${pageParam}`),
     initialPageParam: 0,
     getNextPageParam: nextOffset,
-    select: (data) => data.pages.toReversed().flatMap((page) => page.items),
+    select: oldestFirst,
     // After a page reload the answer may still be on its way, so look for it for a while.
     refetchInterval: ({ state }) => {
       const last = state.data?.pages[0]?.items.at(-1);
@@ -53,7 +54,12 @@ export function useMessages(conversationId: string) {
   });
 }
 
-type Question = { conversationId: string; content: string };
+type Question = {
+  conversationId: string;
+  content: string;
+  /** The newest message before this question. It shows later whether the question was saved. */
+  lastMessageId?: string;
+};
 
 /** Sends a question. It keeps running when the user opens another page in the meantime. */
 export function useAsk(conversationId?: string) {
@@ -83,7 +89,15 @@ export function useAsk(conversationId?: string) {
     /** Returns false when the question could not be sent, so that the text can be kept. */
     send: async (content: string): Promise<boolean> => {
       if (conversationId) {
-        ask.mutate({ conversationId, content });
+        const messages = queryClient.getQueryData<InfiniteData<Page<Message>>>(
+          messagesKey(conversationId),
+        );
+        const items = messages?.pages[0]?.items ?? [];
+        const last = items.at(-1);
+        // "Ask the AI again" repeats a question that is already saved.
+        const isRepeat = last?.sender_type === "user" && last.content === content;
+        const lastMessageId = items.at(isRepeat ? -2 : -1)?.id;
+        ask.mutate({ conversationId, content, lastMessageId });
         return true;
       }
       // A double click must not start two conversations.

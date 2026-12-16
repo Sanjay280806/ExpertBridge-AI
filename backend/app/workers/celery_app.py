@@ -1,9 +1,10 @@
 """Background worker. Start it with: celery -A app.workers.celery_app worker"""
 
 import logging
+from pathlib import Path
 
 from celery import Celery
-from celery.signals import setup_logging, worker_process_init, worker_ready
+from celery.signals import heartbeat_sent, setup_logging, worker_process_init, worker_ready
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -20,6 +21,17 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     broker_transport_options={"visibility_timeout": 3600},
 )
+
+
+# The health check in docker-compose.yml looks at the age of this file. Asking the worker with a
+# Celery command would use a whole processor core for some seconds, every 30 seconds.
+_ALIVE = Path("/tmp/worker-alive")  # noqa: S108
+
+
+@heartbeat_sent.connect
+def _show_that_the_worker_is_alive(**_: object) -> None:
+    """Celery calls this every two seconds, as long as it is connected to the queue."""
+    _ALIVE.touch()
 
 
 @setup_logging.connect

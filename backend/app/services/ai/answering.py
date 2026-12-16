@@ -26,13 +26,23 @@ INSUFFICIENT_EVIDENCE = (
     "not guess.\n\nA senior employee can help with this, or you can try asking in a different way."
 )
 
-# Matches [S1], [S1, S2] and [S1][S2]. Models sometimes leave the S out, so [1] is read as [S1].
-_LABEL = r"(?:S\d+|\d{1,2})"
-_MARKER = re.compile(rf"\[\s*({_LABEL}(?:\s*[,;]\s*{_LABEL})*)\s*\]", re.IGNORECASE)
+# Matches [S1], [S1, S2], [1, S2] and the escaped form \[S1\].
+_S_LABELS = r"(?=[^\[\]]*S)\s*S?\d+(?:\s*[,;]\s*S?\d+)*\s*"
+_S_MARK = re.compile(rf"\\\[{_S_LABELS}\\\]|\[{_S_LABELS}\]", re.IGNORECASE)
+# Matches [1], [1, 2] and [1][2], but not items[1], docs/a[1], \[1] or [1](https://...).
+_PLAIN_MARK = re.compile(r"(?<![\w)\]/\\])(?:\[\s*\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\])+(?!\()")
 _OUR_TAGS = re.compile(r"<(\s{0,5}/?\s{0,5})(company_documents|document|question)\b", re.IGNORECASE)
 # Some model servers read markers such as <|im_start|> as the start of a new message.
 _CHAT_MARKERS = re.compile(r"<\|(\w{1,40})\|>")
-_CODE = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]+`)", re.DOTALL)
+# Code blocks, and `code` in a sentence. Both end with as many marks as they start with. The second
+# kind can continue on the next line, but not after an empty line or in the next list item.
+_NEW_BLOCK = r"\n[ \t]*(?:\n|[-*+][ \t]|\d+[.)][ \t]|[|>#]|```)"
+_CODE = re.compile(
+    r"(?<![`~])(?P<fence>`{3,}+|~{3,}+).*?(?P=fence)"
+    rf"|(?<![\\`])(?P<ticks>`{{1,2}})(?!`)(?:(?!{_NEW_BLOCK}).)+?(?<!`)(?P=ticks)(?!`)",
+    re.DOTALL,
+)
+_BLOCK_END = re.compile(r"\n([ \t]*)(?:`{3,}|~{3,})$")
 
 
 class ModelAnswer(BaseModel):
@@ -104,34 +114,59 @@ def parse_model_answer(text: str) -> ModelAnswer | None:
 def check_citations(
     answer: ModelAnswer, chunks: list[RetrievedChunk]
 ) -> tuple[str, list[Citation]]:
-    """Keep only citations of passages that were really supplied, and number them 1, 2, 3."""
+    """Keep only citations of passages that were really supplied, and number them S1, S2, S3.
+
+    In the checked text, only [S1] is a source. All other text in brackets stays as it is, because
+    "choose [1] Repair" must not become a source or lose its number.
+    """
     known = {f"S{number}": chunk for number, chunk in enumerate(chunks, start=1)}
+    listed = [f"S{source_id.strip().upper().removeprefix('S')}" for source_id in answer.source_ids]
     numbers: dict[str, int] = {}
 
-    def number_for(label: str) -> int | None:
-        label = f"S{label.strip().upper().removeprefix('S')}"
-        if label not in known:
-            return None
-        return numbers.setdefault(label, len(numbers) + 1)
-
-    def replace(match: re.Match[str]) -> str:
-        labels = re.split(r"[,;]", match.group(1))
-        if "S" not in match.group(1).upper() and any(
-            f"S{label.strip()}" not in known for label in labels
-        ):
-            # Normal text such as "items[0]" or "a value in [0, 10]" stays. An invented [9] goes.
-            is_text = len(labels) > 1 or match.string[: match.start()][-1:].isalnum()
-            return match.group(0) if is_text else ""
-        found = [number_for(label) for label in labels]
-        return "".join(f"[{number}]" for number in dict.fromkeys(found) if number)
+    def cite(match: re.Match[str]) -> str:
+        labels = [f"S{number}" for number in re.findall(r"\d+", match.group(0))]
+        used = [label for label in dict.fromkeys(labels) if label in known]
+        marks = "".join(f"[S{numbers.setdefault(label, len(numbers) + 1)}]" for label in used)
+        # Without a space, the mark would become a part of the web address before it.
+        word = re.split(r"\s", match.string[max(0, match.start() - 2000) : match.start()])[-1]
+        in_address = "://" in word or "www." in word.lower()
+        return f" {marks}" if marks and in_address else marks
 
     # Code is left untouched: "[S1]" inside a code block is code, not a citation.
-    parts = _CODE.split(answer.answer)
-    text = "".join(part if i % 2 else _MARKER.sub(replace, part) for i, part in enumerate(parts))
-    for label in answer.source_ids:
-        number_for(label)
+    parts = _split_code(answer.answer)
+    mark = _S_MARK
+    if not any(_S_MARK.search(part) for part in parts[::2]):
+        # Models sometimes write [1] instead of [S1]. This is believed only when every such number
+        # is also in the model's own list of sources.
+        plain = [
+            number
+            for part in parts[::2]
+            for run in _PLAIN_MARK.findall(part)
+            for number in re.findall(r"\d+", run)
+        ]
+        if all(f"S{number}" in listed for number in plain):
+            mark = _PLAIN_MARK
+    for i in range(0, len(parts), 2):
+        parts[i] = mark.sub(cite, parts[i])
+        # A mark behind the closing ``` would turn everything below it into code, so it moves to
+        # the next line, with the same indentation, because the block can be inside a list.
+        block_end = _BLOCK_END.search(parts[i - 1]) if i else None
+        if block_end and re.match(r"[ \t]*\[S\d", parts[i]):
+            parts[i] = f"\n{block_end[1]}{parts[i].lstrip()}"
+    for label in listed:
+        if label in known:
+            numbers.setdefault(label, len(numbers) + 1)
     citations = [Citation(number, known[label]) for label, number in numbers.items()]
-    return text.strip(), citations
+    return "".join(parts).strip(), citations
+
+
+def _split_code(text: str) -> list[str]:
+    """Text and code in turn, starting with text."""
+    parts, end = [], 0
+    for code in _CODE.finditer(text):
+        parts += [text[end : code.start()], code.group(0)]
+        end = code.end()
+    return [*parts, text[end:]]
 
 
 def answer_question(question: str, chunks: list[RetrievedChunk], llm: LLMProvider) -> Answer:

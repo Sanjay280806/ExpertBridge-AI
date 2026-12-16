@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, LifeBuoy } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
@@ -45,18 +45,15 @@ export function EscalateDialog({
   label,
   variant = "default",
   share,
-  onOpenChange,
+  onInUseChange,
 }: {
   label: string;
   variant?: "default" | "outline";
   share?: Share;
-  onOpenChange?: (open: boolean) => void;
+  /** In use means: the window is open, or it holds text that the user changed. */
+  onInUseChange?: (inUse: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const changeOpen = (next: boolean) => {
-    setOpen(next);
-    onOpenChange?.(next);
-  };
   // Kept outside the window, so that closing it by accident does not delete the text.
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -66,9 +63,11 @@ export function EscalateDialog({
       priority: "normal",
     },
   });
+  const inUse = open || form.formState.isDirty;
+  useEffect(() => onInUseChange?.(inUse), [inUse, onInUseChange]);
 
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant={variant}>
           <LifeBuoy aria-hidden /> {label}
@@ -81,7 +80,7 @@ export function EscalateDialog({
             This creates a ticket. Any senior mentor can pick it up and reply to you there.
           </DialogDescription>
         </DialogHeader>
-        <TicketForm form={form} share={share} onCancel={() => changeOpen(false)} />
+        <TicketForm form={form} share={share} onCancel={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -197,7 +196,9 @@ function SharedPreview({ share }: { share?: Share }) {
               <div>
                 <dt className="text-xs text-muted-foreground">The AI answer</dt>
                 <dd>
-                  <Markdown>{answer.content}</Markdown>
+                  <Markdown citations={answer.sources.map((source) => source.citation_number)}>
+                    {answer.content}
+                  </Markdown>
                 </dd>
               </div>
             )}

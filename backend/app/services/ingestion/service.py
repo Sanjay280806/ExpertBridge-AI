@@ -29,12 +29,13 @@ class IngestionFailed(Exception):
 def ingest_source(db: Session, source_id: uuid.UUID) -> None:
     """Safe to run more than once for the same document.
 
-    A repeated job leaves a finished document alone, because answers may be using it.
+    A repeated job leaves a finished document alone, because answers may be using it. It does not
+    try a failed document again either, because that could block the worker for another 30 minutes.
     """
     source = db.scalar(
         select(KnowledgeSource).where(KnowledgeSource.id == source_id).with_for_update()
     )
-    if source is None or source.status in ("indexed", "archived"):
+    if source is None or source.status in ("indexed", "failed", "archived"):
         return
     source.status = "processing"
     source.error_message = None
@@ -106,7 +107,8 @@ def _index(db: Session, source: KnowledgeSource) -> int:
 def _explain(exc: Exception) -> str:
     if isinstance(exc, IngestionFailed):
         return str(exc)
-    if isinstance(exc, SoftTimeLimitExceeded):
+    # The time limit can end the search model or the search index in the middle of their work.
+    if isinstance(exc, SoftTimeLimitExceeded) or isinstance(exc.__cause__, SoftTimeLimitExceeded):
         return "This document takes too long to process. Please split it into smaller files."
     if isinstance(exc, EmbeddingError):
         return (

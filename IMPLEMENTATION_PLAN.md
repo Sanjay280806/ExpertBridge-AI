@@ -302,7 +302,7 @@ Each step is deliberately simple, but real: real login, real database, real retr
 - [x] **The core workflow runs in one continuous demonstration** on a freshly seeded system with a real AI model (the local model, or Gemini if the server is unavailable): upload, approve, ask, cited answer, uncovered question, escalate, claim, reply, resolve, junior reads the result
 - [x] The same workflow passes as one automated Playwright test using the fake AI provider
 - [x] Access tests pass: no one opens another junior's conversation or ticket, and no role reaches another role's endpoints
-- [ ] A clean checkout starts using only the README commands
+- [x] A clean checkout starts using only the README commands
 - [ ] The reviewer has seen it working
 
 ---
