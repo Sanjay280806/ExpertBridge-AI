@@ -242,49 +242,49 @@ Each step is deliberately simple, but real: real login, real database, real retr
 
 ### Slice 1.1: Every layer connected `P0` (§9, §15, §18, §19, §21)
 
-- [ ] **Interface:** Next.js, TypeScript, Tailwind, shadcn/ui and TanStack Query, with a development status page showing whether the API, database, vector store, worker and AI model are reachable, and a button that sends a test prompt through the backend to the AI model and shows the reply
-- [ ] **Backend:** repository structure, `.gitignore` (uploads, volumes, `.env`) and `.env.example` with every §19 variable plus those added in section 3. FastAPI with validated settings, request IDs, redacted structured logs, the §15 error format and narrow CORS. SQLAlchemy 2 and Alembic. Health endpoints that never reveal configuration values
-- [ ] **Infrastructure:** Docker Compose for frontend, backend, worker, PostgreSQL, Redis and ChromaDB, with health checks and named volumes
-- [ ] **AI:** `LLMProvider` adapter with `local` and `fake` implementations, and `EmbeddingProvider` with sentence-transformers. The adapter discards the model's reasoning text, so it is never shown or stored. Send a test prompt to Qwen4 on the club server, test early whether that server supports structured output, and record the result in `docs/`
-- [ ] **Quality:** `scripts/verify.py`, GitHub Actions for lint, type checks and tests, and first versions of the README, `docs/architecture.md`, `docs/api.md`, `docs/decisions/` and `docs/implementation-status.md`
-- [ ] **Done when:** one documented command sequence starts everything, the status page shows each part as connected, the test prompt shows a reply in the browser, and stopping one part shows it as down. Missing required settings stop startup with a clear message. Missing AI settings do not: the app runs in a labelled limited mode
+- [x] **Interface:** Next.js, TypeScript, Tailwind, shadcn/ui and TanStack Query, with a development status page showing whether the API, database, vector store, worker and AI model are reachable, and a button that sends a test prompt through the backend to the AI model and shows the reply
+- [x] **Backend:** repository structure, `.gitignore` (uploads, volumes, `.env`) and `.env.example` with every §19 variable plus those added in section 3. FastAPI with validated settings, request IDs, redacted structured logs, the §15 error format and narrow CORS. SQLAlchemy 2 and Alembic. Health endpoints that never reveal configuration values
+- [x] **Infrastructure:** Docker Compose for frontend, backend, worker, PostgreSQL, Redis and ChromaDB, with health checks and named volumes
+- [x] **AI:** `LLMProvider` adapter with `local` and `fake` implementations, and `EmbeddingProvider` with sentence-transformers. The adapter discards the model's reasoning text, so it is never shown or stored. Send a test prompt to Qwen4 on the club server, test early whether that server supports structured output, and record the result in `docs/`
+- [x] **Quality:** `scripts/verify.py`, GitHub Actions for lint, type checks and tests, and first versions of the README, `docs/architecture.md`, `docs/api.md`, `docs/decisions/` and `docs/implementation-status.md`
+- [x] **Done when:** one documented command sequence starts everything, the status page shows each part as connected, the test prompt shows a reply in the browser, and stopping one part shows it as down. Missing required settings stop startup with a clear message. Missing AI settings do not: the app runs in a labelled limited mode
 
 ### Slice 1.2: Sign in and see your own home page `P0` (§5, §7.1, §7.3, §14)
 
-- [ ] **Interface:** login page, responsive app shell with role-aware navigation, shared design tokens and base components, and not-found and access-denied pages. Home pages for junior, mentor, reviewer and admin, each with an empty state that explains what to do next
-- [ ] **Backend:** login and logout with Argon2id, HTTP-only secure cookies, server-checked sessions, CSRF protection and login rate limiting. Four roles with multiple explicit role assignments, a permission map and record-level policy functions. Audit records from the start
-- [ ] **Demo data:** repeatable seed command, refused in production: 1 admin, 1 reviewer/team lead, 2 mentors and 3 juniors of different experience levels
-- [ ] **Done when:** each role signs in and sees its own home page, a junior calling an admin endpoint is refused, and logging out ends access immediately
+- [x] **Interface:** login page, responsive app shell with role-aware navigation, shared design tokens and base components, and not-found and access-denied pages. Home pages for junior, mentor, reviewer and admin, each with an empty state that explains what to do next
+- [x] **Backend:** login and logout with Argon2id, HTTP-only secure cookies, server-checked sessions, CSRF protection and login rate limiting. Four roles with multiple explicit role assignments, a permission map and record-level policy functions. Audit records from the start
+- [x] **Demo data:** repeatable seed command, refused in production: 1 admin, 1 reviewer/team lead, 2 mentors and 3 juniors of different experience levels
+- [x] **Done when:** each role signs in and sees its own home page, a junior calling an admin endpoint is refused, and logging out ends access immediately
 
 ### Slice 1.3: Add company knowledge `P0` (§7.5, §7.14)
 
-- [ ] **Interface:** document page for admins and other roles with the knowledge manager permission, with upload, title, live status (pending, processing, indexed, failed), an approve button and a readable failure reason
-- [ ] **Backend:** upload of text and Markdown files with content and size checks, private storage behind the `FileStorage` adapter, approval status, and a Celery ingestion task that is safe to retry
-- [ ] **AI:** split text into chunks with section names and configurable size and overlap, create embeddings, and store them in ChromaDB behind the `VectorStore` adapter
-- [ ] **Demo data:** five fictional documents, loaded through the same pipeline: Git workflow, code review guidelines, API troubleshooting, database connection guide and debugging checklist
-- [ ] **Done when:** an admin uploads a Markdown file, watches it become indexed, and approves it
+- [x] **Interface:** document page for admins and other roles with the knowledge manager permission, with upload, title, live status (pending, processing, indexed, failed), an approve button and a readable failure reason
+- [x] **Backend:** upload of text and Markdown files with content and size checks, private storage behind the `FileStorage` adapter, approval status, and a Celery ingestion task that is safe to retry
+- [x] **AI:** split text into chunks with section names and configurable size and overlap, create embeddings, and store them in ChromaDB behind the `VectorStore` adapter
+- [x] **Demo data:** five fictional documents, loaded through the same pipeline: Git workflow, code review guidelines, API troubleshooting, database connection guide and debugging checklist
+- [x] **Done when:** an admin uploads a Markdown file, watches it become indexed, and approves it
 
 ### Slice 1.4: Ask the AI `P0` (§7.4, §7.5, §10.1, §13)
 
-- [ ] **Interface:** chat page with new conversation, conversation list, loading state, safely rendered answer, source panel showing title, section and excerpt, and the notice "AI-generated; verify important guidance". Recent conversations appear on the junior's home page
-- [ ] **Backend:** conversations and messages saved and visible only to their owner. Provider, model, prompt version and retrieved source IDs saved with each answer
-- [ ] **AI:** retrieve only approved, indexed chunks, re-check them in PostgreSQL, and send them to Qwen4 with the first versioned prompt. Treat document text as data, not instructions. The model has no tools and cannot trigger actions. Remove any cited source that was not retrieved. If nothing relevant is found, say the evidence is insufficient
-- [ ] **Evaluation:** a first set of about ten questions, some unanswerable, used to set the relevance threshold
-- [ ] **Done when:** a covered question gets an answer with a correct source, an uncovered question gets "insufficient evidence", an unapproved document is never used, and another junior cannot open the conversation
+- [x] **Interface:** chat page with new conversation, conversation list, loading state, safely rendered answer, source panel showing title, section and excerpt, and the notice "AI-generated; verify important guidance". Recent conversations appear on the junior's home page
+- [x] **Backend:** conversations and messages saved and visible only to their owner. Provider, model, prompt version and retrieved source IDs saved with each answer
+- [x] **AI:** retrieve only approved, indexed chunks, re-check them in PostgreSQL, and send them to Qwen4 with the first versioned prompt. Treat document text as data, not instructions. The model has no tools and cannot trigger actions. Remove any cited source that was not retrieved. If nothing relevant is found, say the evidence is insufficient
+- [x] **Evaluation:** a first set of about ten questions, some unanswerable, used to set the relevance threshold
+- [x] **Done when:** a covered question gets an answer with a correct source, an uncovered question gets "insufficient evidence", an unapproved document is never used, and another junior cannot open the conversation
 
 ### Slice 1.5: Ask a senior employee `P0` (§7.6, §10.2)
 
-- [ ] **Interface:** "Ask a senior employee" on every answer. Short form with editable pre-filled title, description and priority (low, normal or high), and a note showing exactly what will be shared. My tickets list and ticket page with status and replies. Open tickets appear on the junior's home page
-- [ ] **Backend:** ticket with a readable number such as `EB-000123` from a database sequence, linked to the conversation. It stores a snapshot of the question, the answer and its sources, and gives no access to the conversation (D14). Creating a ticket does not depend on the AI service
-- [ ] **AI:** the "insufficient evidence" answer recommends this action
-- [ ] **Done when:** a junior escalates an answer in the browser and sees the new ticket, including while the AI model is unreachable
+- [x] **Interface:** "Ask a senior employee" on every answer. Short form with editable pre-filled title, description and priority (low, normal or high), and a note showing exactly what will be shared. My tickets list and ticket page with status and replies. Open tickets appear on the junior's home page
+- [x] **Backend:** ticket with a readable number such as `EB-000123` from a database sequence, linked to the conversation. It stores a snapshot of the question, the answer and its sources, and gives no access to the conversation (D14). Creating a ticket does not depend on the AI service
+- [x] **AI:** the "insufficient evidence" answer recommends this action
+- [x] **Done when:** a junior escalates an answer in the browser and sees the new ticket, including while the AI model is unreachable
 
 ### Slice 1.6: Mentor answers and resolves `P0` (§7.7, §10.2)
 
-- [ ] **Interface:** mentor home page with unassigned and assigned tickets, ticket page showing the shared question, AI answer and sources, and claim, reply and resolve actions. The junior can reply on the same ticket
-- [ ] **Backend:** first version of the ticket state machine (Open → Assigned → In Progress → Resolved), using the final status names. A lock prevents two mentors claiming the same ticket. Replies and a resolution summary are saved
-- [ ] **AI:** the mentor sees the original AI answer clearly labelled and separate from human replies. It can never be changed
-- [ ] **Done when:** a mentor claims, replies and resolves, and the junior sees the human answer and resolution on the ticket page. A second junior cannot open the ticket
+- [x] **Interface:** mentor home page with unassigned and assigned tickets, ticket page showing the shared question, AI answer and sources, and claim, reply and resolve actions. The junior can reply on the same ticket
+- [x] **Backend:** first version of the ticket state machine (Open → Assigned → In Progress → Resolved), using the final status names. A lock prevents two mentors claiming the same ticket. Replies and a resolution summary are saved
+- [x] **AI:** the mentor sees the original AI answer clearly labelled and separate from human replies. It can never be changed
+- [x] **Done when:** a mentor claims, replies and resolves, and the junior sees the human answer and resolution on the ticket page. A second junior cannot open the ticket
 
 ### What Phase 1 leaves simple on purpose
 
@@ -299,9 +299,9 @@ Each step is deliberately simple, but real: real login, real database, real retr
 
 ### Verify Phase 1
 
-- [ ] **The core workflow runs in one continuous demonstration** on a freshly seeded system with a real AI model (the local model, or Gemini if the server is unavailable): upload, approve, ask, cited answer, uncovered question, escalate, claim, reply, resolve, junior reads the result
-- [ ] The same workflow passes as one automated Playwright test using the fake AI provider
-- [ ] Access tests pass: no one opens another junior's conversation or ticket, and no role reaches another role's endpoints
+- [x] **The core workflow runs in one continuous demonstration** on a freshly seeded system with a real AI model (the local model, or Gemini if the server is unavailable): upload, approve, ask, cited answer, uncovered question, escalate, claim, reply, resolve, junior reads the result
+- [x] The same workflow passes as one automated Playwright test using the fake AI provider
+- [x] Access tests pass: no one opens another junior's conversation or ticket, and no role reaches another role's endpoints
 - [ ] A clean checkout starts using only the README commands
 - [ ] The reviewer has seen it working
 

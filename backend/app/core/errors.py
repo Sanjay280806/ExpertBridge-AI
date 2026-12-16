@@ -16,6 +16,7 @@ _HTTP_CODES = {
     403: ("PERMISSION_DENIED", "You do not have permission to do this."),
     404: ("NOT_FOUND", "We could not find what you were looking for."),
     405: ("METHOD_NOT_ALLOWED", "This action is not supported here."),
+    413: ("REQUEST_TOO_LARGE", "This request is too large."),
 }
 
 

@@ -1,7 +1,7 @@
 import uuid
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models import AuditLog, KnowledgeChunk, KnowledgeSource
 from app.services import registry
@@ -73,6 +73,12 @@ def test_file_name_cannot_choose_where_the_file_is_stored(sign_in, db):
     assert ".." not in key
 
 
+def test_a_very_long_file_name_keeps_its_type(sign_in):
+    source = _upload(sign_in("admin"), "x" * 240 + ".md", GIT_GUIDE).json()
+    assert len(source["file_name"]) == 200
+    assert source["file_name"].endswith("x.md")
+
+
 def test_document_without_readable_text_fails_with_a_reason(sign_in):
     admin = sign_in("admin")
     source_id = _upload(admin, "only-headings.md", b"# One\n\n## Two\n").json()["id"]
@@ -110,6 +116,8 @@ def test_unreachable_worker_is_reported(sign_in, monkeypatch):
 def test_processing_twice_does_not_duplicate_passages(add_document, adapters, db):
     source = add_document()
     before = len(adapters.records)
+    db.execute(update(KnowledgeSource).values(status="processing"))  # as after a crash
+    db.commit()
     ingest_source(db, uuid.UUID(source["id"]))
     assert len(adapters.records) == before
     assert db.scalar(select(func.count()).select_from(KnowledgeChunk)) == before

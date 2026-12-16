@@ -6,7 +6,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { api } from "@/lib/api";
+import { toast } from "sonner";
+
+import { api, nextOffset } from "@/lib/api";
 import type { Page, Ticket, TicketMessage, TicketPriority, TicketSummary } from "@/types/api";
 
 export type TicketView = "mine" | "assigned" | "unassigned";
@@ -28,19 +30,20 @@ export function useTicket(id: string) {
   });
 }
 
+/** The newest replies first load; older ones are added on request. Returned oldest first. */
 export function useTicketMessages(id: string) {
   return useInfiniteQuery({
     queryKey: ["tickets", id, "messages"],
     queryFn: ({ pageParam }) =>
-      api<Page<TicketMessage>>(`/tickets/${id}/messages?limit=100&offset=${pageParam}`),
+      api<Page<TicketMessage>>(`/tickets/${id}/messages?limit=50&offset=${pageParam}`),
     initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((count, page) => count + page.items.length, 0);
-      return last.items.length > 0 && loaded < last.total ? loaded : undefined;
-    },
-    select: (data) => data.pages.flatMap((page) => page.items),
+    getNextPageParam: nextOffset,
+    select: (data) => data.pages.toReversed().flatMap((page) => page.items),
   });
 }
+
+// The messages about success are shown here, not in the buttons, because a button can disappear
+// before the refresh ends.
 
 /** Lists, the ticket itself and the home page all show ticket data, so all are refreshed. */
 function useRefreshTickets() {
@@ -63,6 +66,7 @@ export function useCreateTicket() {
   return useMutation({
     mutationFn: (ticket: NewTicket) => api<Ticket>("/tickets", { method: "POST", body: ticket }),
     meta: { showsOwnError: true },
+    onSuccess: ({ ticket_number }) => toast.success(`Ticket ${ticket_number} created`),
     onSettled: useRefreshTickets(),
   });
 }
@@ -70,6 +74,7 @@ export function useCreateTicket() {
 export function useClaimTicket(id: string) {
   return useMutation({
     mutationFn: () => api<Ticket>(`/tickets/${id}/claim`, { method: "POST" }),
+    onSuccess: ({ ticket_number }) => toast.success(`${ticket_number} is now yours`),
     onSettled: useRefreshTickets(),
   });
 }
@@ -79,6 +84,7 @@ export function useReplyToTicket(id: string) {
     mutationFn: (body: string) =>
       api<TicketMessage>(`/tickets/${id}/messages`, { method: "POST", body: { body } }),
     meta: { showsOwnError: true },
+    onSuccess: () => toast.success("Reply sent"),
     onSettled: useRefreshTickets(),
   });
 }
@@ -88,6 +94,7 @@ export function useResolveTicket(id: string) {
     mutationFn: (summary: string) =>
       api<Ticket>(`/tickets/${id}/resolve`, { method: "POST", body: { summary } }),
     meta: { showsOwnError: true },
+    onSuccess: ({ ticket_number }) => toast.success(`${ticket_number} resolved`),
     onSettled: useRefreshTickets(),
   });
 }

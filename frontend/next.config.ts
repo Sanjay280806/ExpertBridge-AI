@@ -15,6 +15,9 @@ const nextConfig: NextConfig = {
     // A local model can need more than the default 30 seconds. Must be longer than
     // LLM_TIMEOUT_SECONDS, so that the API can report the problem itself.
     proxyTimeout: 300_000,
+    // Slightly more than the largest MAX_UPLOAD_SIZE_MB, so that the API can refuse a large file
+    // itself. Beyond this limit Next.js cuts the request off, and the API would wait for the rest.
+    proxyClientMaxBodySize: "25mb",
   },
   rewrites: async () => [{ source: "/api/:path*", destination: `${backend}/api/:path*` }],
   headers: async () => [

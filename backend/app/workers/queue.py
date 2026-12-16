@@ -11,11 +11,13 @@ def enqueue_ingestion(source_id: uuid.UUID) -> None:
     from kombu.exceptions import OperationalError
     from redis.exceptions import RedisError
 
+    from app.core.logging import request_id_var
     from app.workers.tasks import ingest_document
 
     try:
         ingest_document.apply_async(
             args=[str(source_id)],
+            kwargs={"request_id": request_id_var.get()},
             retry=True,
             retry_policy={"max_retries": 2, "interval_start": 0.2},
         )

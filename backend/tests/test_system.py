@@ -35,6 +35,20 @@ def test_missing_required_setting_stops_startup(monkeypatch, name):
         Settings()
 
 
+@pytest.mark.parametrize(
+    ("written", "used"),
+    [
+        ("", ""),
+        ("192.168.1.5:8000", "http://192.168.1.5:8000/v1"),
+        ("localhost:8000/", "http://localhost:8000/v1"),
+        (" http://model.test:8000/v1/ ", "http://model.test:8000/v1"),
+        ("https://model.test/api/openai", "https://model.test/api/openai"),
+    ],
+)
+def test_a_short_model_address_is_completed(written, used):
+    assert _settings(local_llm_base_url=written).local_llm_base_url == used
+
+
 def test_missing_ai_settings_do_not_stop_startup():
     assert _settings(local_llm_base_url="", local_llm_model="").llm_provider == "local"
 
@@ -46,7 +60,9 @@ def test_missing_ai_settings_do_not_stop_startup():
         {"app_env": "production", "llm_provider": "fake"},
         {"app_env": "production", "secret_key": PLACEHOLDER_SECRET},
         {"ai_chunk_size": 200, "ai_chunk_overlap": 200},
-        {"local_llm_base_url": "192.168.1.5:8000"},
+        {"local_llm_base_url": "ftp://192.168.1.5:8000"},
+        {"local_llm_base_url": "http://host.docker.internal:PORT/v1"},
+        {"llm_timeout_seconds": 600},
     ],
 )
 def test_unsafe_settings_are_refused(values):

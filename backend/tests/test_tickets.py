@@ -56,6 +56,7 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
     assert [t["ticket_number"] for t in queue["items"]] == [ticket["ticket_number"]]
     seen = mentor.get(f"{URL}/{ticket['id']}").json()
     assert seen["shared_context"]["question"] == "When does the cafeteria open?"
+    assert seen["shared_context"]["answer"]["model_asked"] is False
     assert seen["allowed_actions"] == ["claim"]
 
     claimed = mentor.post(f"{URL}/{ticket['id']}/claim").json()
@@ -86,6 +87,17 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
     assert actions == ["ticket.created", "ticket.assigned", "ticket.accepted", "ticket.resolved"]
 
 
+def test_replies_are_paged_from_the_newest(sign_in):
+    junior = sign_in("junior1")
+    url = f"{URL}/{escalate(junior)['id']}/messages"
+    for body in ("one", "two", "three"):
+        junior.post(url, json={"body": body})
+    page = junior.get(url, params={"limit": 2}).json()
+    assert [item["body"] for item in page["items"]] == ["two", "three"]
+    older = junior.get(url, params={"limit": 2, "offset": 2}).json()
+    assert [item["body"] for item in older["items"]] == ["one"]
+
+
 # --- What is shared ----------------------------------------------------------------------------
 
 
@@ -113,42 +125,31 @@ def test_shared_copy_and_original_answer_do_not_change(add_document, sign_in, db
     junior, mentor = sign_in("junior1"), sign_in("mentor1")
     reply = ask(junior, QUESTION)["reply"]
     ticket = escalate(junior, reply["id"])
+    assert ticket["shared_context"]["answer"]["content"] == reply["content"]
     mentor.post(f"{URL}/{ticket['id']}/claim")
     mentor.post(f"{URL}/{ticket['id']}/resolve", json={"summary": "The AI was partly wrong."})
+    final = junior.get(f"{URL}/{ticket['id']}").json()
+    assert final["resolution_summary"] == "The AI was partly wrong."
+    assert final["shared_context"] == ticket["shared_context"]
     assert db.get(Message, uuid.UUID(reply["id"])).content == reply["content"]
 
 
-def test_ticket_can_be_created_while_the_ai_is_down(sign_in):
+def test_ticket_can_be_created_while_the_ai_is_down(add_document, sign_in):
     class Down:
         name, model, mode = "local", "qwen4", "live"
 
         def generate(self, *_args):
             raise AIUnavailable("The AI assistant is not available right now.")
 
+    add_document()  # without a relevant document, the model would not be asked at all
     junior = sign_in("junior1")
     with registry.override(llm=Down()):
-        # Without documents the model is not needed, so add a reason to call it.
         result = ask(junior, QUESTION)
         ticket = escalate(junior, result["reply"]["id"])
         direct = escalate(junior)
-    assert ticket["shared_context"]["question"] == QUESTION
-    assert direct["shared_context"] is None
-
-
-def test_unanswered_question_can_be_shared(add_document, sign_in):
-    class Down:
-        name, model, mode = "local", "qwen4", "live"
-
-        def generate(self, *_args):
-            raise AIUnavailable("The AI assistant is not available right now.")
-
-    add_document()
-    junior = sign_in("junior1")
-    with registry.override(llm=Down()):
-        result = ask(junior, QUESTION)
     assert result["reply"]["kind"] == "ai_unavailable"
-    ticket = escalate(junior, result["reply"]["id"])
     assert ticket["shared_context"] == {"question": QUESTION, "answer": None}
+    assert direct["shared_context"] is None
 
 
 def test_another_persons_message_cannot_be_shared(sign_in):
@@ -266,12 +267,13 @@ def test_dashboard_shows_only_permitted_parts(sign_in, add_document):
 
     own = junior.get("/api/v1/dashboard").json()
     assert len(own["employee"]["recent_conversations"]) == 1
-    assert len(own["employee"]["open_tickets"]) == 1
+    assert own["employee"]["open_tickets"]["total"] == 1
     assert own["mentor"] is None
     assert own["knowledge"] is None
 
     other = sign_in("junior2").get("/api/v1/dashboard").json()
-    assert other["employee"] == {"recent_conversations": [], "open_tickets": []}
+    nothing = {"items": [], "total": 0}
+    assert other["employee"] == {"recent_conversations": [], "open_tickets": nothing}
 
     mentor = sign_in("mentor1").get("/api/v1/dashboard").json()
     assert mentor["mentor"]["unassigned"]["total"] == 1
@@ -282,8 +284,8 @@ def test_dashboard_shows_only_permitted_parts(sign_in, add_document):
     assert worker.get("/api/v1/dashboard").json()["mentor"]["assigned"]["total"] == 1
     worker.post(f"{URL}/{ticket_id}/resolve", json={"summary": "Done"})
     assert worker.get("/api/v1/dashboard").json()["mentor"]["assigned"]["total"] == 0
-    assert junior.get("/api/v1/dashboard").json()["employee"]["open_tickets"] == []
+    assert junior.get("/api/v1/dashboard").json()["employee"]["open_tickets"] == nothing
 
     admin = sign_in("admin").get("/api/v1/dashboard").json()
     assert admin["mentor"] is None
-    assert len(admin["knowledge"]["awaiting_approval"]) == 1
+    assert admin["knowledge"]["awaiting_approval"]["total"] == 1

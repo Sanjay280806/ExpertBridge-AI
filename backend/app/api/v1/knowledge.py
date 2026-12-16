@@ -33,7 +33,7 @@ def upload_source(
     checked = check_text_upload(
         file.filename or "", file.file, settings.upload_types, settings.max_upload_bytes
     )
-    title = " ".join(title.split()) or PurePath(checked.name).stem
+    title = " ".join(title.replace("\x00", "").split()) or PurePath(checked.name).stem
     return KnowledgeSourceOut.of(knowledge.add_source(db, current.id, checked, title))
 
 

@@ -26,6 +26,16 @@ def test_comment_in_a_code_block_is_not_a_heading():
     assert "# this is a comment" in section.text
 
 
+def test_code_on_one_line_does_not_open_a_code_block():
+    text = "## One\n\n```git status```\n\n## Two\n\n```\n# not a heading\n```\n\n## C#\n\nText"
+    assert [s.location for s in markdown_sections(text)] == ["One", "Two", "C#"]
+
+
+def test_a_longer_code_block_can_contain_a_shorter_one():
+    text = "## One\n\n````md\n```\n# inside\n```\n````\n\n## Two ##\n\nText"
+    assert [s.location for s in markdown_sections(text)] == ["One", "Two"]
+
+
 def test_long_text_is_split_with_overlap_and_nothing_is_lost():
     words = [f"word{i}" for i in range(400)]
     pieces = split_text(" ".join(words), size=300, overlap=60)

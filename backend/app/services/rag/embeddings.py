@@ -34,7 +34,15 @@ class SentenceTransformerEmbeddings:
                     from sentence_transformers import SentenceTransformer
 
                     logger.info("Loading embedding model", extra={"model": self.model})
-                    self._loaded = SentenceTransformer(self.model, device="cpu")
+                    try:
+                        # The saved copy comes first. Asking the download site whether it is
+                        # current costs minutes when there is no internet connection.
+                        self._loaded = SentenceTransformer(
+                            self.model, device="cpu", local_files_only=True
+                        )
+                    except Exception:
+                        logger.info("No complete saved copy, so the model is downloaded")
+                        self._loaded = SentenceTransformer(self.model, device="cpu")
                 except Exception as exc:
                     raise EmbeddingError(f"Could not load {self.model}") from exc
         return self._loaded

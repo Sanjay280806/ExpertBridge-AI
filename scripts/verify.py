@@ -47,9 +47,8 @@ def backend() -> None:
 
     inside("Backend lint", "ruff", "check", ".")
     inside("Backend format", "ruff", "format", "--check", ".")
-    inside("Migrations apply", "alembic", "upgrade", "head")
-    inside("Migrations match the models", "alembic", "check")
-    inside("Backend tests", "pytest")
+    # The tests create their own database with the real migrations, and compare it with the models.
+    inside("Backend migrations and tests", "pytest")
 
 
 def _install_frontend() -> None:

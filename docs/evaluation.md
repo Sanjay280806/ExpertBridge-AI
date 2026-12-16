@@ -28,4 +28,17 @@ The sixth question, "How do I roll back a production deployment?", scores 0.37, 
 
 ## AI model
 
-MODEL_PLACEHOLDER
+16 December 2026, Qwen4-35B-A3B (`Qwen4-35B-A3B-EXL3-v2-16GB`, 32,768 tokens of context) on the college club server with TabbyAPI. Reasoning effort `low`, prompt `assistant_v1`.
+
+| Measure | Result |
+|---|---|
+| Answered, with a source from the correct document | 11 of 11 |
+| Correctly refused, because the documents do not cover it | 6 of 6 |
+| No answer from the model | 0 |
+| Time for one answer | 2 to 7 seconds in this check, 4 to 9 seconds through the website |
+
+For the questions without an answer, the search stops five before the model is asked. The sixth reaches the model, and the model itself says that the passages are not enough.
+
+**What the server supports.** Answers in a fixed JSON format (`json_schema`) work. The reasoning text arrives in a separate field, which the backend ignores. Switching the reasoning off with `LOCAL_LLM_REASONING_EFFORT=off` also works.
+
+**What this does not prove.** We compared the answers with the documents by hand, in one run. The model can word an answer differently each time, and one run cannot show rare mistakes. Slice 2.1 adds more questions.

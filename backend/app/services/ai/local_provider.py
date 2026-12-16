@@ -6,6 +6,7 @@ parameters they accept, so a rejected request is retried with fewer options.
 
 import logging
 import re
+import threading
 from typing import Any
 
 import httpx
@@ -15,6 +16,8 @@ from app.services.ai.provider import AIMode, AIUnavailable, LLMResult
 logger = logging.getLogger("app.ai.local")
 
 _UNAVAILABLE = "The AI assistant is not available right now."
+# Each waiting question holds one of the 40 request threads. The rest stay free for tickets.
+_MAX_PARALLEL = 20
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
@@ -45,12 +48,14 @@ class LocalProvider:
         self.model = model
         self._reasoning_effort = reasoning_effort
         self._max_tokens = max_tokens
+        self._slots = threading.BoundedSemaphore(_MAX_PARALLEL)
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = httpx.Client(
             base_url=base_url,
             headers=headers,
             timeout=httpx.Timeout(timeout, connect=5),
-            transport=transport,
+            # A VPN can need a moment after a pause. Only connecting is repeated, never a question.
+            transport=transport or httpx.HTTPTransport(retries=2),
         )
 
     def generate(
@@ -70,7 +75,12 @@ class LocalProvider:
                 else {"temperature": 1.0, "top_p": 0.95}
             ),
         }
-        reasoning = {"chat_template_kwargs": {"reasoning_effort": self._reasoning_effort}}
+        # The Qwen4 template refuses the effort "off" while thinking is still switched on.
+        reasoning = {
+            "chat_template_kwargs": {"enable_thinking": False}
+            if self._reasoning_effort == "off"
+            else {"reasoning_effort": self._reasoning_effort}
+        }
         attempts = [body | reasoning, body]
         if json_schema:
             structured = {
@@ -95,6 +105,11 @@ class LocalProvider:
         raise AssertionError("unreachable")
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
+        if not self._slots.acquire(blocking=False):
+            raise AIUnavailable(
+                "The AI assistant is answering many other questions right now.",
+                diagnostic="too many questions at once",
+            )
         try:
             return self._client.post("chat/completions", json=body)
         except httpx.TimeoutException as exc:
@@ -103,6 +118,8 @@ class LocalProvider:
             ) from exc
         except httpx.HTTPError as exc:
             raise AIUnavailable(_UNAVAILABLE, diagnostic=type(exc).__name__) from exc
+        finally:
+            self._slots.release()
 
     def _read(self, response: httpx.Response) -> LLMResult:
         if response.status_code != 200:
@@ -114,8 +131,14 @@ class LocalProvider:
             text = strip_reasoning(choice["message"].get("content") or "")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise AIUnavailable(_UNAVAILABLE, diagnostic="unexpected response format") from exc
+        reason = choice.get("finish_reason")
+        if reason == "length":
+            # The text can be unfinished reasoning, so it is never used.
+            raise AIUnavailable(
+                "The AI assistant could not finish its answer.",
+                diagnostic="token limit reached, see LOCAL_LLM_MAX_TOKENS",
+            )
         if not text:
-            reason = choice.get("finish_reason")
             raise AIUnavailable(_UNAVAILABLE, diagnostic=f"empty answer, finish_reason={reason}")
         return LLMResult(text=text, provider=self.name, model=self.model)
 

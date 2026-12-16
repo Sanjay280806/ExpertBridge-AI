@@ -3,11 +3,14 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PLACEHOLDER_SECRET = "replace-with-a-long-random-secret"  # noqa: S105 - the example value we reject
+# Public demo accounts. They are refused in production.
+DEMO_DOMAIN = "demo.expertbridge.example"
 # File types this version can read. PDF and DOCX arrive in slice 2.2.
 SUPPORTED_UPLOAD_TYPES = ("txt", "md")
 
@@ -33,7 +36,8 @@ class Settings(BaseSettings):
     local_llm_api_key: SecretStr = SecretStr("")
     local_llm_reasoning_effort: Literal["off", "low", "high", "xhigh"] = "low"
     local_llm_max_tokens: int = Field(default=4096, ge=256)
-    llm_timeout_seconds: float = Field(default=120, gt=0)
+    # The model may be asked twice, and the website ends every request after 300 seconds.
+    llm_timeout_seconds: float = Field(default=120, gt=0, le=140)
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = ""
 
@@ -43,7 +47,8 @@ class Settings(BaseSettings):
     chroma_port: int = 8001
 
     upload_directory: Path = Path("./.local/uploads")
-    max_upload_size_mb: int = Field(default=20, ge=1)
+    # The website passes on at most 25 MB (next.config.ts), and its form stops files above 20 MB.
+    max_upload_size_mb: int = Field(default=20, ge=1, le=20)
     allowed_upload_types: str = "txt,md"
 
     ai_retrieval_top_k: int = Field(default=5, ge=1, le=20)
@@ -61,10 +66,20 @@ class Settings(BaseSettings):
     @field_validator("local_llm_base_url")
     @classmethod
     def _clean_base_url(cls, value: str) -> str:
+        """Accept a short address such as 192.168.1.50:8000 and complete it."""
         value = value.strip().rstrip("/")
-        if value and not value.startswith(("http://", "https://")):
-            raise ValueError("LOCAL_LLM_BASE_URL must start with http:// or https://")
-        return value
+        if not value:
+            return ""
+        if "://" not in value:
+            value = f"http://{value}"
+        parts = urlsplit(value)
+        try:
+            valid = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
+        except ValueError:  # the port is not a number
+            valid = False
+        if not valid:
+            raise ValueError("LOCAL_LLM_BASE_URL must be an address such as http://server:8000/v1")
+        return value if parts.path else f"{value}/v1"
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "Settings":

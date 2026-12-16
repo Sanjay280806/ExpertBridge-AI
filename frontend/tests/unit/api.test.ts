@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { api, ApiError, safeNextPath } from "@/lib/api";
 import { shorten } from "@/lib/format";
+import { announceUser, watchUser } from "@/lib/session-events";
 
 import { mockApi } from "./helpers";
 
@@ -50,10 +51,35 @@ test.each([
   ["//evil.example", "/"],
   ["/\\evil.example", "/"],
   ["/\t/evil.example", "/"],
+  ["/.//evil.example/login", "/"],
+  ["/x/..//evil.example", "/"],
+  ["/%2e//evil.example", "/"],
   ["javascript:alert(1)", "/"],
   ["/login?next=/x", "/"],
 ])("after sign-in, %s leads to %s", (next, expected) => {
   expect(safeNextPath(next)).toBe(expected);
+});
+
+test("other tabs load again when another person signs in or the user signs out", () => {
+  const reload = vi.fn();
+  const stop = watchUser("arun", reload);
+  const change = (newValue: string | null) =>
+    window.dispatchEvent(new StorageEvent("storage", { key: "eb_user", newValue }));
+  change("arun");
+  expect(reload).not.toHaveBeenCalled();
+  change("lena");
+  change(null);
+  expect(reload).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(reload).toHaveBeenCalledTimes(3);
+  stop();
+  change("lena");
+  expect(reload).toHaveBeenCalledTimes(3);
+
+  announceUser("lena");
+  expect(window.localStorage.getItem("eb_user")).toBe("lena");
+  announceUser(null);
+  expect(window.localStorage.getItem("eb_user")).toBeNull();
 });
 
 test("long text is shortened at a word", () => {

@@ -28,6 +28,8 @@ import type { KnowledgeSource, Page } from "@/types/api";
 
 const PER_PAGE = 20;
 const SOURCES = ["knowledge-sources"];
+// The largest value that the API allows for MAX_UPLOAD_SIZE_MB.
+const MAX_FILE_MB = 20;
 
 function useRefreshSources() {
   const queryClient = useQueryClient();
@@ -58,7 +60,7 @@ export function KnowledgeView() {
         title="Company documents"
         description="The AI answers only from documents that are approved here."
       />
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <section aria-label="Documents" className="max-lg:order-1">
           {sources.isPending ? (
             <LoadingRows rows={5} />
@@ -166,6 +168,10 @@ const schema = z.object({
     .refine(
       (files) => /\.(txt|md)$/i.test(files[0]?.name ?? ""),
       "Choose a text file (.txt) or a Markdown file (.md)",
+    )
+    .refine(
+      (files) => (files[0]?.size ?? 0) <= MAX_FILE_MB * 1024 * 1024,
+      `Choose a file of at most ${MAX_FILE_MB} MB`,
     ),
   title: z.string().trim().max(200, "Keep the title under 200 characters"),
 });
@@ -209,8 +215,8 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
               {...form.register("file")}
             />
             <FieldDescription id="file-help">
-              Text (.txt) or Markdown (.md). Every employee will be able to read parts of it in AI
-              answers.
+              Text (.txt) or Markdown (.md), up to {MAX_FILE_MB} MB. Every employee will be able to
+              read parts of it in AI answers.
             </FieldDescription>
             <FieldError id="file-error" errors={[errors.file]} />
           </Field>

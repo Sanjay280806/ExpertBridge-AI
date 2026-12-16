@@ -118,11 +118,13 @@ function KnowledgePart({ knowledge }: { knowledge: NonNullable<Dashboard["knowle
     >
       <p className="mb-3 text-sm text-muted-foreground">
         The AI uses {in_use === 1 ? "1 document" : `${in_use} documents`}.
-        {failed > 0 && ` ${failed} could not be processed and need your attention.`}
+        {awaiting_approval.total > 0 && ` ${awaiting_approval.total} waiting for approval.`}
+        {failed > 0 &&
+          ` ${failed} ${failed === 1 ? "upload" : "uploads"} failed. The reason is on the documents page.`}
       </p>
-      {awaiting_approval.length > 0 ? (
+      {awaiting_approval.total > 0 ? (
         <ul className="divide-y rounded-xl border bg-card">
-          {awaiting_approval.map((source) => (
+          {awaiting_approval.items.map((source) => (
             <li key={source.id} className="px-4 py-3">
               <p className="font-medium">{source.title}</p>
               <p className="text-xs text-muted-foreground">
@@ -153,10 +155,14 @@ function KnowledgePart({ knowledge }: { knowledge: NonNullable<Dashboard["knowle
 
 function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
   return (
-    <div className="grid gap-10 lg:grid-cols-2 lg:gap-6">
-      <Section title="Your open tickets" link={{ href: "/tickets", label: "All my tickets" }}>
-        {employee.open_tickets.length > 0 ? (
-          <TicketRows tickets={employee.open_tickets} />
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-2 lg:gap-6">
+      <Section
+        title="Your open tickets"
+        count={employee.open_tickets.total}
+        link={{ href: "/tickets", label: "All my tickets" }}
+      >
+        {employee.open_tickets.total > 0 ? (
+          <TicketRows tickets={employee.open_tickets.items} />
         ) : (
           <EmptyState icon={TicketCheck} title="No open tickets">
             When the AI cannot help, choose “Ask a senior employee” under its answer.

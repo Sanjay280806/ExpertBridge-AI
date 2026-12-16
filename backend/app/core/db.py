@@ -17,6 +17,8 @@ def get_engine() -> Engine:
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=10,
+        # Otherwise every database error would copy private text into the log.
+        hide_parameters=True,
         connect_args={"connect_timeout": 5},
     )
 

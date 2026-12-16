@@ -3,8 +3,8 @@
 import re
 from dataclasses import dataclass
 
-_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
-_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _BREAKS = ("\n\n", "\n", ". ", " ")
 
 
@@ -25,6 +25,31 @@ def decode_text(data: bytes) -> str:
     return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _heading(line: str) -> tuple[int, str] | None:
+    """Level and text of a heading line. Closing marks as in "## Title ##" are left out."""
+    match = _HEADING.match(line)
+    if match is None:
+        return None
+    name = line[match.end() :].strip()
+    without_marks = name.rstrip("#")
+    if not without_marks or without_marks[-1] in " \t":
+        name = without_marks.strip()
+    return (len(match.group(1)), name) if name else None
+
+
+def _next_fence(line: str, fence: str | None) -> str | None:
+    """The code block that is open after this line, if any."""
+    match = _FENCE.match(line)
+    if match is None:
+        return fence
+    marks, rest = match.group(1), line[match.end() :]
+    if fence is None:
+        # "```git status```" on one line is inline code, not the start of a block.
+        return None if marks[0] == "`" and "`" in rest else marks
+    closes = marks[0] == fence[0] and len(marks) >= len(fence) and not rest.strip()
+    return None if closes else fence
+
+
 def markdown_sections(text: str) -> list[Section]:
     """One section per heading. The location is the path of headings above the text."""
     sections: list[Section] = []
@@ -41,17 +66,12 @@ def markdown_sections(text: str) -> list[Section]:
         lines.clear()
 
     for line in text.split("\n"):
-        if marker := _FENCE.match(line):
-            if fence is None:
-                fence = marker.group(1)
-            elif fence == marker.group(1):
-                fence = None
-        heading = _HEADING.match(line) if fence is None else None
+        fence = _next_fence(line, fence)
+        heading = _heading(line) if fence is None else None
         if heading:
             close()
-            level = len(heading.group(1))
-            path = [item for item in path if item[0] < level]
-            path.append((level, heading.group(2)))
+            path = [item for item in path if item[0] < heading[0]]
+            path.append(heading)
         else:
             lines.append(line)
     close()
