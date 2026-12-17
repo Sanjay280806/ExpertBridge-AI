@@ -51,7 +51,7 @@ A small program copies the answer from the documents. The pages show "Test mode"
 docker compose up --build --detach --wait
 ```
 
-**Step 4.** Add the demo accounts and the five demo documents.
+**Step 4.** Add the demo accounts and the eight demo documents.
 
 ```powershell
 docker compose exec backend python -m app.seed
@@ -183,7 +183,7 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
 |---|---|
 | Which AI model do you use? | Qwen4-35B-A3B on our college club server. If you present with simulated answers, say that clearly |
 | How do you stop wrong answers? | The search must find a relevant passage first. The backend then removes every source that the AI was not given. Without a valid source, no answer is shown |
-| Is "Not enough evidence" written by the AI? | No. It is a fixed text of our program, and the page says so. If no document fits, the AI model is not even asked, so it cannot invent an answer |
+| Is "Not enough evidence" written by the AI? | No. It is a fixed text of our program, and the page says so. If no document fits, the page also says "No relevant internal source found". Without a document, the AI cannot state a company fact: the program removes any source it did not receive |
 | Can an answer still be wrong? | Yes. A source shows where an answer comes from, but does not prove it is right. That is why every answer says "verify important guidance", and why we have mentors |
 | What happens if the AI is down? | The question is saved, and the junior can still send it to a mentor |
 | Can two mentors take the same ticket? | No. The database locks the ticket, and the second mentor gets a clear message |

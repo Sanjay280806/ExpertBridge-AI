@@ -9,6 +9,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.services.ai.fake_provider import FakeProvider
+from app.services.ai.gemini_provider import GeminiProvider
 from app.services.ai.local_provider import LocalProvider
 from app.services.ai.provider import LLMProvider, UnconfiguredProvider
 from app.services.files import FileStorage, LocalFileStorage
@@ -41,7 +42,19 @@ def _build_llm() -> LLMProvider:
     if s.llm_provider == "fake":
         return FakeProvider()
     if s.llm_provider == "gemini":
-        return UnconfiguredProvider("gemini", "Gemini support has not been added yet.")
+        if not s.gemini_api_key.get_secret_value() or not s.gemini_model:
+            return UnconfiguredProvider(
+                "gemini",
+                "The AI assistant has not been set up yet. An administrator needs to add the "
+                "Gemini API key and model name to the application settings.",
+            )
+        return GeminiProvider(
+            api_key=s.gemini_api_key.get_secret_value(),
+            model=s.gemini_model,
+            reasoning_effort=s.gemini_reasoning_effort,
+            max_tokens=s.gemini_max_tokens,
+            timeout=s.llm_timeout_seconds,
+        )
     if not s.local_llm_base_url or not s.local_llm_model:
         return UnconfiguredProvider(
             "local",

@@ -315,59 +315,59 @@ Each step is deliberately simple, but real: real login, real database, real retr
 
 This comes first so that every later change can be measured.
 
-- [ ] **Interface:** admin AI health page with model, vector store and ingestion worker status, failed documents, and the latest evaluation results
-- [ ] **Backend:** AI and ingestion health endpoints that never reveal secrets
-- [ ] **AI:** evaluation set in `data/evaluation/` with expected sources, and a script reporting retrieval hit rate, citation correctness and correct refusals, plus a sheet for human groundedness ratings. Restricted, conflicting and injection cases are added as later slices support them
-- [ ] **Done when:** the script produces a baseline report from Phase 1 behaviour, saved in `docs/` and shown on the page
+- [x] **Interface:** admin AI health page with model, vector store and ingestion worker status, failed documents, and the latest evaluation results
+- [x] **Backend:** AI and ingestion health endpoints that never reveal secrets
+- [x] **AI:** evaluation set in `data/evaluation/` with expected sources, and a script reporting retrieval hit rate, citation correctness and correct refusals, plus a sheet for human groundedness ratings. Restricted, conflicting and injection cases are added as later slices support them
+- [x] **Done when:** the script produces a baseline report from Phase 1 behaviour, saved in `docs/` and shown on the page
 
 ### Slice 2.2: Upload any supported document safely `P0` (§7.5)
 
-- [ ] **Interface:** upload of PDF, DOCX, TXT and Markdown with clear messages for wrong type, oversized, duplicate or unreadable files, and a reprocess button
-- [ ] **Backend:** file type checked by content, configurable size limit, upload rate limit, checksum duplicate detection that names the existing document only if the uploader can access it, and authorised reprocessing. CSV is left out, as no need is identified
-- [ ] **AI:** PyMuPDF keeps page numbers and python-docx keeps headings, so citations show the page or section. Vector collections are named by embedding model, with a re-index command for model changes
-- [ ] **Done when:** a PDF answer cites the right page, and disguised, oversized, duplicate and corrupt files each give a clear error
+- [x] **Interface:** upload of PDF, DOCX, TXT and Markdown with clear messages for wrong type, oversized, duplicate or unreadable files, and a reprocess button
+- [x] **Backend:** file type checked by content, configurable size limit, upload rate limit, checksum duplicate detection that names the existing document only if the uploader can access it, and authorised reprocessing. CSV is left out, as no need is identified
+- [x] **AI:** PyMuPDF keeps page numbers and python-docx keeps headings, so citations show the page or section. Vector collections are named by embedding model, with a re-index command for model changes
+- [x] **Done when:** a PDF answer cites the right page, and disguised, oversized, duplicate and corrupt files each give a clear error
 
 ### Slice 2.3: Keep documents current `P0` (§6, §7.5, §7.14)
 
-- [ ] **Interface:** document details and filters: description, owner, category, version, upload date and expiry date. Actions to approve, reject, replace, and archive or deactivate, with version history
-- [ ] **Backend:** the 13 categories from §6, approval and expiry rules, and replacement versions. The old version stays active until the new one is indexed and approved (D7)
-- [ ] **AI:** retrieval filters by status, approval, expiry, category and version
-- [ ] **Done when:** archived, expired, rejected and replaced documents stop being used on the very next question
+- [x] **Interface:** document details and filters: description, owner, category, version, upload date and expiry date. Actions to approve, reject, replace, and archive or deactivate, with version history
+- [x] **Backend:** the 13 categories from §6, approval and expiry rules, and replacement versions. The old version stays active until the new one is indexed and approved (D7)
+- [x] **AI:** retrieval filters by status, approval, expiry, category and version
+- [x] **Done when:** archived, expired, rejected and replaced documents stop being used on the very next question
 
 ### Slice 2.4: Answers respect access rules `P0` (§5, §7.5, §14)
 
-- [ ] **Interface:** access choice on each document (organisation, team or restricted group). Team shown on home pages. Opening a citation shows or downloads the document only if the reader has access
-- [ ] **Backend:** departments, two demo teams and access grants (D8), with audit records for document access
-- [ ] **AI:** access and team filters in the vector search, then a PostgreSQL re-check of every result. Restricted cases added to the evaluation set
-- [ ] **Done when:** two juniors in different teams ask the same question, and only the permitted one gets an answer from the team document. The other sees no hint that it exists
+- [x] **Interface:** access choice on each document (organisation, team or restricted group). Team shown on home pages. Opening a citation shows or downloads the document only if the reader has access
+- [x] **Backend:** departments, two demo teams and access grants (D8), with audit records for document access
+- [x] **AI:** access and team filters in the vector search, then a PostgreSQL re-check of every result. Restricted cases added to the evaluation set
+- [x] **Done when:** two juniors in different teams ask the same question, and only the permitted one gets an answer from the team document. The other sees no hint that it exists
 
 ### Slice 2.5: Honest, well-sourced answers `P0` (§7.5, §13.1, §13.2)
 
-- [ ] **Interface:** evidence labels for supported, partially supported, insufficient, conflicting and general knowledge only, plus "no relevant internal source found". Company evidence is shown separately from general explanation. Clarifying questions and suggested next steps appear when returned
-- [ ] **Backend:** validated structured response with every §13.2 field, and a safe fallback with a redacted diagnostic when the model's output is invalid. Titles, pages and excerpts always come from the database, never from the model
-- [ ] **AI:** prompt covering every §13.1 behaviour. Reasoning effort is configurable (`off`, `low`, `high`, `xhigh`; the model defaults to `high`) and chosen on the evaluation set by speed and quality. Reasoning text is never shown or stored. Sampling follows the Qwen4 model card for the chosen mode. Gemini is added as the alternative provider, unless it was already needed in Phase 1. Conflicting cases are added to the evaluation set, using two demo documents that disagree
-- [ ] **Done when:** each evidence status can be demonstrated, every material company claim has a working citation, and invented source IDs never reach the user
+- [x] **Interface:** evidence labels for supported, partially supported, insufficient, conflicting and general knowledge only, plus "no relevant internal source found". Company evidence is shown separately from general explanation. Clarifying questions and suggested next steps appear when returned
+- [x] **Backend:** validated structured response with every §13.2 field, and a safe fallback with a redacted diagnostic when the model's output is invalid. Titles, pages and excerpts always come from the database, never from the model
+- [x] **AI:** prompt covering every §13.1 behaviour. Reasoning effort is configurable (`off`, `low`, `high`, `xhigh`; the model defaults to `high`) and chosen on the evaluation set by speed and quality. Reasoning text is never shown or stored. Sampling follows the Qwen4 model card for the chosen mode. Gemini is added as the alternative provider, unless it was already needed in Phase 1. Conflicting cases are added to the evaluation set, using two demo documents that disagree
+- [x] **Done when:** each evidence status can be demonstrated, every material company claim has a working citation, and invented source IDs never reach the user
 
 ### Slice 2.6: Safe handling of risky questions `P0` (§7.4, §13.3, §14)
 
-- [ ] **Interface:** a clear recommendation to ask a mentor, with the reason and a button opening the escalation form built in Phase 1
-- [ ] **Backend:** fixed rules combined with the model's signals for the §13.3 triggers: no evidence, conflicting sources, uncertainty, a request for a mentor and high-risk topics. The other two triggers start working when their features exist: repeated unresolved attempts in slice 2.7, and reported answers in slice 2.9
-- [ ] **AI:** classify each question's category and possible need for escalation, rules first and model second, with model reasoning off for speed. Assign a low, medium or high risk level. Give only safe general guidance on production data, credentials, security incidents, destructive actions and policy exceptions. Never ask for secrets. Injection cases added to the evaluation set
-- [ ] **Done when:** a question about deleting production data gets safe guidance and a mentor recommendation, and instructions hidden in a document have no effect
+- [x] **Interface:** a clear recommendation to ask a mentor, with the reason and a button opening the escalation form built in Phase 1
+- [x] **Backend:** fixed rules combined with the model's signals for the §13.3 triggers: no evidence, conflicting sources, uncertainty, a request for a mentor and high-risk topics. The other two triggers start working when their features exist: repeated unresolved attempts in slice 2.7, and reported answers in slice 2.9
+- [x] **AI:** classify each question's category and possible need for escalation, rules first and model second, with model reasoning off for speed. (Built differently: the model's part of the classification is a field in the same answer call, so there is no second call to make faster.) Assign a low, medium or high risk level. Give only safe general guidance on production data, credentials, security incidents, destructive actions and policy exceptions. Never ask for secrets. Injection cases added to the evaluation set
+- [x] **Done when:** a question about deleting production data gets safe guidance and a mentor recommendation, and instructions hidden in a document have no effect
 
 ### Slice 2.7: Real conversations `P0` (§7.4, §7.13)
 
-- [ ] **Interface:** follow-up questions, with rename, archive, last activity and status in the conversation list. `P1` Search own conversations. `P1` Retry or edit the last prompt, keeping earlier versions
-- [ ] **Backend:** conversation updates and archiving for the owner only, and owner-scoped search
-- [ ] **AI:** recent messages are sent as context, and older ones are summarised to control size. Repeated unresolved attempts now trigger the mentor recommendation. Other users' conversations are never included
-- [ ] **Done when:** "How do I undo that?" is answered correctly from the previous message, and a long conversation stays within the limit
+- [x] **Interface:** follow-up questions, with rename, archive, last activity and status in the conversation list. `P1` Search own conversations. `P1` Retry or edit the last prompt, keeping earlier versions
+- [x] **Backend:** conversation updates and archiving for the owner only, and owner-scoped search
+- [x] **AI:** recent messages are sent as context, and older ones are summarised to control size. Repeated unresolved attempts now trigger the mentor recommendation. Other users' conversations are never included
+- [x] **Done when:** "How do I undo that?" is answered correctly from the previous message, and a long conversation stays within the limit
 
 ### Slice 2.8: A polished chat `P0` (§7.4)
 
-- [ ] **Interface:** answers appear as they are written, with a loading state as fallback. Sanitised Markdown, highlighted code, copy code, copy response, timestamps and clear roles
-- [ ] **Backend:** SSE streaming endpoint. Citations are sent only in the final event, after source checks (D2)
-- [ ] **AI:** streaming through the provider adapter, with reasoning text filtered out
-- [ ] **Done when:** an answer streams from Qwen4, its citations become clickable at the end, and HTML or scripts in model output never run
+- [x] **Interface:** answers appear as they are written, with a loading state as fallback. Sanitised Markdown, highlighted code, copy code, copy response, timestamps and clear roles
+- [x] **Backend:** SSE streaming endpoint. Citations are sent only in the final event, after source checks (D2)
+- [x] **AI:** streaming through the provider adapter, with reasoning text filtered out. (The model still replies in JSON. Its fields now come in a fixed order with the evidence status first, so the answer text can be shown while it is written; if the stream cannot be read, the answer is asked for again without streaming and the page starts over)
+- [x] **Done when:** an answer streams from Qwen4, its citations become clickable at the end, and HTML or scripts in model output never run
 
 ### Slice 2.9: Rate and report answers `P0` (§7.4, §14)
 

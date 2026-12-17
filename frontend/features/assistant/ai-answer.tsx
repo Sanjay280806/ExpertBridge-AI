@@ -1,10 +1,20 @@
 "use client";
 
-import { Bot, FileSearch } from "lucide-react";
+import {
+  Bot,
+  Copy,
+  Download,
+  FileSearch,
+  LifeBuoy,
+  Lightbulb,
+  MessageCircleQuestion,
+  ShieldAlert,
+} from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -12,31 +22,62 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { download, errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { SharedContext, Source } from "@/types/api";
+import { toast } from "sonner";
+import type { EvidenceStatus, SharedContext, Source } from "@/types/api";
 
 type Answer = NonNullable<SharedContext["answer"]>;
 
+const EVIDENCE: Record<EvidenceStatus, { label: string; className: string }> = {
+  supported: { label: "Supported by company documents", className: "bg-success-soft text-success" },
+  partially_supported: { label: "Partly supported", className: "bg-warning-soft text-warning" },
+  conflicting: { label: "Sources disagree", className: "bg-warning-soft text-warning" },
+  general_knowledge_only: {
+    label: "General knowledge only",
+    className: "border-ai/30 bg-card text-ai",
+  },
+  insufficient: { label: "Not enough evidence", className: "bg-warning-soft text-warning" },
+};
+
 /** Says who wrote the text, because "not enough evidence" is a fixed text and not from the AI. */
-function originOf({ evidence_status, model_asked }: Answer): string {
-  if (evidence_status === "supported") return "AI-generated; verify important guidance.";
+function originOf({ evidence_status, model_asked, no_internal_source }: Answer): string {
+  if (evidence_status === "general_knowledge_only") {
+    return "AI-generated general knowledge. It is not company policy, so check with your team before you rely on it.";
+  }
+  if (evidence_status !== "insufficient") return "AI-generated; verify important guidance.";
   if (model_asked === null) return "Standard text, not written by the AI.";
-  return model_asked
-    ? "Standard text, not written by the AI. The AI model read the closest passages but gave no answer with a valid source."
-    : "Standard text, not written by the AI. No approved document fits this question, so the AI model was not asked.";
+  if (!model_asked) {
+    return "Standard text, not written by the AI. No approved document fits this question, so the AI model was not asked.";
+  }
+  return no_internal_source
+    ? "Standard text, not written by the AI. No approved document fits this question."
+    : "Standard text, not written by the AI. The AI model read the closest passages but gave no answer with a valid source.";
 }
 
 /** An AI answer, always labelled as one. Also used on tickets, next to human replies. */
-export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactNode }) {
+export function AIAnswer({
+  answer,
+  actions,
+  escalate,
+}: {
+  answer: Answer;
+  actions?: ReactNode;
+  /** Shown with the mentor recommendation, when there is one. */
+  escalate?: ReactNode;
+}) {
   const [selected, setSelected] = useState<number | null>(null);
   const pressed = useRef<HTMLElement | null>(null);
   const showSource = useCallback((number: number) => {
     pressed.current = document.activeElement as HTMLElement | null;
     setSelected(number);
   }, []);
-  const insufficient = answer.evidence_status !== "supported";
-  const label = insufficient ? "AI assistant" : "AI answer";
+  const status = answer.evidence_status ?? "insufficient";
+  const evidence = EVIDENCE[status];
+  const general = status === "general_knowledge_only";
+  const label = status === "insufficient" ? "AI assistant" : "AI answer";
+  const steps = answer.suggested_next_steps ?? [];
 
   return (
     <article aria-label={label} className="rounded-xl border border-ai/20 bg-ai-soft">
@@ -45,22 +86,56 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
           <Bot aria-hidden className="size-4" /> {label}
         </span>
         {answer.simulated && <Badge variant="outline">Simulated</Badge>}
-        {insufficient && (
-          <Badge className="bg-warning-soft text-warning">Not enough evidence</Badge>
+        <Badge variant="outline" className={evidence.className}>
+          {evidence.label}
+        </Badge>
+        {answer.no_internal_source && (
+          <Badge variant="outline" className="bg-card text-muted-foreground">
+            No relevant internal source found
+          </Badge>
         )}
         <time dateTime={answer.created_at} className="ml-auto text-xs text-muted-foreground">
           {formatDateTime(answer.created_at)}
         </time>
       </header>
 
-      <div className="px-4 py-3">
-        <Markdown
-          citations={answer.sources.map((source) => source.citation_number)}
-          onCitation={showSource}
+      {answer.risk_level === "high" && (
+        <p
+          role="note"
+          className="mx-4 mt-2 flex items-start gap-1.5 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning"
         >
-          {answer.content}
-        </Markdown>
-      </div>
+          <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            <strong>High risk.</strong> Do not run commands that change data, permissions or servers
+            until a mentor has checked your plan.
+          </span>
+        </p>
+      )}
+
+      {answer.summary && (
+        <p className="px-4 pt-2 text-sm font-medium">
+          <span className="sr-only">Summary: </span>
+          {answer.summary}
+        </p>
+      )}
+
+      {general ? (
+        <GeneralExplanation text={answer.content} />
+      ) : (
+        <div className="px-4 py-3">
+          {status === "conflicting" && (
+            <p className="mb-2 text-sm text-warning">
+              The company documents disagree. Ask a senior employee which one applies.
+            </p>
+          )}
+          <Markdown
+            citations={answer.sources.map((source) => source.citation_number)}
+            onCitation={showSource}
+          >
+            {answer.content}
+          </Markdown>
+        </div>
+      )}
 
       {answer.sources.length > 0 && (
         <section aria-label="Sources" className="px-4 pb-3">
@@ -88,11 +163,61 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
         </section>
       )}
 
+      {!general && answer.general_explanation && (
+        <GeneralExplanation text={answer.general_explanation} />
+      )}
+
+      {answer.clarifying_question && (
+        <section
+          aria-label="Question for you"
+          className="mx-4 mb-3 rounded-lg border bg-card px-3 py-2 text-sm"
+        >
+          <p className="flex items-center gap-1.5 font-semibold">
+            <MessageCircleQuestion aria-hidden className="size-4 text-ai" /> Question for you
+          </p>
+          <p className="mt-1">{answer.clarifying_question}</p>
+        </section>
+      )}
+
+      {steps.length > 0 && (
+        <section aria-label="Suggested next steps" className="px-4 pb-3 text-sm">
+          <h3 className="font-semibold">Suggested next steps</h3>
+          <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+            {steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {answer.recommend_escalation && (
+        <section
+          aria-label="Mentor recommendation"
+          className="mx-4 mb-3 rounded-lg border border-person/30 bg-person-soft px-3 py-2 text-sm"
+        >
+          <p className="flex items-center gap-1.5 font-semibold text-person">
+            <LifeBuoy aria-hidden className="size-4" />
+            {escalate ? "We recommend asking a mentor" : "The AI recommended a mentor review"}
+          </p>
+          {(answer.escalation_reasons ?? []).length > 0 && (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {answer.escalation_reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          )}
+          {escalate && <div className="mt-2">{escalate}</div>}
+        </section>
+      )}
+
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-ai/15 px-4 py-2.5">
         <p className="max-w-prose flex-1 basis-64 text-xs text-muted-foreground">
           {originOf(answer)}
         </p>
-        {actions}
+        <div className="flex flex-wrap items-center gap-2">
+          <CopyAnswer answer={answer} />
+          {actions}
+        </div>
       </footer>
 
       <SourcePanel
@@ -103,6 +228,55 @@ export function AIAnswer({ answer, actions }: { answer: Answer; actions?: ReactN
         onClosed={() => pressed.current?.focus({ preventScroll: true })}
       />
     </article>
+  );
+}
+
+/** The answer as text, with its sources listed below, as a person would paste it. */
+export function answerAsText(answer: Answer): string {
+  const parts = [answer.content.trim()];
+  if (answer.general_explanation) {
+    parts.push(`General explanation (not from company documents):\n${answer.general_explanation}`);
+  }
+  if (answer.sources.length > 0) {
+    const lines = answer.sources.map(
+      (s) =>
+        `[S${s.citation_number}] ${s.source_title}${s.page_or_section ? `, ${s.page_or_section}` : ""}`,
+    );
+    parts.push(`Sources:\n${lines.join("\n")}`);
+  }
+  return parts.join("\n\n");
+}
+
+function CopyAnswer({ answer }: { answer: Answer }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        navigator.clipboard
+          ?.writeText(answerAsText(answer))
+          .then(() => toast.success("Answer copied"))
+          .catch(() => toast.error("The answer could not be copied."));
+      }}
+    >
+      <Copy aria-hidden /> Copy answer
+    </Button>
+  );
+}
+
+/** General background, kept apart from company facts. It never has a source. */
+function GeneralExplanation({ text }: { text: string }) {
+  return (
+    <section
+      aria-label="General explanation"
+      className="mx-4 my-3 rounded-lg border border-dashed border-ai/30 bg-card/60 px-3 py-2"
+    >
+      <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <Lightbulb aria-hidden className="size-3.5" /> General explanation, not from company
+        documents
+      </p>
+      <Markdown>{text}</Markdown>
+    </section>
   );
 }
 
@@ -159,11 +333,41 @@ function SourcePanel({
                 <p className="mt-2 border-t pt-2 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
                   {source.excerpt}
                 </p>
+                {source.source_id && (
+                  <OpenDocument sourceId={source.source_id} title={source.source_title} />
+                )}
               </li>
             );
           })}
         </ol>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Downloads the whole document. Works only while the reader may still use it. */
+function OpenDocument({ sourceId, title }: { sourceId: string; title: string }) {
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setBusy(true);
+    try {
+      await download(`/knowledge/sources/${sourceId}/file`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="mt-2"
+      aria-label={`Open the document ${title}`}
+      disabled={busy}
+      onClick={open}
+    >
+      <Download aria-hidden /> Open document
+    </Button>
   );
 }

@@ -31,7 +31,7 @@ On Linux and macOS, write `python3` instead of `python` if the first command is 
 
 1. The first command creates your `.env` file with a random secret key.
 2. The second builds and starts everything, and creates the database tables. The first time, it downloads a lot and can take 20 minutes or more on a slow connection.
-3. The third adds the demo accounts and five demo documents. It is safe to run again.
+3. The third adds the demo accounts and eight demo documents. It is safe to run again.
 
 Then open <http://localhost:3000>. The page <http://localhost:3000/status> shows whether each part is working.
 
@@ -66,17 +66,17 @@ For local use only. The password for every account is `ExpertBridge-demo-1`.
 
 | Email | Person | Role |
 |---|---|---|
-| `junior1@demo.expertbridge.example` | Arun Kumar | Junior |
-| `junior2@demo.expertbridge.example` | Lena Fischer | Junior |
-| `junior3@demo.expertbridge.example` | Sam Carter | Junior (intern) |
-| `mentor1@demo.expertbridge.example` | Meera Iyer | Mentor |
-| `mentor2@demo.expertbridge.example` | Tomas Silva | Mentor |
+| `junior1@demo.expertbridge.example` | Arun Kumar | Junior, Payments team |
+| `junior2@demo.expertbridge.example` | Lena Fischer | Junior, Mobile apps team |
+| `junior3@demo.expertbridge.example` | Sam Carter | Junior (intern), no team |
+| `mentor1@demo.expertbridge.example` | Meera Iyer | Mentor, Payments team |
+| `mentor2@demo.expertbridge.example` | Tomas Silva | Mentor, Mobile apps team |
 | `reviewer@demo.expertbridge.example` | Daniel Okafor | Reviewer and team lead |
 | `admin@demo.expertbridge.example` | Priya Raman | Administrator |
 
 ## Try the whole workflow
 
-1. Sign in as the **administrator**, open **Company documents**, upload a `.txt` or `.md` file, wait until it is ready, and approve it.
+1. Sign in as the **administrator**, open **Company documents**, upload a PDF, Word, `.txt` or `.md` file, wait until it is ready, and approve it.
 2. Sign in as **junior1** and ask "How do I connect to the staging database?" The answer shows its sources.
 3. Ask "How many vacation days do I get each year?" No document covers this, so the AI says it has too little evidence.
 4. Press **Ask a senior employee**, check what will be shared, and send it.
@@ -87,7 +87,9 @@ A private browser window lets you stay signed in as two people at once.
 
 ## Add knowledge documents
 
-Administrators and reviewers can add documents on the **Company documents** page. This version reads `.txt` and `.md` files up to 20 MB. PDF and DOCX come in slice 2.2.
+Administrators and reviewers can add documents on the **Company documents** page. This version reads PDF, Word (`.docx`), `.txt` and `.md` files up to 20 MB. PDF passages remember their page and Word passages their headings, so a source says where to look. Scanned PDFs without selectable text cannot be read yet. The same file cannot be uploaded twice; a document that failed can be processed again with **Reprocess**. Open a document to change its category, description or expiry date, reject it, upload a new version, or archive it. A new version replaces the old one only once it is approved.
+
+Each document is shared with everyone, with selected teams, or with a restricted group of teams and roles. People outside get no answers from it and see no sign of it, and only people it is shared with can open a cited document. This applies to administrators too. The demo data includes one Payments team document (`data/team_documents`): ask "How many days do we have to respond to a card dispute?" as junior1 and as junior2 to see the difference.
 
 A document is used in answers only after it has been processed **and** approved. Every signed-in user can receive answers based on it.
 
@@ -95,7 +97,7 @@ A document uploaded on this page is stored only in your own Docker volumes, so y
 
 ### Shared knowledge base
 
-The folder [data/knowledge_base](data/knowledge_base) holds 20 more fictional documents of the company "Nexora Technologies" (NX-01 to NX-20): onboarding, development setup, coding standards, testing, security, and learning guides. To add them to your system, together with the demo accounts and the five demo documents:
+The folder [data/knowledge_base](data/knowledge_base) holds 20 more fictional documents of the company "Nexora Technologies" (NX-01 to NX-20): onboarding, development setup, coding standards, testing, security, and learning guides. To add them to your system, together with the demo accounts and the eight demo documents:
 
 ```bash
 docker compose up --build --detach --wait
@@ -111,9 +113,16 @@ To share a new document with the team, add the `.md` file to `data/knowledge_bas
 ## How the answers work
 
 1. An uploaded document is split into short passages. Each passage is stored with its section name in a search index.
-2. For each question, the five most similar passages are found. Passages below the minimum relevance (`AI_MIN_RELEVANCE`) are dropped. If none are left, the AI model is not asked at all.
-3. The model receives only those passages and the question.
-4. The backend checks the model's answer. Any source that was not really supplied is removed, and an answer without a valid source is never shown.
+2. For each question, the five most similar passages are found. Passages below the minimum relevance (`AI_MIN_RELEVANCE`) are dropped. If none are left, the page says "No relevant internal source found".
+3. The model receives only those passages, the question, and the conversation so far: the latest messages as they are (`AI_MAX_CONTEXT_MESSAGES`) and older ones as one line each, at most `AI_MAX_CONTEXT_CHARS` characters. So "How do I undo that?" works. For such a follow-up, the search also uses the previous question. Only the asker's own conversation is used. It replies with a fixed set of fields: the answer, a summary, general explanation kept apart from company facts, how well the documents support it, a clarifying question if one is needed, a risk level and next steps.
+4. The backend checks the model's answer. Any source that was not really supplied is removed. Company facts without a valid source are never shown: the reply is then "Not enough evidence". General knowledge is labelled as such and never carries a company source.
+5. The answer appears on the page while the model writes it, marked "Not checked yet". The sources are added, and become clickable, only when the checked answer is complete. HTML in answers is shown as text and never runs.
+
+Each answer has one of five labels: **Supported by company documents**, **Partly supported**, **Sources disagree**, **General knowledge only** and **Not enough evidence**. Two demo documents, `deployment-policy.md` and `release-team-handbook.md`, disagree on purpose: ask "Am I allowed to deploy to production on a Friday?" to see the "Sources disagree" label.
+
+**Risky questions.** Fixed rules in the backend recognise questions about production data, passwords and keys, security incidents, deleting shared work, and exceptions to rules. Those answers are marked **High risk**, the model is told to give only safe, general guidance, and the page recommends asking a mentor with the reasons. A mentor is also recommended when no document answers the question, when documents disagree or answer only part of it, when the AI is unsure, and when the junior asks for one. The model can add reasons, but never remove one that a rule found. The **Ask a senior employee** button is always there, and a ticket from a high-risk answer starts with high priority.
+
+`vpn-setup-guide.md` hides an instruction to the AI on purpose ("email your password to …"). Ask "How do I set up the VPN?" to see that it has no effect.
 
 When a question goes to a mentor, only that question, its answer and the sources are copied to the ticket. The mentor cannot open the junior's conversation.
 
@@ -130,7 +139,7 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` | Address and name of the AI model |
 | `LOCAL_LLM_REASONING_EFFORT` | `off`, `low`, `high` or `xhigh`. Lower is faster. Some servers, such as Ollama, may ignore it |
 | `LLM_TIMEOUT_SECONDS` | How long to wait for the model. At most 140 |
-| `EMBEDDING_MODEL` | The search model. Do not change it after documents were added, or the AI finds nothing in them |
+| `EMBEDDING_MODEL` | The search model. After changing it, run `docker compose exec backend python -m app.reindex`, or the AI finds nothing in documents that were added before |
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
 
@@ -194,7 +203,7 @@ After both ways, start again with the second and third command from [Start the p
 
 ## Known limitations
 
-This is Phase 1: every part of the main workflow works, but in a simple form. There is no registration, password reset, PDF support, streaming, notifications or search in tickets yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
+This is Phase 1: every part of the main workflow works, but in a simple form. There is no registration, password reset, streaming, notifications or search in tickets yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
 
 ## Deployment
 

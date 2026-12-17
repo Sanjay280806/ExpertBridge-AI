@@ -8,8 +8,8 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Protocol
 
 from app.core.errors import AppError
+from app.services.ingestion import readers
 
-_MIME_TYPES = {"txt": "text/plain", "md": "text/markdown"}
 # Real file types that are sometimes renamed to .txt or .md.
 _BINARY_SIGNATURES = (b"%PDF", b"PK\x03\x04", b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x7fELF")
 
@@ -71,10 +71,58 @@ def clean_file_name(name: str) -> str:
     return base or "document"
 
 
-def check_text_upload(
-    name: str, stream: BinaryIO, allowed: list[str], max_bytes: int
-) -> CheckedFile:
-    """Check size and real content. The file extension alone is never trusted."""
+def _wrong_content(extension: str) -> AppError:
+    if extension in ("txt", "md"):
+        message = "This file does not contain plain text, although its name suggests it does."
+    else:
+        kind = "PDF" if extension == "pdf" else "Word"
+        message = f"This file is not a real {kind} document, although its name suggests it is."
+    return AppError(415, "FILE_CONTENT_MISMATCH", message)
+
+
+def _no_text() -> AppError:
+    return AppError(422, "FILE_EMPTY", "This file has no text in it.")
+
+
+def _check_text(data: bytes) -> None:
+    if data.startswith(_BINARY_SIGNATURES) or b"\x00" in data:
+        raise _wrong_content("txt")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise _wrong_content("txt") from None
+    if not text.strip():
+        raise _no_text()
+
+
+def _check_pdf(data: bytes) -> None:
+    # The PDF standard allows a few bytes before the header.
+    if b"%PDF-" not in data[:1024]:
+        raise _wrong_content("pdf")
+    if not readers.pdf_has_text(data):
+        raise AppError(
+            422,
+            "FILE_EMPTY",
+            "This PDF has no text that can be selected. Scanned pages are not supported yet.",
+        )
+
+
+def _check_docx(data: bytes) -> None:
+    if not data.startswith(b"PK\x03\x04") or not readers.is_docx_archive(data):
+        raise _wrong_content("docx")
+    if not readers.docx_sections(data):
+        raise _no_text()
+
+
+_CHECKS = {"txt": _check_text, "md": _check_text, "pdf": _check_pdf, "docx": _check_docx}
+
+
+def check_upload(name: str, stream: BinaryIO, allowed: list[str], max_bytes: int) -> CheckedFile:
+    """Check size and real content. The file extension alone is never trusted.
+
+    PDF and Word files are opened once here, so that a damaged file is refused at once instead of
+    failing later in the background.
+    """
     name = clean_file_name(name)
     extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if extension not in allowed:
@@ -88,24 +136,15 @@ def check_text_upload(
         limit = max_bytes // (1024 * 1024)
         raise AppError(413, "FILE_TOO_LARGE", f"This file is larger than the {limit} MB limit.")
 
-    wrong_content = AppError(
-        415,
-        "FILE_CONTENT_MISMATCH",
-        "This file does not contain plain text, although its name suggests it does.",
-    )
-    if data.startswith(_BINARY_SIGNATURES) or b"\x00" in data:
-        raise wrong_content
     try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise wrong_content from None
-    if not text.strip():
-        raise AppError(422, "FILE_EMPTY", "This file has no text in it.")
+        _CHECKS[extension](data)
+    except readers.UnreadableDocument as exc:
+        raise AppError(422, "FILE_UNREADABLE", str(exc)) from exc
 
     return CheckedFile(
         name=name,
         extension=extension,
-        mime_type=_MIME_TYPES[extension],
+        mime_type=readers.MIME_TYPES[extension],
         data=data,
         checksum=hashlib.sha256(data).hexdigest(),
     )

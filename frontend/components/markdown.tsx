@@ -1,7 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { Check, Copy } from "lucide-react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
@@ -138,12 +140,53 @@ export function Markdown({
     <div className={cn("prose-text", keepLines && "[&_br]:hidden [&_p]:whitespace-pre-wrap")}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
-        rehypePlugins={[rehypeSanitize]}
+        // Highlighting runs after sanitising: it only adds coloured spans to code that is safe.
+        rehypePlugins={REHYPE_PLUGINS}
         disallowedElements={["img"]}
         components={components}
       >
         {children}
       </ReactMarkdown>
+    </div>
+  );
+}
+
+const REHYPE_PLUGINS: Options["rehypePlugins"] = [
+  rehypeSanitize,
+  // Only code blocks that name their language, such as ```bash, are coloured.
+  [rehypeHighlight, { detect: false }],
+];
+
+/** A code block with a button that copies exactly the code. */
+function CodeBlock({ children }: { children: ReactNode }) {
+  const code = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="group relative">
+      <pre
+        ref={code}
+        tabIndex={0}
+        className="overflow-x-auto rounded-lg bg-foreground/5 p-3 pr-12 font-mono text-[0.82rem] leading-relaxed outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {children}
+      </pre>
+      <button
+        type="button"
+        aria-label={copied ? "Code copied" : "Copy code"}
+        onClick={() => {
+          void navigator.clipboard?.writeText(code.current?.textContent ?? "").then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          });
+        }}
+        className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-md border bg-card text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {copied ? (
+          <Check aria-hidden className="size-3.5" />
+        ) : (
+          <Copy aria-hidden className="size-3.5" />
+        )}
+      </button>
     </div>
   );
 }
@@ -179,13 +222,6 @@ function createComponents(citationKey: string, onCitation?: (number: number) => 
         </a>
       );
     },
-    pre: ({ children: code }) => (
-      <pre
-        tabIndex={0}
-        className="overflow-x-auto rounded-lg bg-foreground/5 p-3 font-mono text-[0.82rem] leading-relaxed outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        {code}
-      </pre>
-    ),
+    pre: ({ children: code }) => <CodeBlock>{code}</CodeBlock>,
   };
 }

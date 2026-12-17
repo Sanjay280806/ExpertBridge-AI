@@ -9,22 +9,58 @@ import {
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 
-import { api, nextOffset, oldestFirst } from "@/lib/api";
+import { api, ApiError, nextOffset, oldestFirst, streamEvents } from "@/lib/api";
 import { useMounted } from "@/lib/use-mounted";
 import type { AskResult, Conversation, Message, Page } from "@/types/api";
 
 const CONVERSATIONS = ["conversations"];
 const messagesKey = (conversationId: string) => ["conversations", conversationId, "messages"];
 const ASK = ["ask"];
+const previewKey = (conversationId: string) => ["conversations", conversationId, "preview"];
+
+/**
+ * The answer text while the AI writes it. It is not checked yet, so its sources are not links;
+ * the saved answer replaces it.
+ */
+export function useAnswerPreview(conversationId: string): string {
+  const { data } = useQuery({
+    queryKey: previewKey(conversationId),
+    queryFn: () => "",
+    initialData: "",
+    enabled: false,
+    staleTime: Infinity,
+  });
+  return data;
+}
 const ANSWER_LIMIT_MS = 5 * 60_000;
 
-export function useConversations() {
+export type ConversationFilter = { status: Conversation["status"]; search: string };
+
+export function useConversations({ status, search }: ConversationFilter = DEFAULT_FILTER) {
   return useInfiniteQuery({
-    queryKey: CONVERSATIONS,
-    queryFn: ({ pageParam }) =>
-      api<Page<Conversation>>(`/conversations?limit=20&offset=${pageParam}`),
+    queryKey: [...CONVERSATIONS, "list", status, search],
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams({ limit: "20", offset: String(pageParam), status });
+      if (search) query.set("search", search);
+      return api<Page<Conversation>>(`/conversations?${query}`);
+    },
     initialPageParam: 0,
     getNextPageParam: nextOffset,
+  });
+}
+
+const DEFAULT_FILTER: ConversationFilter = { status: "active", search: "" };
+
+/** Rename, archive or restore one of the user's conversations. */
+export function useUpdateConversation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (changes: { title?: string; status?: Conversation["status"] }) =>
+      api<Conversation>(`/conversations/${id}`, { method: "PATCH", body: changes }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData(["conversations", id], conversation);
+      return queryClient.invalidateQueries({ queryKey: [...CONVERSATIONS, "list"] });
+    },
   });
 }
 
@@ -59,6 +95,8 @@ type Question = {
   content: string;
   /** The newest message before this question. It shows later whether the question was saved. */
   lastMessageId?: string;
+  /** The latest question, when this one edits it or asks it again. */
+  replaces?: string;
 };
 
 /** Sends a question. It keeps running when the user opens another page in the meantime. */
@@ -72,12 +110,45 @@ export function useAsk(conversationId?: string) {
   });
   const ask = useMutation({
     mutationKey: ASK,
-    mutationFn: ({ conversationId: id, content }: Question) =>
-      api<AskResult>(`/conversations/${id}/messages`, { method: "POST", body: { content } }),
+    mutationFn: async ({ conversationId: id, content, replaces }: Question) => {
+      const preview = previewKey(id);
+      let question: Message | undefined;
+      let reply: Message | undefined;
+      queryClient.setQueryData(preview, "");
+      await streamEvents(
+        `/conversations/${id}/messages/stream`,
+        replaces ? { content, replaces } : { content },
+        (name, data) => {
+          if (name === "question") {
+            question = data as Message;
+            // Saved, so it can be shown from the server already.
+            void queryClient.invalidateQueries({ queryKey: messagesKey(id) });
+          } else if (name === "delta") {
+            const { text } = data as { text: string };
+            queryClient.setQueryData<string>(preview, (shown = "") => shown + text);
+          } else if (name === "restart") {
+            queryClient.setQueryData(preview, "");
+          } else if (name === "reply") {
+            reply = data as Message;
+          } else if (name === "failed") {
+            throw new ApiError(500, "ANSWER_FAILED", (data as { message: string }).message);
+          }
+        },
+      );
+      if (!question || !reply) {
+        throw new ApiError(
+          0,
+          "UNREACHABLE",
+          "The connection was lost before the answer arrived. It may still appear here.",
+        );
+      }
+      return { question, reply } satisfies AskResult;
+    },
     meta: { showsOwnError: true },
     // Waits for the new messages, so that the question does not disappear for a moment.
-    onSettled: () =>
+    onSettled: (_result, _error, { conversationId: id }) =>
       Promise.all([
+        queryClient.invalidateQueries({ queryKey: messagesKey(id) }),
         queryClient.invalidateQueries({ queryKey: CONVERSATIONS }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
       ]),
@@ -87,7 +158,7 @@ export function useAsk(conversationId?: string) {
     // Still true after success, until the page of the new conversation opens.
     isStarting: create.isPending || create.isSuccess,
     /** Returns false when the question could not be sent, so that the text can be kept. */
-    send: async (content: string): Promise<boolean> => {
+    send: async (content: string, replaces?: string): Promise<boolean> => {
       if (conversationId) {
         const messages = queryClient.getQueryData<InfiniteData<Page<Message>>>(
           messagesKey(conversationId),
@@ -95,9 +166,9 @@ export function useAsk(conversationId?: string) {
         const items = messages?.pages[0]?.items ?? [];
         const last = items.at(-1);
         // "Ask the AI again" repeats a question that is already saved.
-        const isRepeat = last?.sender_type === "user" && last.content === content;
+        const isRepeat = !replaces && last?.sender_type === "user" && last.content === content;
         const lastMessageId = items.at(isRepeat ? -2 : -1)?.id;
-        ask.mutate({ conversationId, content, lastMessageId });
+        ask.mutate({ conversationId, content, lastMessageId, replaces });
         return true;
       }
       // A double click must not start two conversations.

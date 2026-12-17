@@ -5,7 +5,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | Phase | Status |
 |---|---|
 | 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
-| 2. Trustworthy AI help | Not started |
+| 2. Trustworthy AI help | In progress. Slices 2.1 to 2.8 are built and tested |
 | 3. Full mentor collaboration | Not started |
 | 4. Reusable knowledge | Not started |
 | 5. Learning, profiles and mentor discovery | Not started |
@@ -15,21 +15,21 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 ## What works now
 
 - **Sign in:** four roles (junior, mentor, reviewer, administrator), each with its own home page. Signing out ends access at once.
-- **Documents:** upload of text and Markdown files, processing in the background, and approval. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
-- **AI assistant:** answers from approved documents with their sources, or a clear "not enough evidence". The page says whether the AI model was asked. Conversations are saved and private.
+- **Documents:** upload of PDF, Word, text and Markdown files, processing in the background, and approval. Sources name the PDF page or the Word heading. Disguised, oversized, duplicate, damaged and password-protected files are refused with a clear message, and a failed document can be processed again. Each document has a details page with its category, description, expiry date and version history, and can be rejected, replaced by a new version, or archived. The AI stops using archived, expired, rejected and replaced documents from the next question.
+- **Team access:** documents can be shared with everyone, selected teams, or a restricted group of teams and roles. Others get no answers from them and see no sign of them. A cited document can be opened by those it is shared with. Two demo teams (Payments and Mobile apps) show this. Teams cannot yet be managed in the app (Phase 6), and sharing with single people is possible in the database but not on the page. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
+- **AI assistant:** answers from approved documents with their sources. Each answer is labelled supported, partly supported, sources disagree, general knowledge only, or not enough evidence, and the page says when no relevant internal source was found. General explanation is shown apart from company facts. The AI can ask a clarifying question and suggest next steps. Invented sources never reach the user. Follow-up questions such as "How do I undo that?" work, and after three questions in a row without a clear answer a mentor is recommended. Conversations are saved and private, and can be renamed, archived, restored and searched. The latest question can be edited or asked again; the earlier version is kept. Answers appear while they are written, marked "Not checked yet"; the sources become clickable when the checked answer arrives. Code in answers is highlighted and has a copy button, and a whole answer can be copied with its sources.
+- **Risky questions:** fixed rules mark questions about production data, secrets, security incidents, deleting shared work and rule exceptions as high risk. The AI then gives only safe, general guidance, and the page recommends a mentor with the reasons and a button. A ticket from a high-risk answer starts with high priority. Instructions hidden in documents have no effect, which the evaluation checks.
+- **AI providers:** the team's own model server, or Google Gemini (`LLM_PROVIDER=gemini`). Reasoning effort can be set; reasoning text is never shown or stored.
 - **Tickets:** send a question to a senior employee, see the status, and reply.
 - **Mentors:** queue, claim, reply and resolve. Two mentors cannot claim the same ticket.
 - **System status:** shows which part is down. Without an AI model, everything except AI answers keeps working.
+- **AI health (slice 2.1):** an admin page with the AI model, search and document worker, failed documents, and the latest evaluation. The evaluation command saves each run, and can write a sheet for rating answers by hand.
 
 ## What is simple on purpose in Phase 1
 
 | Now | Completed in slice |
 |---|---|
-| Only `.txt` and `.md` files. Every signed-in user can get answers from them | 2.2 to 2.4 |
-| Documents cannot be rejected, replaced, archived or deleted | 2.3 |
-| Evidence is either sufficient or insufficient | 2.5 |
-| Each question is answered alone, so "How do I undo that?" does not work | 2.7 |
-| The whole answer appears at once, not word by word | 2.8 |
+| Scanned PDFs without selectable text cannot be read | Not planned yet |
 | AI answers cannot be rated or reported | 2.9 |
 | The number of questions per minute is not limited | 2.10 |
 | Sessions end after 8 hours, also during work | 2.10 |
@@ -43,8 +43,8 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 ## Known limits of this version
 
 - **Sign-in limit behind the website.** The backend sees the address of the website container, not of each person. The wider limit of 60 sign-in attempts per minute is therefore shared by everyone. This is fine on one computer and must be solved for production (slice 6.12).
-- **The search model cannot be changed later.** After a change of `EMBEDDING_MODEL`, the AI finds nothing in documents that were added before, although they still show "Used by the AI". Slice 2.2 adds a command that prepares them again.
-- **Failed uploads stay in the list.** They are counted on the home page until documents can be deleted (slice 2.3).
+- **Changing the search model needs one command.** After a change of `EMBEDDING_MODEL`, run `python -m app.reindex`. Until then the AI finds nothing in documents that were added before.
+- **Documents are archived, never deleted.** An archived document disappears from the normal list and from answers, but its file stays in storage.
 - **Not for the internet.** See "Deployment" in the [README](../README.md).
 
 ## Checks

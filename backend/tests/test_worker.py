@@ -91,7 +91,8 @@ def test_a_frozen_search_index_is_given_up(monkeypatch):
 
 
 @pytest.fixture
-def documents(tmp_path, monkeypatch):
+def documents(tmp_path, tmp_path_factory, monkeypatch):
+    monkeypatch.setattr(seed, "TEAM_DOCUMENTS", tmp_path_factory.mktemp("team_documents"))
     for name in ("one", "two"):
         (tmp_path / f"{name}.md").write_text(f"# Guide {name}\n\n## Part\n\nSome text", "utf-8")
     monkeypatch.setattr(seed, "SAMPLE_DOCUMENTS", tmp_path)

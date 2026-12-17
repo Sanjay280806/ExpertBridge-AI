@@ -1,6 +1,14 @@
 "use client";
 
-import { Bot, MessageCircleQuestion, Plus, RotateCw, TriangleAlert, UserRound } from "lucide-react";
+import {
+  Bot,
+  MessageCircleQuestion,
+  Pencil,
+  Plus,
+  RotateCw,
+  TriangleAlert,
+  UserRound,
+} from "lucide-react";
 import Link from "next/link";
 import {
   type Dispatch,
@@ -14,6 +22,7 @@ import {
 import { Markdown } from "@/components/markdown";
 import { EmptyState, ErrorState, LoadingRows, LoadMore } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { useAIMode } from "@/components/app-shell";
 import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { errorMessage, isNotFound } from "@/lib/api";
@@ -23,7 +32,9 @@ import type { Message } from "@/types/api";
 
 import { AIAnswer } from "./ai-answer";
 import { Composer } from "./composer";
-import { useAsk, useConversation, useConversations, useLatestAsk, useMessages } from "./queries";
+import { ConversationHeader } from "./conversation-header";
+import { ConversationList } from "./conversation-list";
+import { useAnswerPreview, useAsk, useConversation, useLatestAsk, useMessages } from "./queries";
 
 export function AssistantView({ conversationId }: { conversationId?: string }) {
   return (
@@ -38,13 +49,13 @@ export function AssistantView({ conversationId }: { conversationId?: string }) {
           <summary className="cursor-pointer py-1 text-sm font-medium text-muted-foreground">
             Your conversations
           </summary>
-          <ConversationList currentId={conversationId} />
+          <ConversationList currentId={conversationId} idPrefix="small" />
         </details>
         <div className="hidden lg:block">
           <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
             Your conversations
           </h2>
-          <ConversationList currentId={conversationId} />
+          <ConversationList currentId={conversationId} idPrefix="wide" />
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl">
@@ -55,43 +66,6 @@ export function AssistantView({ conversationId }: { conversationId?: string }) {
         )}
       </div>
     </div>
-  );
-}
-
-function ConversationList({ currentId }: { currentId?: string }) {
-  const list = useConversations();
-  if (list.isPending) return <LoadingRows rows={3} />;
-  if (!list.data) return <ErrorState error={list.error} onRetry={() => list.refetch()} />;
-
-  const conversations = list.data.pages.flatMap((page) => page.items);
-  if (conversations.length === 0) {
-    return (
-      <p className="px-2 py-1 text-sm text-muted-foreground">
-        Nothing here yet. Your questions are saved, and only you can see them.
-      </p>
-    );
-  }
-  return (
-    <nav aria-label="Your conversations">
-      <ul className="space-y-0.5">
-        {conversations.map(({ id, title, updated_at }) => (
-          <li key={id}>
-            <Link
-              href={`/assistant/${id}`}
-              aria-current={id === currentId ? "page" : undefined}
-              className={cn(
-                "block rounded-lg px-2 py-1.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                id === currentId ? "bg-accent text-accent-foreground" : "hover:bg-muted",
-              )}
-            >
-              <span className="line-clamp-2 wrap-break-word">{title}</span>
-              <span className="text-xs text-muted-foreground">{formatDateTime(updated_at)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      <LoadMore list={list} label="Show more" className="mt-1" />
-    </nav>
   );
 }
 
@@ -150,6 +124,7 @@ function ExistingConversation({ id }: { id: string }) {
   const conversation = useConversation(id);
   const messages = useMessages(id);
   const latest = useLatestAsk(id);
+  const preview = useAnswerPreview(id);
   const { send } = useAsk(id);
   // Questions about which the user has started to write to a senior employee.
   const [writingAbout, setWritingAbout] = useState<Message[]>([]);
@@ -168,6 +143,10 @@ function ExistingConversation({ id }: { id: string }) {
   const questionIsSaved = items.slice(before + 1).some(isSent);
 
   const unanswered = !isAsking && last?.sender_type === "user" ? last : null;
+  const archived = conversation.data?.status === "archived";
+  // Only the latest question can be edited or asked again, and only when nothing is on its way.
+  const latestQuestion = items.findLast((item) => item.sender_type === "user" && !item.superseded);
+  const canChange = !isAsking && !archived && latestQuestion !== undefined;
   // Their box stays on the page, because an answer may arrive while the user is writing.
   const openQuestions =
     unanswered && !writingAbout.some(({ id }) => id === unanswered.id)
@@ -213,9 +192,7 @@ function ExistingConversation({ id }: { id: string }) {
 
   return (
     <div className="flex min-h-[calc(100dvh-10rem)] flex-col">
-      <h1 className="mb-5 text-lg font-semibold wrap-break-word">
-        {conversation.data?.title ?? "Conversation"}
-      </h1>
+      <ConversationHeader id={id} conversation={conversation.data} />
       <LoadMore list={messages} label="Show older messages" className="mb-4" />
 
       <div role="log" aria-label="Messages" className="flex flex-1 flex-col gap-5 pb-6">
@@ -225,15 +202,26 @@ function ExistingConversation({ id }: { id: string }) {
             ref={message === last ? newest : undefined}
             className="flex scroll-mt-20 flex-col"
           >
-            <MessageItem
-              message={message}
-              question={items.find((item) => item.id === message.question_id)}
-              onRetry={isAsking ? undefined : send}
-            />
+            {message.sender_type === "user" ? (
+              <Question
+                message={message}
+                onChange={
+                  canChange && message.id === latestQuestion.id
+                    ? (content) => send(content, message.id)
+                    : undefined
+                }
+              />
+            ) : (
+              <MessageItem
+                message={message}
+                question={items.find((item) => item.id === message.question_id)}
+                onRetry={isAsking || archived ? undefined : send}
+              />
+            )}
           </div>
         ))}
         {isAsking && !questionIsSaved && sentText && <QuestionText text={sentText} />}
-        {isAsking && <Thinking />}
+        {isAsking && (preview ? <AnswerPreview text={preview} /> : <Thinking />)}
         {latest?.status === "error" && !questionIsSaved && sentText && (
           <NotSent text={sentText} error={latest.error} onRetry={() => void send(sentText)} />
         )}
@@ -251,7 +239,13 @@ function ExistingConversation({ id }: { id: string }) {
       </div>
 
       <div className="sticky bottom-0 bg-linear-to-t from-background via-background to-transparent pt-4 pb-4">
-        <Composer onSend={send} busy={isAsking} />
+        {archived ? (
+          <p className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
+            This conversation is archived. Restore it to ask more questions.
+          </p>
+        ) : (
+          <Composer onSend={send} busy={isAsking} />
+        )}
       </div>
     </div>
   );
@@ -278,7 +272,17 @@ function MessageItem({
   );
   if (message.sender_type === "assistant") {
     return (
-      <AIAnswer answer={message} actions={escalate(message.evidence_status !== "supported")} />
+      // A junior can always ask a mentor. When one is recommended, the button sits beside the
+      // reasons instead of in the footer.
+      <AIAnswer
+        answer={message}
+        escalate={message.recommend_escalation ? escalate(true) : undefined}
+        actions={
+          message.recommend_escalation
+            ? undefined
+            : escalate(message.evidence_status !== "supported")
+        }
+      />
     );
   }
   return (
@@ -304,20 +308,136 @@ function MessageItem({
   );
 }
 
-function QuestionText({ text, time }: { text: string; time?: string }) {
+/** A saved question. The latest one can be edited or asked again; earlier versions stay. */
+function Question({
+  message,
+  onChange,
+}: {
+  message: Message;
+  onChange?: (content: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (editing && onChange) {
+    return (
+      <div className="ml-auto w-full max-w-[85%]">
+        <EditQuestion
+          initial={message.content}
+          onCancel={() => setEditing(false)}
+          onSave={async (content) => {
+            const sent = await onChange(content);
+            if (sent) setEditing(false);
+            return sent;
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="ml-auto flex w-full flex-col items-end gap-1">
+      <QuestionText
+        text={message.content}
+        time={message.created_at}
+        note={message.superseded ? "Earlier version" : message.replaces ? "Edited" : undefined}
+      />
+      {onChange && (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
+            <Pencil aria-hidden /> Edit
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void onChange(message.content)}>
+            <RotateCw aria-hidden /> Ask again
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EditQuestion({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  onSave: (content: string) => Promise<boolean>;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(initial);
+  const content = text.trim();
+  return (
+    <form
+      aria-label="Edit your question"
+      className="flex flex-col gap-2 rounded-xl border bg-card p-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (content) void onSave(content);
+      }}
+    >
+      <label htmlFor="edit-question" className="sr-only">
+        Your question
+      </label>
+      <Textarea
+        id="edit-question"
+        value={text}
+        maxLength={4000}
+        autoFocus
+        onChange={(event) => setText(event.target.value)}
+        className="min-h-20"
+      />
+      <p className="px-1 text-xs text-muted-foreground">
+        The earlier version and its answer stay in the conversation.
+      </p>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={!content}>
+          Ask this instead
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function QuestionText({ text, time, note }: { text: string; time?: string; note?: string }) {
   return (
     <section
       aria-label="Your question"
-      className="ml-auto max-w-[85%] rounded-xl rounded-br-sm bg-secondary px-4 py-2.5"
+      className={cn(
+        "ml-auto max-w-[85%] rounded-xl rounded-br-sm bg-secondary px-4 py-2.5",
+        note === "Earlier version" && "opacity-70",
+      )}
     >
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <UserRound aria-hidden className="size-3.5" /> You
         {time && <time dateTime={time}>{formatDateTime(time)}</time>}
+        {note && <span className="font-medium">· {note}</span>}
       </p>
       <p className="mt-1 text-[0.95rem] leading-relaxed wrap-break-word whitespace-pre-wrap">
         {text}
       </p>
     </section>
+  );
+}
+
+/** The answer while the AI writes it. Sources become clickable once it is checked (D2). */
+function AnswerPreview({ text }: { text: string }) {
+  return (
+    <article
+      aria-label="AI answer being written"
+      className="rounded-xl border border-ai/20 bg-ai-soft"
+    >
+      <header className="flex items-center gap-1.5 px-4 pt-3 text-sm font-semibold text-ai">
+        <Bot aria-hidden className="size-4 animate-pulse" /> AI answer
+        <span className="font-normal text-muted-foreground">· writing</span>
+      </header>
+      <div className="px-4 py-3">
+        <Markdown>{text}</Markdown>
+      </div>
+      <p role="status" className="border-t border-ai/15 px-4 py-2.5 text-xs text-muted-foreground">
+        Not checked yet. The sources are checked when the answer is complete.
+      </p>
+    </article>
   );
 }
 

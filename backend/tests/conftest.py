@@ -25,7 +25,7 @@ os.environ.update(
     FRONTEND_URL="http://localhost:3000",
     LLM_PROVIDER="fake",
     AI_MIN_RELEVANCE="0.2",
-    ALLOWED_UPLOAD_TYPES="txt,md",
+    ALLOWED_UPLOAD_TYPES="pdf,docx,txt,md",
     MAX_UPLOAD_SIZE_MB="1",
     RATE_LIMIT_LOGIN_PER_MINUTE="5",
     UPLOAD_DIRECTORY=tempfile.mkdtemp(prefix="expertbridge-tests-"),
@@ -117,6 +117,7 @@ def users(_database, _password_hash, monkeypatch) -> Iterator[dict[str, User]]:
     # Argon2 is slow by design, so the same hash is reused for all test accounts.
     monkeypatch.setattr(seed, "hash_password", lambda _: _password_hash)
     with session_scope() as db:
+        seed.seed_categories(db)
         yield seed.seed_users(db)
 
 

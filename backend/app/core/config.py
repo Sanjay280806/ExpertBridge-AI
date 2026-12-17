@@ -11,8 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PLACEHOLDER_SECRET = "replace-with-a-long-random-secret"  # noqa: S105 - the example value we reject
 # Public demo accounts. They are refused in production.
 DEMO_DOMAIN = "demo.expertbridge.example"
-# File types this version can read. PDF and DOCX arrive in slice 2.2.
-SUPPORTED_UPLOAD_TYPES = ("txt", "md")
+# File types this version can read.
+SUPPORTED_UPLOAD_TYPES = ("pdf", "docx", "txt", "md")
 
 
 class Settings(BaseSettings):
@@ -38,8 +38,11 @@ class Settings(BaseSettings):
     local_llm_max_tokens: int = Field(default=4096, ge=256)
     # The model may be asked twice, and the website ends every request after 300 seconds.
     llm_timeout_seconds: float = Field(default=120, gt=0, le=140)
+    # Questions and company passages are sent to Google when LLM_PROVIDER=gemini.
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = ""
+    gemini_reasoning_effort: Literal["off", "low", "high", "xhigh"] = "low"
+    gemini_max_tokens: int = Field(default=4096, ge=256)
 
     embedding_model: str = "sentence-transformers/multi-qa-MiniLM-L6-cos-v1"
     vector_store: Literal["chroma"] = "chroma"
@@ -49,14 +52,20 @@ class Settings(BaseSettings):
     upload_directory: Path = Path("./.local/uploads")
     # The website passes on at most 25 MB (next.config.ts), and its form stops files above 20 MB.
     max_upload_size_mb: int = Field(default=20, ge=1, le=20)
-    allowed_upload_types: str = "txt,md"
+    allowed_upload_types: str = "pdf,docx,txt,md"
 
     ai_retrieval_top_k: int = Field(default=5, ge=1, le=20)
+    # Recent messages of a conversation sent to the model as they are. Older ones become one line.
+    ai_max_context_messages: int = Field(default=12, ge=0, le=50)
+    ai_max_context_chars: int = Field(default=6000, ge=500, le=40000)
+    # After this many questions in a row without a clear answer, a mentor is recommended.
+    ai_unresolved_attempts: int = Field(default=3, ge=2, le=10)
     ai_min_relevance: float = Field(default=0.35, ge=0, le=1)
     ai_chunk_size: int = Field(default=800, ge=200)
     ai_chunk_overlap: int = Field(default=120, ge=0)
 
     rate_limit_login_per_minute: int = Field(default=5, ge=1)
+    rate_limit_upload_per_minute: int = Field(default=10, ge=1)
 
     @field_validator("embedding_model", mode="before")
     @classmethod

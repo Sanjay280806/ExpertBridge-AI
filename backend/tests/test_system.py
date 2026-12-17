@@ -71,7 +71,8 @@ def test_unsafe_settings_are_refused(values):
 
 
 def test_unsupported_file_types_are_left_out():
-    assert _settings(allowed_upload_types="pdf, md ,TXT").upload_types == ["md", "txt"]
+    wanted = "pdf, csv, md ,TXT"
+    assert _settings(allowed_upload_types=wanted).upload_types == ["pdf", "md", "txt"]
 
 
 # --- Health ------------------------------------------------------------------------------------

@@ -28,7 +28,7 @@ def test_covered_question_gets_a_cited_answer(add_document, sign_in, db):
     assert "git reset --soft" in citation["excerpt"]
 
     facts = db.get(Message, uuid.UUID(reply["id"])).metadata_json
-    assert facts["prompt_version"] == "assistant_v1"
+    assert facts["prompt_version"] == "assistant_v5"
     assert facts["provider"] == "fake"
     assert facts["retrieved"][0]["source_id"] == source["id"]
 
@@ -37,7 +37,8 @@ def test_uncovered_question_is_not_answered(add_document, sign_in):
     add_document()
     reply = ask(sign_in("junior1"), "When does the cafeteria open?")["reply"]
     assert reply["evidence_status"] == "insufficient"
-    assert reply["model_asked"] is False  # a fixed text, so the page must not call it AI-generated
+    # The model was asked, but the reply is a fixed text, and the page says that no document fits.
+    assert reply["no_internal_source"] is True
     assert reply["sources"] == []
     assert "senior employee" in reply["content"]
 

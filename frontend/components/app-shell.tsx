@@ -5,6 +5,7 @@ import {
   Activity,
   FileText,
   FlaskConical,
+  Gauge,
   House,
   Inbox,
   LogOut,
@@ -53,6 +54,7 @@ const NAVIGATION: NavItem[] = [
     icon: FileText,
     permission: "knowledge.manage",
   },
+  { href: "/admin/ai", label: "AI health", icon: Gauge, permission: "system.view" },
   { href: "/status", label: "System status", icon: Activity, permission: "system.view" },
 ];
 

@@ -4,9 +4,25 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
 
-from app.models import KnowledgeSource, Message, Ticket, TicketMessage, User
+from app.models import (
+    EvaluationRun,
+    KnowledgeSource,
+    Message,
+    Team,
+    Ticket,
+    TicketMessage,
+    User,
+    utcnow,
+)
 from app.services.auth import CurrentUser, is_demo_account
 
 
@@ -48,6 +64,16 @@ class Person(Schema):
     job_title: str | None
 
 
+class TeamOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    department: str
+
+    @classmethod
+    def of(cls, team: Team) -> "TeamOut":
+        return cls(id=team.id, name=team.name, department=team.department.name)
+
+
 class Me(BaseModel):
     id: uuid.UUID
     name: str
@@ -57,6 +83,7 @@ class Me(BaseModel):
     roles: list[str]
     permissions: list[str]
     is_demo: bool
+    team: TeamOut | None
 
     @classmethod
     def of(cls, current: CurrentUser) -> "Me":
@@ -70,10 +97,25 @@ class Me(BaseModel):
             roles=current.roles,
             permissions=sorted(current.permissions),
             is_demo=is_demo_account(user.email),
+            team=TeamOut.of(user.team) if user.team else None,
         )
 
 
 # --- Knowledge ---------------------------------------------------------------------------------
+
+
+class CategoryOut(Schema):
+    id: uuid.UUID
+    name: str
+
+
+class AccessOut(BaseModel):
+    """Who may use a team or restricted document. Grants to single people are only counted."""
+
+    scope: Literal["organisation", "team", "restricted"]
+    teams: list[TeamOut]
+    roles: list[str]
+    people: int
 
 
 class KnowledgeSourceOut(Schema):
@@ -86,14 +128,59 @@ class KnowledgeSourceOut(Schema):
     status: str
     approval_status: str
     error_message: str | None
+    review_note: str | None
+    category: CategoryOut | None
+    version: int
+    replaces_source_id: uuid.UUID | None
+    expires_at: datetime | None
+    is_expired: bool = False
     uploaded_at: datetime
     processed_at: datetime | None
     approved_at: datetime | None
+    archived_at: datetime | None
     owner: Person
+    access: AccessOut | None = None
 
     @classmethod
     def of(cls, source: KnowledgeSource) -> "KnowledgeSourceOut":
-        return cls.model_validate(source)
+        expired = source.expires_at is not None and source.expires_at <= utcnow()
+        grants = source.grants
+        access = AccessOut(
+            scope=source.access_scope,  # type: ignore[arg-type]
+            teams=sorted(
+                (TeamOut.of(grant.team) for grant in grants if grant.team),
+                key=lambda team: team.name,
+            ),
+            roles=sorted(grant.role.name for grant in grants if grant.role),
+            people=sum(1 for grant in grants if grant.user_id),
+        )
+        return cls.model_validate(source).model_copy(
+            update={"is_expired": expired, "access": access}
+        )
+
+
+class AccessIn(BaseModel):
+    scope: Literal["organisation", "team", "restricted"]
+    team_ids: Annotated[list[uuid.UUID], Field(max_length=50)] = []
+    roles: Annotated[list[str], Field(max_length=10)] = []
+
+
+class AccessOptionsOut(BaseModel):
+    teams: list[TeamOut]
+    roles: list[str]
+
+
+class KnowledgeSourceUpdate(BaseModel):
+    """Only the fields that are sent are changed. A null expiry date removes it."""
+
+    title: _text(200) | None = None
+    description: _text(2000, 0) | None = None
+    category_id: uuid.UUID | None = None
+    expires_at: datetime | None = None
+
+
+class RejectIn(BaseModel):
+    reason: _text(1000)
 
 
 # --- Conversations -----------------------------------------------------------------------------
@@ -104,21 +191,65 @@ class ConversationOut(Schema):
     title: str
     status: str
     created_at: datetime
+    # The last activity: a question, an answer, or a change of name or status.
     updated_at: datetime
+    # A question from it was sent to a mentor.
+    escalated: bool = False
+
+
+class ConversationUpdate(BaseModel):
+    title: _text(200, 1) | None = None
+    status: Literal["active", "archived"] | None = None
 
 
 class AskIn(BaseModel):
     content: _text(4000)
+    # The latest question, when this one edits it or asks it again. The earlier version is kept.
+    replaces: uuid.UUID | None = None
 
 
 class SourceOut(Schema):
     citation_number: int
+    # Opens the document, if the reader may still use it. Null after the document was deleted.
+    source_id: uuid.UUID | None = Field(
+        default=None, validation_alias=AliasChoices("knowledge_source_id", "source_id")
+    )
     source_title: str
     page_or_section: str | None
     excerpt: str
 
 
-class MessageOut(BaseModel):
+class AnswerFacts(BaseModel):
+    """The §13.2 fields beside the answer text. Empty for messages that are not AI answers, and for
+    answers saved before slice 2.5."""
+
+    summary: str = ""
+    general_explanation: str = ""
+    needs_clarification: bool = False
+    clarifying_question: str | None = None
+    recommend_escalation: bool = False
+    escalation_reason: str | None = None
+    # Each reason on its own, for a list on the page.
+    escalation_reasons: list[str] = []
+    risk_level: Literal["low", "medium", "high"] | None = None
+    category: str | None = None
+    suggested_next_steps: list[str] = []
+    # The search found no approved document the asker may read.
+    no_internal_source: bool = False
+
+    @staticmethod
+    def stored(facts: dict) -> dict:
+        """The fields as saved in a message's metadata, and copied into a ticket."""
+        names = AnswerFacts.model_fields.keys() - {"no_internal_source"}
+        found = {name: facts[name] for name in names if facts.get(name) is not None}
+        if facts.get("evidence_status") and "retrieved" in facts:
+            found["no_internal_source"] = not facts["retrieved"]
+        elif "no_internal_source" in facts:
+            found["no_internal_source"] = bool(facts["no_internal_source"])
+        return found
+
+
+class MessageOut(AnswerFacts):
     id: uuid.UUID
     sender_type: str
     content: str
@@ -130,6 +261,9 @@ class MessageOut(BaseModel):
     kind: str | None
     question_id: uuid.UUID | None
     sources: list[SourceOut]
+    # For questions: the version this one replaced, and whether a newer version replaced it.
+    replaces: uuid.UUID | None = None
+    superseded: bool = False
 
     @classmethod
     def of(cls, message: Message) -> "MessageOut":
@@ -147,6 +281,9 @@ class MessageOut(BaseModel):
             kind=facts.get("kind"),
             question_id=facts.get("question_id"),
             sources=[SourceOut.model_validate(source) for source in message.sources],
+            replaces=facts.get("replaces"),
+            superseded=bool(facts.get("superseded_by")),
+            **AnswerFacts.stored(facts),
         )
 
 
@@ -174,7 +311,7 @@ class TicketResolveIn(BaseModel):
     summary: _text(5000, 3)
 
 
-class SharedAnswer(BaseModel):
+class SharedAnswer(AnswerFacts):
     content: str
     evidence_status: str | None
     model_asked: bool | None = None  # unknown for tickets from before this was saved
@@ -272,3 +409,56 @@ class AITestOut(BaseModel):
     provider: str
     model: str
     duration_ms: int
+
+
+# --- AI health (slice 2.1) ---------------------------------------------------------------------
+
+ComponentStatus = Literal["up", "down", "not_configured", "simulated"]
+
+
+class EvaluationRunOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    search_model: str
+    answer_provider: str | None
+    answer_model: str | None
+    prompt_version: str | None
+    min_relevance: float
+    question_count: int
+    summary: dict[str, Any]
+    created_at: datetime
+
+    @classmethod
+    def of(cls, run: EvaluationRun) -> "EvaluationRunOut":
+        return cls(
+            id=run.id,
+            kind=run.kind,
+            search_model=run.search_model,
+            answer_provider=run.answer_provider,
+            answer_model=run.answer_model,
+            prompt_version=run.prompt_version,
+            min_relevance=run.min_relevance,
+            question_count=run.question_count,
+            summary=run.summary_json,
+            created_at=run.created_at,
+        )
+
+
+class AIHealthOut(BaseModel):
+    """What answers depend on. Names of models only: never addresses or keys."""
+
+    model_status: ComponentStatus
+    provider: str
+    model: str | None
+    prompt_version: str
+    search_status: ComponentStatus
+    search_model: str
+    min_relevance: float
+    documents_in_use: int
+    latest_evaluation: EvaluationRunOut | None
+
+
+class IngestionHealthOut(BaseModel):
+    worker_status: ComponentStatus
+    counts: dict[str, int]
+    failed: PageOf[KnowledgeSourceOut]

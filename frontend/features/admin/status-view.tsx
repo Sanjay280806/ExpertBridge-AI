@@ -90,17 +90,24 @@ export function StatusView() {
   );
 }
 
-function Part({ name, purpose, state }: { name: string; purpose?: string; state: string }) {
+/** A status with an icon and a word, so it never depends on colour alone. */
+export function StatusBadge({ state }: { state: string }) {
   const { label, icon: Icon, className } = STATES[state] ?? STATES.down;
+  return (
+    <Badge className={className}>
+      <Icon aria-hidden /> {label}
+    </Badge>
+  );
+}
+
+function Part({ name, purpose, state }: { name: string; purpose?: string; state: string }) {
   return (
     <li className="flex items-center justify-between gap-4 px-4 py-3">
       <div>
         <p className="font-medium">{name}</p>
         <p className="text-sm text-muted-foreground">{purpose}</p>
       </div>
-      <Badge className={className}>
-        <Icon aria-hidden /> {label}
-      </Badge>
+      <StatusBadge state={state} />
     </li>
   );
 }

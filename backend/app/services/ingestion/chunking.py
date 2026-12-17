@@ -50,6 +50,12 @@ def _next_fence(line: str, fence: str | None) -> str | None:
     return None if closes else fence
 
 
+def heading_location(path: list[tuple[int, str]]) -> str | None:
+    """The headings above a passage. The document title (level 1) is left out below a heading."""
+    names = [name for level, name in path if level > 1] or [name for _, name in path]
+    return " > ".join(names)[:300] or None
+
+
 def markdown_sections(text: str) -> list[Section]:
     """One section per heading. The location is the path of headings above the text."""
     sections: list[Section] = []
@@ -60,9 +66,7 @@ def markdown_sections(text: str) -> list[Section]:
     def close() -> None:
         body = "\n".join(lines).strip()
         if body:
-            # The document title (a level 1 heading) is left out when there is a deeper heading.
-            names = [name for level, name in path if level > 1] or [name for _, name in path]
-            sections.append(Section(" > ".join(names)[:300] or None, body))
+            sections.append(Section(heading_location(path), body))
         lines.clear()
 
     for line in text.split("\n"):
@@ -123,11 +127,11 @@ def split_text(text: str, size: int, overlap: int) -> list[str]:
 
 
 def chunk_document(data: bytes, mime_type: str, size: int, overlap: int) -> list[Chunk]:
-    text = decode_text(data)
-    if mime_type == "text/markdown":
-        sections = markdown_sections(text)
-    else:
-        sections = plain_text_sections(text, size)
+    """Raises UnreadableDocument when a PDF or Word file cannot be read."""
+    # Imported here, because the readers build on the functions above.
+    from app.services.ingestion.readers import read_sections
+
+    sections = read_sections(data, mime_type, size)
     pieces = [
         (section.location, piece)
         for section in sections
