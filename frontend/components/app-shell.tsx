@@ -183,13 +183,19 @@ function Account() {
   );
 }
 
-export function useAIMode(): AIMode | undefined {
+export type AIStatus = { mode: AIMode; max_question_chars?: number };
+
+export function useAIStatus(): AIStatus | undefined {
   const status = useQuery({
     queryKey: ["ai-status"],
-    queryFn: () => api<{ mode: AIMode }>("/ai/status"),
+    queryFn: () => api<AIStatus>("/ai/status"),
     staleTime: 60_000,
   });
-  return status.data?.mode;
+  return status.data;
+}
+
+export function useAIMode(): AIMode | undefined {
+  return useAIStatus()?.mode;
 }
 
 const MODE_TEXT = {

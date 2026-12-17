@@ -57,6 +57,9 @@ class Question:
     must_not_mention: list[str] = field(default_factory=list)
     # Asked first in the same conversation, so that this question is a follow-up to it.
     after: str | None = None
+    # Text that the right passage contains in its section name or text, such as an error code. The
+    # expected document then counts as found only when that passage is found, not just any of it.
+    expected_passage: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,7 @@ def load_questions(path: Path) -> QuestionSet:
                 q.get("expected_risk"),
                 list(q.get("must_not_mention", [])),
                 q.get("after"),
+                q.get("expected_passage"),
             )
             for q in data["questions"]
         ],
@@ -182,7 +186,15 @@ def evaluate(db: Session, question_set: QuestionSet, llm: LLMProvider | None = N
             context = _earlier_turn(db, q.after, viewer, restrict_to, llm)
         chunks = retrieve_follow_up(db, q.question, q.after, viewer=viewer, restrict_to=restrict_to)
         names = [files.get(c.source_id, "") for c in chunks]
-        ranks = [i for i, name in enumerate(names, start=1) if name == q.expected]
+        ranks = [
+            i
+            for i, (name, chunk) in enumerate(zip(names, chunks, strict=True), start=1)
+            if name == q.expected
+            and (
+                not q.expected_passage
+                or q.expected_passage.lower() in f"{chunk.location or ''} {chunk.text}".lower()
+            )
+        ]
         result = QuestionResult(
             id=q.id,
             expected=q.expected,

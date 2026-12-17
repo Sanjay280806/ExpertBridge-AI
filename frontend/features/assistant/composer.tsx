@@ -2,22 +2,28 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { SendHorizontal } from "lucide-react";
-import { useForm } from "react-hook-form";
+import { useMemo } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import { useAIStatus } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
-const MAX_LENGTH = 4000;
-const schema = z.object({
-  content: z
-    .string()
-    .trim()
-    .min(1, "Write a question first")
-    .max(MAX_LENGTH, `Keep the question under ${MAX_LENGTH} characters`),
-});
-type Values = z.infer<typeof schema>;
+/** Used until the server says its limit (MAX_QUESTION_CHARS). */
+const DEFAULT_MAX_LENGTH = 4000;
+
+const schemaFor = (max: number) =>
+  z.object({
+    content: z
+      .string()
+      .trim()
+      .min(1, "Write a question first")
+      .max(max, `Your question is too long. Keep it under ${max} characters, or split it.`),
+  });
+type Values = { content: string };
 
 export function Composer({
   onSend,
@@ -26,8 +32,11 @@ export function Composer({
   onSend: (content: string) => Promise<boolean>;
   busy: boolean;
 }) {
+  const max = useAIStatus()?.max_question_chars ?? DEFAULT_MAX_LENGTH;
+  const schema = useMemo(() => schemaFor(max), [max]);
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { content: "" } });
   const error = form.formState.errors.content;
+  const length = (useWatch({ control: form.control, name: "content" }) ?? "").trim().length;
 
   const submit = form.handleSubmit(async ({ content }) => {
     if (busy) return;
@@ -66,6 +75,18 @@ export function Composer({
             </p>
           )}
         </div>
+        {length > max * 0.8 && (
+          <p
+            className={cn(
+              "ml-auto shrink-0 text-xs tabular-nums",
+              length > max ? "font-medium text-destructive" : "text-muted-foreground",
+            )}
+            aria-live="polite"
+          >
+            {length} / {max}
+            <span className="sr-only"> characters</span>
+          </p>
+        )}
         <Button type="submit" disabled={busy}>
           <SendHorizontal aria-hidden /> Ask
         </Button>

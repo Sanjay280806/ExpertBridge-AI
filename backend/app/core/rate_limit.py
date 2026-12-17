@@ -73,14 +73,14 @@ def _increment(key: str) -> int:
     return _local.increment(key)
 
 
-def check_rate_limit(scope: str, identity: str, limit: int) -> None:
+def check_rate_limit(
+    scope: str,
+    identity: str,
+    limit: int,
+    message: str = "Too many attempts. Please wait a minute and try again.",
+) -> None:
     if _increment(_key(scope, identity)) > limit:
-        raise AppError(
-            429,
-            "RATE_LIMITED",
-            "Too many attempts. Please wait a minute and try again.",
-            headers={"Retry-After": str(_WINDOW_SECONDS)},
-        )
+        raise AppError(429, "RATE_LIMITED", message, headers={"Retry-After": str(_WINDOW_SECONDS)})
 
 
 def reset_rate_limit(scope: str, identity: str) -> None:

@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import type { Message } from "@/types/api";
 
 import { AIAnswer } from "./ai-answer";
+import { AnswerFeedback } from "./answer-feedback";
 import { Composer } from "./composer";
 import { ConversationHeader } from "./conversation-header";
 import { ConversationList } from "./conversation-list";
@@ -213,6 +214,7 @@ function ExistingConversation({ id }: { id: string }) {
               />
             ) : (
               <MessageItem
+                conversationId={id}
                 message={message}
                 question={items.find((item) => item.id === message.question_id)}
                 onRetry={isAsking || archived ? undefined : send}
@@ -252,14 +254,18 @@ function ExistingConversation({ id }: { id: string }) {
 }
 
 function MessageItem({
+  conversationId,
   message,
   question,
   onRetry,
 }: {
+  conversationId: string;
   message: Message;
   question?: Message;
   onRetry?: (content: string) => Promise<boolean>;
 }) {
+  // "Not helpful" and a report open the same form as the button.
+  const [escalating, setEscalating] = useState(false);
   if (message.sender_type === "user") {
     return <QuestionText text={message.content} time={message.created_at} />;
   }
@@ -268,19 +274,39 @@ function MessageItem({
       label="Ask a senior employee"
       variant={primary ? "default" : "outline"}
       share={{ message, question: question?.content }}
+      open={escalating}
+      onOpenChange={setEscalating}
     />
   );
   if (message.sender_type === "assistant") {
+    // A report or "not helpful" is one more reason to ask a mentor (spec section 13.3).
+    const disliked = message.report
+      ? "You reported this answer."
+      : message.feedback?.rating === "not_helpful"
+        ? "You said this answer did not help."
+        : null;
+    const recommended = message.recommend_escalation || !!disliked;
+    const shown = disliked
+      ? {
+          ...message,
+          recommend_escalation: true,
+          escalation_reasons: [disliked, ...(message.escalation_reasons ?? [])],
+        }
+      : message;
     return (
       // A junior can always ask a mentor. When one is recommended, the button sits beside the
       // reasons instead of in the footer.
       <AIAnswer
-        answer={message}
-        escalate={message.recommend_escalation ? escalate(true) : undefined}
-        actions={
-          message.recommend_escalation
-            ? undefined
-            : escalate(message.evidence_status !== "supported")
+        answer={shown}
+        question={question?.content}
+        escalate={recommended ? escalate(true) : undefined}
+        actions={recommended ? undefined : escalate(message.evidence_status !== "supported")}
+        feedback={
+          <AnswerFeedback
+            conversationId={conversationId}
+            message={message}
+            onEscalate={() => setEscalating(true)}
+          />
         }
       />
     );
@@ -459,9 +485,13 @@ function NotSent({ text, error, onRetry }: { text: string; error: unknown; onRet
       <p className="font-medium text-destructive">This question was not sent</p>
       <p className="mt-1 wrap-break-word whitespace-pre-wrap">{text}</p>
       <p className="mt-1 text-muted-foreground">{errorMessage(error)}</p>
-      <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
-        <RotateCw aria-hidden /> Send again
-      </Button>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          <RotateCw aria-hidden /> Send again
+        </Button>
+        {/* Help from a person does not depend on the AI, or on this question being saved. */}
+        <EscalateDialog label="Ask a senior employee" variant="outline" draft={text} />
+      </div>
     </section>
   );
 }

@@ -10,11 +10,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
-from app.core.errors import conflict, not_found
+from app.core.errors import AppError, conflict, not_found
+from app.core.rate_limit import check_rate_limit
 from app.models import Conversation, Message, MessageSource, Ticket, utcnow
-from app.services import registry
+from app.services import feedback, registry
 from app.services.ai import history
 from app.services.ai.answering import PROMPT_VERSION, Answer, Restart, stream_answer
+from app.services.ai.outage import outage
 from app.services.ai.provider import AINotConfigured, AIUnavailable
 from app.services.auth import CurrentUser
 from app.services.rag.embeddings import EmbeddingError
@@ -167,6 +169,23 @@ def begin(
         raise conflict(
             "CONVERSATION_ARCHIVED", "This conversation is archived. Restore it to ask more."
         )
+    settings = get_settings()
+    if len(question) > settings.max_question_chars:
+        raise AppError(
+            422,
+            "QUESTION_TOO_LONG",
+            f"Your question is too long. Keep it under {settings.max_question_chars} characters, "
+            "or split it into smaller questions.",
+            details=[{"field": "content", "max_length": settings.max_question_chars}],
+        )
+    # Checked before the question is saved, so a refused question is not kept by mistake.
+    check_rate_limit(
+        "chat",
+        str(current.id),
+        settings.rate_limit_chat_per_minute,
+        "You are asking questions very quickly. Please wait a minute, then send your question "
+        "again. It is still in the box.",
+    )
     earlier = _all_messages(db, conversation)
     replaced = _replaced_question(earlier, replaces)
     message = Message(
@@ -182,8 +201,9 @@ def begin(
     if replaced is not None:
         db.flush()
         replaced.metadata_json = {**replaced.metadata_json, "superseded_by": str(message.id)}
-    turns = history.turns_of(earlier)
-    settings = get_settings()
+    turns = history.turns_of(
+        earlier, disliked=feedback.negative_answer_ids(db, conversation.id, current.id)
+    )
     if conversation.title == "New conversation":
         conversation.title = make_title(question)
     conversation.updated_at = utcnow()
@@ -217,6 +237,7 @@ def answer(db: Session, asked: Asked, emit: Emit | None = None) -> Message:
     try:
         if llm.mode == "not_configured":
             llm.generate("", "")  # raises AINotConfigured with the explanation
+        outage.check()
         chunks = retrieve_follow_up(db, asked.question, asked.previous, viewer=asked.viewer)
         db.commit()  # give the database connection back while the model is thinking
         steps = stream_answer(
@@ -239,8 +260,10 @@ def answer(db: Session, asked: Asked, emit: Emit | None = None) -> Message:
                 emit("restart", None)
             else:
                 emit("delta" if step else "working", step or None)
+        outage.worked()
         reply = _answer_message(checked, chunks, llm.mode)
     except AIUnavailable as exc:
+        outage.failed(exc)
         logger.warning("No AI answer", extra={"reason": exc.diagnostic or type(exc).__name__})
         kind = "ai_not_configured" if isinstance(exc, AINotConfigured) else "ai_unavailable"
         reply = _notice(kind, f"{exc.message} {_WHAT_NEXT}")

@@ -1,8 +1,17 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint, true
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (
+    CheckConstraint,
+    Computed,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    true,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created, one_of, short_text, uuid_pk
@@ -106,7 +115,10 @@ class KnowledgeSource(Base):
 
 class KnowledgeChunk(Base):
     __tablename__ = "knowledge_chunks"
-    __table_args__ = (UniqueConstraint("knowledge_source_id", "chunk_index"),)
+    __table_args__ = (
+        UniqueConstraint("knowledge_source_id", "chunk_index"),
+        Index(None, "search_vector", postgresql_using="gin"),
+    )
 
     id: Mapped[uuid_pk]
     knowledge_source_id: Mapped[uuid.UUID] = mapped_column(
@@ -118,6 +130,17 @@ class KnowledgeChunk(Base):
     metadata_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     vector_id: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[created]
+    # For finding exact terms such as error codes and commands (slice 2.11). PostgreSQL fills it
+    # from the section name and the text: an error code is often the heading of its section.
+    # "simple" keeps words as written, without stemming or a list of stop words.
+    search_vector: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', coalesce(page_or_section, '') || ' ' || content)",
+            persisted=True,
+        ),
+        deferred=True,
+    )
 
     source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
 

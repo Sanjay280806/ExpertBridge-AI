@@ -14,7 +14,7 @@ from app.api.deps import Db, Paging, require
 from app.core.db import session_scope
 from app.core.permissions import Permission
 from app.schemas import AskIn, AskOut, ConversationOut, ConversationUpdate, MessageOut, PageOf
-from app.services import conversations
+from app.services import conversations, feedback
 from app.services.auth import CurrentUser
 
 logger = logging.getLogger("app.conversations")
@@ -72,7 +72,13 @@ def list_messages(
 ) -> PageOf[MessageOut]:
     conversation = conversations.get_owned(db, current, conversation_id)
     items, total = conversations.list_messages(db, conversation, page.limit, page.offset)
-    return PageOf(items=[MessageOut.of(item) for item in items], total=total)
+    ratings, reports = feedback.mine(
+        db, current, [item.id for item in items if item.sender_type == "assistant"]
+    )
+    return PageOf(
+        items=[MessageOut.of(item, ratings.get(item.id), reports.get(item.id)) for item in items],
+        total=total,
+    )
 
 
 @router.post("/{conversation_id}/messages", status_code=201)

@@ -101,8 +101,13 @@ class UserSession(Base):
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     created_at: Mapped[created]
+    # Ends after a time without activity. Each refresh moves it on, up to SESSION_MAX_HOURS.
     expires_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None]
+    # Only hashes are stored. The previous one is accepted for a moment, for a second open tab.
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(64))
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64))
+    refreshed_at: Mapped[datetime | None]
 
     user: Mapped[User] = relationship()
 

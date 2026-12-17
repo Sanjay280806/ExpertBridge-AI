@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/sheet";
 import { download, errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { markTerms, termsOf } from "@/lib/terms";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import type { EvidenceStatus, SharedContext, Source } from "@/types/api";
@@ -61,11 +62,17 @@ export function AIAnswer({
   answer,
   actions,
   escalate,
+  feedback,
+  question,
 }: {
   answer: Answer;
+  /** The question, so that its terms can be marked in the sources. */
+  question?: string | null;
   actions?: ReactNode;
   /** Shown with the mentor recommendation, when there is one. */
   escalate?: ReactNode;
+  /** Rating and reporting, for the person who asked. */
+  feedback?: ReactNode;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const pressed = useRef<HTMLElement | null>(null);
@@ -219,9 +226,11 @@ export function AIAnswer({
           {actions}
         </div>
       </footer>
+      {feedback && <div className="border-t border-ai/15 px-4 py-2.5">{feedback}</div>}
 
       <SourcePanel
         sources={answer.sources}
+        terms={question ? termsOf(question) : []}
         selected={selected}
         onClose={() => setSelected(null)}
         // Keyboard users continue where they were.
@@ -282,11 +291,13 @@ function GeneralExplanation({ text }: { text: string }) {
 
 function SourcePanel({
   sources,
+  terms,
   selected,
   onClose,
   onClosed,
 }: {
   sources: Source[];
+  terms: string[];
   selected: number | null;
   onClose: () => void;
   onClosed: () => void;
@@ -327,11 +338,13 @@ function SourcePanel({
                   {source.source_title}
                 </p>
                 {source.page_or_section && (
-                  <p className="text-xs text-muted-foreground">{source.page_or_section}</p>
+                  <p className="text-xs text-muted-foreground">
+                    <Marked text={source.page_or_section} terms={terms} />
+                  </p>
                 )}
                 {/* Not formatted: Markdown would change commands such as "cp *.conf /backup". */}
                 <p className="mt-2 border-t pt-2 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
-                  {source.excerpt}
+                  <Marked text={source.excerpt} terms={terms} />
                 </p>
                 {source.source_id && (
                   <OpenDocument sourceId={source.source_id} title={source.source_title} />
@@ -342,6 +355,19 @@ function SourcePanel({
         </ol>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Text with the words of the question marked, so the reader sees why the passage was used. */
+function Marked({ text, terms }: { text: string; terms: string[] }) {
+  return markTerms(text, terms).map((part, index) =>
+    part.marked ? (
+      <mark key={index} className="rounded-sm bg-warning-soft px-0.5 text-foreground">
+        {part.text}
+      </mark>
+    ) : (
+      part.text
+    ),
   );
 }
 

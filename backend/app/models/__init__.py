@@ -3,6 +3,7 @@
 from app.models.base import Base, utcnow
 from app.models.conversation import Conversation, Message, MessageSource
 from app.models.evaluation import EvaluationRun
+from app.models.feedback import AnswerReport, MessageFeedback
 from app.models.identity import AuditLog, Department, Role, Team, User, UserRole, UserSession
 from app.models.knowledge import (
     Category,
@@ -13,6 +14,7 @@ from app.models.knowledge import (
 from app.models.ticket import Ticket, TicketMessage, ticket_number_seq
 
 __all__ = [
+    "AnswerReport",
     "AuditLog",
     "Base",
     "Category",
@@ -23,6 +25,7 @@ __all__ = [
     "KnowledgeChunk",
     "KnowledgeSource",
     "Message",
+    "MessageFeedback",
     "MessageSource",
     "Role",
     "Team",

@@ -1,7 +1,12 @@
 // The shapes that the API returns. Keep in step with backend/app/schemas.py.
 
 export type Permission =
-  "assistant.use" | "tickets.create" | "tickets.work" | "knowledge.manage" | "system.view";
+  | "assistant.use"
+  | "tickets.create"
+  | "tickets.work"
+  | "knowledge.manage"
+  | "system.view"
+  | "answers.review";
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -94,7 +99,24 @@ export type Message = {
   replaces: string | null;
   /** For a question: a newer version replaced it. It is kept, but no longer used as context. */
   superseded: boolean;
+  /** For an AI answer: the asker's own rating and report. Only the asker sees them. */
+  feedback?: Feedback | null;
+  report?: OwnReport | null;
 } & AnswerFacts;
+
+export type Rating = "helpful" | "not_helpful";
+export type Feedback = { rating: Rating; reason: string | null };
+export type ReportReason = "inaccurate" | "unsafe" | "outdated";
+export type OwnReport = { reason: ReportReason; details: string | null; created_at: string };
+
+/** A reported answer as reviewers see it: only the question and the answer (D15). */
+export type AnswerReport = {
+  id: string;
+  reason: ReportReason;
+  details: string | null;
+  status: "open" | "closed";
+  created_at: string;
+} & SharedContext;
 
 export type EvidenceStatus =
   "supported" | "partially_supported" | "insufficient" | "conflicting" | "general_knowledge_only";

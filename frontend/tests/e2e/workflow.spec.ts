@@ -51,7 +51,7 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
 
   await test.step("an admin uploads a document and watches it become ready", async () => {
     await admin.getByRole("link", { name: "Company documents", exact: true }).click();
-    await admin.getByLabel("File").setInputFiles({
+    await admin.getByLabel("File", { exact: true }).setInputFiles({
       name: "printer.md",
       mimeType: "text/markdown",
       buffer: Buffer.from(
@@ -297,7 +297,7 @@ test("problems are explained instead of leaving the user waiting", async ({ brow
     const upload = async (megabytes: number) => {
       const buffer = Buffer.alloc(megabytes * 1024 * 1024);
       const file = { name: "large.txt", mimeType: "text/plain", buffer };
-      await admin.getByLabel("File").setInputFiles(file);
+      await admin.getByLabel("File", { exact: true }).setInputFiles(file);
       await admin.getByRole("button", { name: "Upload" }).click();
     };
     await upload(12);
@@ -320,5 +320,41 @@ test("problems are explained instead of leaving the user waiting", async ({ brow
     await junior.context().setOffline(false);
     await dialog.getByRole("button", { name: "Create ticket" }).click();
     await expect(junior.getByRole("heading", { level: 1 })).toHaveText("Wi-Fi is gone");
+  });
+});
+
+// Phase 2, Journey A: a junior gets a grounded answer with its source and rates it helpful.
+test("journey A: a grounded answer with its source, rated helpful", async ({ browser }) => {
+  const junior = await signIn(browser, "junior1");
+
+  await test.step("the junior asks a question a demo document answers", async () => {
+    const answer = await ask(junior, "How should I name a new branch for a bug fix?");
+    await expect(answer).toContainText("Supported by company documents");
+    await answer.getByRole("button", { name: "Show source 1" }).click();
+    const panel = junior.getByRole("dialog");
+    await expect(panel).toContainText("Git Workflow");
+    await expect(panel).toContainText("fix/");
+    await junior.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+
+    const helpful = answer.getByRole("button", { name: "Helpful", exact: true });
+    await helpful.click();
+    await expect(helpful).toHaveAttribute("aria-pressed", "true");
+    // The rating is saved, not only shown.
+    await junior.reload();
+    await expect(
+      junior
+        .getByRole("article", { name: "AI answer" })
+        .getByRole("button", { name: "Helpful", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  await test.step("an error code is found word for word", async () => {
+    const answer = await ask(junior, "What does the error CI-E402 mean?");
+    await expect(answer).toContainText("Supported by company documents");
+    await answer.getByRole("button", { name: "Show source 1" }).click();
+    const panel = junior.getByRole("dialog");
+    await expect(panel).toContainText("CI-E402");
+    await expect(panel.locator("mark").filter({ hasText: "CI-E402" }).first()).toBeVisible();
   });
 });

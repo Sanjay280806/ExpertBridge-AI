@@ -130,7 +130,7 @@ def create(
     message_id: uuid.UUID | None,
 ) -> Ticket:
     """Does not use the AI service, so people can get help while the AI is unavailable."""
-    message = _own_message(db, current, message_id) if message_id else None
+    message = own_message(db, current, message_id) if message_id else None
     number = db.scalar(select(ticket_number_seq.next_value()))
     ticket = Ticket(
         ticket_number=f"EB-{number:06d}",
@@ -141,7 +141,7 @@ def create(
         description=description,
         priority=priority,
         status="open",
-        visibility_context_json=_snapshot(db, message) if message else None,
+        visibility_context_json=shared_pair(db, message) if message else None,
     )
     db.add(ticket)
     db.flush()
@@ -150,7 +150,8 @@ def create(
     return ticket
 
 
-def _own_message(db: Session, current: CurrentUser, message_id: uuid.UUID) -> Message:
+def own_message(db: Session, current: CurrentUser, message_id: uuid.UUID) -> Message:
+    """A message from one of the user's own conversations. Anything else is "not found"."""
     message = db.scalar(
         select(Message)
         .join(Conversation)
@@ -162,8 +163,11 @@ def _own_message(db: Session, current: CurrentUser, message_id: uuid.UUID) -> Me
     return message
 
 
-def _snapshot(db: Session, message: Message) -> dict[str, Any]:
-    """Copy one question with its answer. Nothing else in the conversation is shared."""
+def shared_pair(db: Session, message: Message) -> dict[str, Any]:
+    """Copy one question with its answer. Nothing else in the conversation is shared.
+
+    Used for tickets and for reported answers (D15).
+    """
     if message.sender_type == "user":
         return {"question": message.content, "answer": None}
 

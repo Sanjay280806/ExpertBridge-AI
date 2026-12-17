@@ -371,31 +371,31 @@ This comes first so that every later change can be measured.
 
 ### Slice 2.9: Rate and report answers `P0` (§7.4, §14)
 
-- [ ] **Interface:** helpful or not helpful with an optional reason. Report an answer as inaccurate, unsafe or outdated, with a notice that this question and answer will be shared with reviewers (D15). Both then offer "Ask a senior employee". Reported answers appear as a read-only list on the reviewer's home page
-- [ ] **Backend:** feedback and reports saved separately from the answer
-- [ ] **AI:** negative ratings and reports count towards the escalation triggers in slice 2.6
-- [ ] **Done when:** a reported question and answer appear on the reviewer's home page without the rest of the conversation, and "not helpful" leads directly to the escalation form
+- [x] **Interface:** helpful or not helpful with an optional reason. Report an answer as inaccurate, unsafe or outdated, with a notice that this question and answer will be shared with reviewers (D15). Both then offer "Ask a senior employee". Reported answers appear as a read-only list on the reviewer's home page
+- [x] **Backend:** feedback and reports saved separately from the answer
+- [x] **AI:** negative ratings and reports count towards the escalation triggers in slice 2.6
+- [x] **Done when:** a reported question and answer appear on the reviewer's home page without the rest of the conversation, and "not helpful" leads directly to the escalation form
 
 ### Slice 2.10: Keep working when something fails `P0` (§7.4, §15)
 
-- [ ] **Interface:** clear messages for a long message, too many requests, an expired session, a network interruption and an unavailable AI. The unsent message is kept, with options to retry or create a ticket
-- [ ] **Backend:** configurable message length and chat rate limit, rotating refresh tokens so active users stay signed in, and a helpful configuration message in the chat when the app is in the limited mode from slice 1.1 (D5)
-- [ ] **AI:** timeouts, limited retries, and no invented answer during an outage
-- [ ] **Done when:** with the model server unreachable, the junior keeps the typed question and can raise a ticket, and the rest of the application works
+- [x] **Interface:** clear messages for a long message, too many requests, an expired session, a network interruption and an unavailable AI. The unsent message is kept, with options to retry or create a ticket
+- [x] **Backend:** configurable message length and chat rate limit, rotating refresh tokens so active users stay signed in, and a helpful configuration message in the chat when the app is in the limited mode from slice 1.1 (D5)
+- [x] **AI:** timeouts, limited retries, and no invented answer during an outage
+- [x] **Done when:** with the model server unreachable, the junior keeps the typed question and can raise a ticket, and the rest of the application works
 
 ### Slice 2.11: Find exact terms `P1` (§7.5)
 
-- [ ] **Interface:** the source panel highlights matching terms
-- [ ] **Backend:** PostgreSQL full-text search over the same permitted chunks
-- [ ] **AI:** combine keyword and vector results, which helps with error codes and command names
-- [ ] **Done when:** a question containing an exact error code finds the right document, and the evaluation results do not get worse
+- [x] **Interface:** the source panel highlights matching terms
+- [x] **Backend:** PostgreSQL full-text search over the same permitted chunks
+- [x] **AI:** combine keyword and vector results, which helps with error codes and command names
+- [x] **Done when:** a question containing an exact error code finds the right document, and the evaluation results do not get worse
 
 ### Verify Phase 2
 
 - [ ] **Journey A** passes in Playwright, and the Phase 1 workflow test still passes
 - [ ] With a real AI model (the local model, or Gemini if the server is unavailable), questions from the evaluation set get grounded, correctly cited answers. The fake provider alone does not satisfy this phase
-- [ ] Unapproved, expired, archived and restricted documents are never retrieved
-- [ ] Evaluation results are recorded in `docs/` and compared with the slice 2.1 baseline
+- [x] Unapproved, expired, archived and restricted documents are never retrieved
+- [x] Evaluation results are recorded in `docs/` and compared with the slice 2.1 baseline
 
 ---
 

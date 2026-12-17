@@ -38,7 +38,9 @@ def ready(response: Response) -> HealthOut:
 @router.get("/ai/status")
 def ai_status(_: SignedIn) -> AIStatusOut:
     """Lets every page show a banner for limited mode or simulated answers."""
-    return AIStatusOut(mode=registry.llm().mode)
+    return AIStatusOut(
+        mode=registry.llm().mode, max_question_chars=get_settings().max_question_chars
+    )
 
 
 @router.get("/dashboard")

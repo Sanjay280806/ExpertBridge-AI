@@ -11,6 +11,8 @@ PUBLIC = {
     ("GET", "/api/v1/health"),
     ("GET", "/api/v1/health/ready"),
     ("POST", "/api/v1/auth/login"),
+    # Needs the refresh cookie instead of a login cookie.
+    ("POST", "/api/v1/auth/refresh"),
 }
 
 # Endpoints that only some roles may use. Everyone else must get 403.
@@ -33,6 +35,8 @@ RESTRICTED = {
     ("POST", "/api/v1/dev/ai-test"): {"admin"},
     ("GET", "/api/v1/admin/health/ai"): {"admin"},
     ("GET", "/api/v1/admin/health/ingestion"): {"admin"},
+    # Reported answers go to reviewers only. Admins may not read private content (D17).
+    ("GET", "/api/v1/reports"): {"reviewer"},
 }
 
 # Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
@@ -50,6 +54,8 @@ SIGNED_IN = {
     ("GET", "/api/v1/conversations/{conversation_id}/messages"),
     ("POST", "/api/v1/conversations/{conversation_id}/messages"),
     ("POST", "/api/v1/conversations/{conversation_id}/messages/stream"),
+    ("POST", "/api/v1/messages/{message_id}/feedback"),
+    ("POST", "/api/v1/messages/{message_id}/report"),
     ("GET", "/api/v1/tickets"),
     ("POST", "/api/v1/tickets"),
     ("GET", "/api/v1/tickets/{ticket_id}"),

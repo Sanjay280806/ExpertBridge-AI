@@ -51,7 +51,7 @@ A small program copies the answer from the documents. The pages show "Test mode"
 docker compose up --build --detach --wait
 ```
 
-**Step 4.** Add the demo accounts and the eight demo documents.
+**Step 4.** Add the demo accounts and the nine demo documents.
 
 ```powershell
 docker compose exec backend python -m app.seed

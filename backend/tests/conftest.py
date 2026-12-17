@@ -44,6 +44,7 @@ from app.main import app  # noqa: E402
 from app.models import Base, User  # noqa: E402
 from app.services import registry  # noqa: E402
 from app.services.ai.fake_provider import FakeProvider, meaningful_words  # noqa: E402
+from app.services.ai.outage import outage  # noqa: E402
 from app.services.ingestion.service import ingest_source  # noqa: E402
 from app.services.rag.vector_store import VectorHit, VectorRecord  # noqa: E402
 from app.workers import queue  # noqa: E402
@@ -114,6 +115,7 @@ def users(_database, _password_hash, monkeypatch) -> Iterator[dict[str, User]]:
     with get_engine().begin() as connection:
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     rate_limit._local._counts.clear()
+    outage.worked()
     # Argon2 is slow by design, so the same hash is reused for all test accounts.
     monkeypatch.setattr(seed, "hash_password", lambda _: _password_hash)
     with session_scope() as db:

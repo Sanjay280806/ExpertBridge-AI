@@ -46,25 +46,38 @@ export function EscalateDialog({
   variant = "default",
   share,
   onInUseChange,
+  open: shown,
+  onOpenChange,
+  draft,
 }: {
   label: string;
   variant?: "default" | "outline";
   share?: Share;
   /** In use means: the window is open, or it holds text that the user changed. */
   onInUseChange?: (inUse: boolean) => void;
+  /** To open the window from elsewhere, such as after "Not helpful". */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** A question that could not be sent to the AI. It becomes the start of the ticket. */
+  draft?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = shown ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
   // Kept outside the window, so that closing it by accident does not delete the text.
   const form = useForm<Values>({
     resolver: zodResolver(schema),
-    defaultValues: {
-      title: share?.question ? shorten(share.question, 120) : "",
-      description: share ? firstDescription(share).slice(0, 5000) : "",
-      priority: share?.message.risk_level === "high" ? "high" : "normal",
-    },
+    defaultValues: draft ? fromDraft(draft) : startValues(share),
   });
   const inUse = open || form.formState.isDirty;
   useEffect(() => onInUseChange?.(inUse), [inUse, onInUseChange]);
+  // A rating or report made later is added to the text, unless the user has changed it already.
+  const feedback = share?.message.feedback;
+  const report = share?.message.report;
+  useEffect(() => {
+    if (!form.formState.isDirty) form.reset(draft ? fromDraft(draft) : startValues(share));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the rating or report changes
+  }, [feedback, report]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -96,11 +109,40 @@ const REASONS: Record<string, string> = {
   insufficient: "The AI assistant did not find enough company information to answer this.",
 };
 
+const REPORTED: Record<string, string> = {
+  inaccurate: "I reported the AI answer as inaccurate.",
+  unsafe: "I reported the AI answer as unsafe.",
+  outdated: "I reported the AI answer as outdated.",
+};
+
+function fromDraft(draft: string): Values {
+  return {
+    title: shorten(draft, 120),
+    description: `The AI assistant could not take my question:\n\n${draft}`.slice(0, 5000),
+    priority: "normal",
+  };
+}
+
+function startValues(share?: Share): Values {
+  const unsafe = share?.message.report?.reason === "unsafe";
+  return {
+    title: share?.question ? shorten(share.question, 120) : "",
+    description: share ? firstDescription(share).slice(0, 5000) : "",
+    priority: share?.message.risk_level === "high" || unsafe ? "high" : "normal",
+  };
+}
+
 function firstDescription({ message, question }: Share): string {
-  const reason =
+  const { feedback, report } = message;
+  let reason =
     message.sender_type !== "assistant"
       ? "The AI assistant could not answer this."
       : (REASONS[message.evidence_status ?? "insufficient"] ?? REASONS.insufficient);
+  if (report) {
+    reason = [REPORTED[report.reason], report.details].filter(Boolean).join(" ");
+  } else if (feedback?.rating === "not_helpful") {
+    reason = ["The AI answer did not help me.", feedback.reason].filter(Boolean).join(" ");
+  }
   const why = message.escalation_reasons ?? [];
   const reasons = why.length
     ? `\n\nWhy a mentor was recommended:\n${why.map((r) => `- ${r}`).join("\n")}`
