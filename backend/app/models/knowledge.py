@@ -1,15 +1,46 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created, one_of, short_text, uuid_pk
-from app.models.identity import User
+from app.models.identity import Role, Team, User
 
 INGESTION_STATUSES = ("pending", "processing", "indexed", "failed", "archived")
 APPROVAL_STATUSES = ("pending", "approved", "rejected")
+
+# Spec section 6. Organisations can change them; until the admin page exists (Phase 6) they are
+# inserted by migration 0006.
+DEFAULT_CATEGORIES = (
+    "Development environment setup",
+    "Git and version control",
+    "Coding standards and code review",
+    "Frontend development",
+    "Backend development",
+    "APIs and integrations",
+    "Databases and SQL",
+    "Testing and debugging",
+    "CI/CD and deployment concepts",
+    "Security best practices",
+    "Logging and monitoring",
+    "Internal tools and engineering processes",
+    "Team onboarding and workflow",
+)
+
+
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[uuid_pk]
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT")
+    )
+    active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    created_at: Mapped[created]
 
 
 class KnowledgeSource(Base):
@@ -22,6 +53,8 @@ class KnowledgeSource(Base):
         one_of("access_scope", ("organisation", "team", "restricted")),
         Index(None, "status", "approval_status"),
         Index(None, "checksum"),
+        Index(None, "replaces_source_id"),
+        Index(None, "category_id"),
     )
 
     id: Mapped[uuid_pk]
@@ -46,10 +79,26 @@ class KnowledgeSource(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     approved_at: Mapped[datetime | None]
+    # The reason given when the document was rejected.
+    review_note: Mapped[str | None] = mapped_column(Text)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT")
+    )
+    # After this moment the AI no longer uses the document.
+    expires_at: Mapped[datetime | None]
+    # The earlier version. It stays in use until this one is indexed and approved (D7).
+    replaces_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_sources.id", ondelete="SET NULL")
+    )
     uploaded_at: Mapped[created]
     processed_at: Mapped[datetime | None]
+    archived_at: Mapped[datetime | None]
 
     owner: Mapped[User] = relationship(foreign_keys=[owner_user_id])
+    category: Mapped[Category | None] = relationship()
+    grants: Mapped[list["KnowledgeAccessGrant"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
     chunks: Mapped[list["KnowledgeChunk"]] = relationship(
         back_populates="source", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -71,3 +120,45 @@ class KnowledgeChunk(Base):
     created_at: Mapped[created]
 
     source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
+
+
+class KnowledgeAccessGrant(Base):
+    """Who may use a team or restricted document: a team, a role or one person (D8).
+
+    An organisation document has no grants. Anyone matching any grant may use the document.
+    """
+
+    __tablename__ = "knowledge_access_grants"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(team_id, role_id, user_id) = 1", name="exactly_one_grantee"),
+        UniqueConstraint(
+            "knowledge_source_id",
+            "team_id",
+            "role_id",
+            "user_id",
+            name="uq_knowledge_access_grants_grantee",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[uuid_pk]
+    knowledge_source_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "knowledge_sources.id", ondelete="CASCADE", name="fk_knowledge_access_grants_source"
+        ),
+        index=True,
+    )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="CASCADE"), index=True
+    )
+    role_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+
+    team: Mapped[Team | None] = relationship()
+    role: Mapped[Role | None] = relationship()

@@ -4,10 +4,13 @@ Works with vLLM, SGLang, Ollama and similar servers. Servers differ in which opt
 parameters they accept, so a rejected request is retried with fewer options.
 """
 
+import json
 import logging
 import re
 import threading
 import time
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -32,6 +35,60 @@ def strip_reasoning(text: str) -> str:
         text = re.split(r"</think>", text, flags=re.IGNORECASE)[-1]
     # A block that never closes means the model ran out of tokens before answering.
     return re.split(r"<think>", text, flags=re.IGNORECASE)[0].strip()
+
+
+class ThinkFilter:
+    """Drops a <think> block at the start of streamed text, also when its tags arrive in pieces."""
+
+    _OPEN, _CLOSE = "<think>", "</think>"
+
+    def __init__(self) -> None:
+        self._state = "start"
+        self._buffer = ""
+
+    def feed(self, piece: str) -> str:
+        self._buffer += piece
+        if self._state == "start":
+            text = self._buffer.lstrip()
+            if text.lower().startswith(self._OPEN):
+                self._state, self._buffer = "inside", text[len(self._OPEN) :]
+            elif self._OPEN.startswith(text.lower()):
+                return ""  # it may still become the opening tag
+            else:
+                self._state = "outside"
+        if self._state == "inside":
+            end = self._buffer.lower().find(self._CLOSE)
+            if end == -1:
+                self._buffer = self._buffer[-len(self._CLOSE) :]
+                return ""
+            self._state, self._buffer = "outside", self._buffer[end + len(self._CLOSE) :]
+        text, self._buffer = self._buffer, ""
+        return text
+
+
+def _read_events(response: httpx.Response) -> Iterator[str]:
+    """Read an OpenAI-style event stream. Reasoning, in its own field, is never yielded."""
+    think = ThinkFilter()
+    reason = None
+    for line in response.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            choice = json.loads(data)["choices"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue  # for example a last event with only the token usage
+        delta = choice.get("delta") or {}
+        yield think.feed(delta.get("content") or "")
+        reason = choice.get("finish_reason") or reason
+    if reason == "length":
+        # The text can be unfinished, so it is never used.
+        raise AIUnavailable(
+            "The AI assistant could not finish its answer.",
+            diagnostic="token limit reached, see LOCAL_LLM_MAX_TOKENS",
+        )
 
 
 class LocalProvider:
@@ -63,6 +120,28 @@ class LocalProvider:
     def generate(
         self, system: str, user: str, json_schema: dict[str, Any] | None = None
     ) -> LLMResult:
+        attempts = self._attempts(system, user, json_schema)
+        for number, attempt in enumerate(attempts, start=1):
+            response = self._post(attempt)
+            if response.status_code in (400, 422) and number < len(attempts):
+                logger.warning("Model server rejected optional parameters; retrying with fewer")
+                continue
+            return self._read(response)
+        raise AssertionError("unreachable")
+
+    def stream(
+        self, system: str, user: str, json_schema: dict[str, Any] | None = None
+    ) -> Iterator[str]:
+        attempts = self._attempts(system, user, json_schema)
+        for number, attempt in enumerate(attempts, start=1):
+            rejected = yield from self._stream(attempt | {"stream": True}, number == len(attempts))
+            if not rejected:
+                return
+            logger.warning("Model server rejected optional parameters; retrying with fewer")
+
+    def _attempts(
+        self, system: str, user: str, json_schema: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
         body: dict[str, Any] = {
             "model": self.model,
             "messages": [
@@ -97,21 +176,52 @@ class LocalProvider:
                 body | reasoning,
                 body,
             ]
+        return attempts
 
-        for number, attempt in enumerate(attempts, start=1):
-            response = self._post(attempt)
-            if response.status_code in (400, 422) and number < len(attempts):
-                logger.warning("Model server rejected optional parameters; retrying with fewer")
-                continue
-            return self._read(response)
-        raise AssertionError("unreachable")
-
-    def _post(self, body: dict[str, Any]) -> httpx.Response:
+    @contextmanager
+    def _slot(self) -> Iterator[None]:
         if not self._slots.acquire(blocking=False):
             raise AIUnavailable(
                 "The AI assistant is answering many other questions right now.",
                 diagnostic="too many questions at once",
             )
+        try:
+            yield
+        finally:
+            self._slots.release()
+
+    def _stream(self, body: dict[str, Any], last: bool) -> Generator[str, None, bool]:
+        """Yield the answer in pieces. Returns True when the server rejected the options."""
+        with self._slot():
+            for seconds in (*_WAIT_BEFORE_NEXT_TRY, None):
+                try:
+                    with self._client.stream("POST", "chat/completions", json=body) as response:
+                        if response.status_code in (400, 422) and not last:
+                            return True
+                        if response.status_code != 200:
+                            raise AIUnavailable(
+                                _UNAVAILABLE, diagnostic=f"HTTP {response.status_code}"
+                            )
+                        yield from _read_events(response)
+                        return False
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    if seconds is None:
+                        raise AIUnavailable(_UNAVAILABLE, diagnostic=type(exc).__name__) from exc
+                    logger.info("The model server did not accept the connection; trying again")
+                    time.sleep(seconds)
+                except httpx.TimeoutException as exc:
+                    raise AIUnavailable(
+                        "The AI assistant took too long to answer.", diagnostic=type(exc).__name__
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise AIUnavailable(_UNAVAILABLE, diagnostic=type(exc).__name__) from exc
+        raise AssertionError("unreachable")
+
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        with self._slot():
+            return self._post_now(body)
+
+    def _post_now(self, body: dict[str, Any]) -> httpx.Response:
         try:
             for seconds in _WAIT_BEFORE_NEXT_TRY:
                 try:
@@ -126,8 +236,6 @@ class LocalProvider:
             ) from exc
         except httpx.HTTPError as exc:
             raise AIUnavailable(_UNAVAILABLE, diagnostic=type(exc).__name__) from exc
-        finally:
-            self._slots.release()
 
     def _read(self, response: httpx.Response) -> LLMResult:
         if response.status_code != 200:

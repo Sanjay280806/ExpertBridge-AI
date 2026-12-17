@@ -60,7 +60,7 @@ export function EscalateDialog({
     defaultValues: {
       title: share?.question ? shorten(share.question, 120) : "",
       description: share ? firstDescription(share).slice(0, 5000) : "",
-      priority: "normal",
+      priority: share?.message.risk_level === "high" ? "high" : "normal",
     },
   });
   const inUse = open || form.formState.isDirty;
@@ -86,14 +86,26 @@ export function EscalateDialog({
   );
 }
 
+const REASONS: Record<string, string> = {
+  supported: "The AI assistant answered this, but I still need help.",
+  partially_supported:
+    "The AI assistant answered only part of this, and I need help with the rest.",
+  conflicting: "The AI assistant found company documents that disagree about this.",
+  general_knowledge_only:
+    "The AI assistant found no company document about this and gave only a general explanation.",
+  insufficient: "The AI assistant did not find enough company information to answer this.",
+};
+
 function firstDescription({ message, question }: Share): string {
   const reason =
     message.sender_type !== "assistant"
       ? "The AI assistant could not answer this."
-      : message.evidence_status === "supported"
-        ? "The AI assistant answered this, but I still need help."
-        : "The AI assistant did not find enough company information to answer this.";
-  return question ? `${reason}\n\n${question}` : reason;
+      : (REASONS[message.evidence_status ?? "insufficient"] ?? REASONS.insufficient);
+  const why = message.escalation_reasons ?? [];
+  const reasons = why.length
+    ? `\n\nWhy a mentor was recommended:\n${why.map((r) => `- ${r}`).join("\n")}`
+    : "";
+  return question ? `${reason}\n\n${question}${reasons}` : `${reason}${reasons}`;
 }
 
 function TicketForm({

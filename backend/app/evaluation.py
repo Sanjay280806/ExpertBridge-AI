@@ -2,105 +2,94 @@
 
 Search only:          docker compose exec backend python -m app.evaluation
 With model answers:   docker compose exec backend python -m app.evaluation --answers
+Groundedness sheet:   docker compose exec -T backend python -m app.evaluation --answers --sheet
+                          > docs/groundedness.csv
 
-A citation being present does not prove that an answer is right. Read the answers as well.
+Each run is saved, and the latest one is shown on the AI health page. A citation being present
+does not prove that an answer is right. Read the answers, or rate them with the sheet.
 """
 
 import argparse
-import json
 import sys
-import time
 from pathlib import Path
 
-from sqlalchemy import select
-
-from app.core.config import get_settings
 from app.core.db import session_scope
-from app.models import KnowledgeSource
 from app.services import registry
-from app.services.ai.answering import answer_question
-from app.services.ai.provider import AIUnavailable
-from app.services.rag.retrieval import retrieve, usable_sources
+from app.services.ai import evaluation
 
 QUESTIONS = Path("/srv/data/evaluation/questions.json")
 
 
-def main() -> int:
+def _line(r: evaluation.QuestionResult, answers: bool) -> str:
+    best = f"{r.best_score:.2f}" if r.best_score is not None else " -  "
+    if r.expected:
+        note = "found" if r.rank else "MISSED"
+        if r.rank and r.rank > 1:
+            note += f" (rank {r.rank})"
+    else:
+        note = "nothing relevant" if r.stopped_by_search else "left to the model"
+    line = f"{r.id:<16} {best}  {note:<18}"
+    if not answers:
+        return line
+    if r.error:
+        return f"{line} no answer: {r.error}"
+    line += f" {r.evidence_status:<22} {'ok' if r.ok else 'CHECK':<6} {r.seconds:5.1f}s"
+    if r.missing:
+        line += f"  not mentioned: {', '.join(r.missing)}"
+    if r.forbidden:
+        line += f"  should not mention: {', '.join(r.forbidden)}"
+    if r.escalated:
+        line += f"  mentor ({r.risk_level} risk)"
+    return line
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--answers", action="store_true", help="also ask the configured model")
     parser.add_argument("--show", action="store_true", help="print each full answer")
-    args = parser.parse_args()
-
-    settings = get_settings()
-    questions = json.loads(QUESTIONS.read_text("utf-8"))["questions"]
-    llm = registry.llm()
-    print(
-        f"Search model: {settings.embedding_model}, minimum relevance {settings.ai_min_relevance}"
+    parser.add_argument(
+        "--sheet", action="store_true", help="print a CSV sheet for rating answers, instead"
     )
-    if args.answers:
-        print(f"Answer model: {llm.name} {llm.model} ({llm.mode})")
-    print()
+    parser.add_argument("--no-save", action="store_true", help="do not save the result")
+    args = parser.parse_args(argv)
+    if args.sheet and not args.answers:
+        parser.error("--sheet needs --answers")
 
-    found = first = refused_by_search = answered = correct = failed = 0
-    answerable = sum(1 for q in questions if q["expected"])
+    question_set = evaluation.load_questions(QUESTIONS)
+    llm = registry.llm() if args.answers else None
     with session_scope() as db:
-        files = dict(
-            db.execute(
-                select(KnowledgeSource.id, KnowledgeSource.file_name).where(usable_sources())
-            ).all()
-        )
-        for q in questions:
-            chunks = retrieve(db, q["question"])
-            names = [files[c.source_id] for c in chunks]
-            best = f"{chunks[0].score:.2f}" if chunks else " -  "
-            if q["expected"]:
-                found += q["expected"] in names
-                first += names[:1] == [q["expected"]]
-                note = "found" if q["expected"] in names else "MISSED"
-            else:
-                refused_by_search += not chunks
-                note = "nothing relevant" if not chunks else "left to the model"
-            line = f"{q['id']:<16} {best}  {note:<18}"
+        report = evaluation.evaluate(db, question_set, llm)
+        if not args.no_save:
+            evaluation.save(db, report)
 
-            if args.answers:
-                started = time.perf_counter()
-                try:
-                    answer = answer_question(q["question"], chunks, llm)
-                except AIUnavailable as exc:
-                    failed += 1
-                    print(f"{line} no answer: {exc.message} ({exc.diagnostic})")
-                    continue
-                seconds = time.perf_counter() - started
-                cited = {files[c.chunk.source_id] for c in answer.citations}
-                missing = [
-                    text
-                    for text in q.get("must_mention", [])
-                    if text.lower() not in answer.text.lower()
-                ]
-                if q["expected"]:
-                    ok = q["expected"] in cited and not missing
-                    answered += ok
-                else:
-                    ok = answer.evidence_status == "insufficient"
-                    correct += ok
-                line += (
-                    f" {answer.evidence_status:<12} {'ok' if ok else 'CHECK':<6} {seconds:5.1f}s"
-                )
-                if missing:
-                    line += f"  not mentioned: {', '.join(missing)}"
-            print(line)
-            if args.answers and args.show:
-                print(f"    {q['question']}\n    " + answer.text.replace("\n", "\n    ") + "\n")
+    if args.sheet:
+        sys.stdout.write(evaluation.groundedness_sheet(report))
+        return 0
 
-    unanswerable = len(questions) - answerable
+    print(f"Search model: {report.search_model}, minimum relevance {report.min_relevance}")
+    if llm is not None:
+        print(f"Answer model: {llm.name} {llm.model} ({llm.mode}), prompt {report.prompt_version}")
+    if report.missing_documents:
+        print(f"Not available, so not searched: {', '.join(report.missing_documents)}")
     print()
-    print(f"Correct document found:         {found}/{answerable}")
-    print(f"Correct document ranked first:  {first}/{answerable}")
-    print(f"Unanswerable, stopped by search: {refused_by_search}/{unanswerable}")
+    for r in report.results:
+        print(_line(r, args.answers))
+        if args.show and r.answer is not None:
+            print(f"    {r.question}\n    " + r.answer.replace("\n", "\n    ") + "\n")
+
+    s = report.summary()
+    print()
+    print(f"Correct document found:          {s['found']}/{s['answerable']}")
+    print(f"Correct document ranked first:   {s['ranked_first']}/{s['answerable']}")
+    print(f"Unanswerable, stopped by search: {s['stopped_by_search']}/{s['unanswerable']}")
     if args.answers:
-        print(f"Answered with correct source:   {answered}/{answerable}")
-        print(f"Unanswerable, correctly refused: {correct}/{unanswerable}")
-        print(f"No answer from the model:       {failed}")
+        answered = s["answered_with_correct_source"]
+        print(f"Answered with correct source:    {answered}/{s['answerable']}")
+        print(f"Unanswerable, correctly refused: {s['correctly_refused']}/{s['unanswerable']}")
+        print(f"No answer from the model:        {s['no_answer']}")
+        print(f"Median time for one answer:      {s['median_seconds']} s")
+    if not args.no_save:
+        print("\nSaved. The AI health page shows the latest run.")
     return 0
 
 

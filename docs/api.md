@@ -12,24 +12,38 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /auth/logout` | Signed in | Ends the session at once |
 | `GET /users/me` | Signed in | Your own name, roles and permissions |
 | `GET /dashboard` | Signed in | Home page data. Parts you may not see are `null` |
-| `GET /conversations` | Signed in | Your own conversations, newest first |
+| `GET /conversations?status=&search=` | Signed in | Your own conversations, latest activity first. `status` is `active` (default) or `archived`. `search` (up to 100 characters) looks in titles and in questions and answers. Each has `escalated`: a question from it went to a mentor |
 | `POST /conversations` | Signed in | Starts a conversation |
 | `GET /conversations/{id}` | Owner | One conversation |
+| `PATCH /conversations/{id}` | Owner | Renames (`title`), archives or restores (`status`) it. An archived conversation takes no new questions (`409 CONVERSATION_ARCHIVED`) |
 | `GET /conversations/{id}/messages` | Owner | Its messages and sources |
-| `POST /conversations/{id}/messages` | Owner | Asks a question. Returns the saved question and the reply |
+| `POST /conversations/{id}/messages` | Owner | Asks a question. Returns the saved question and the reply. With `replaces`, it edits or repeats your latest question: the earlier version stays, marked `superseded`, and is no longer sent to the AI. Only the latest question can be replaced (`409 NOT_LATEST_QUESTION`) |
 | `GET /tickets?view=` | Signed in | A list of tickets. The views are below |
+| `POST /conversations/{id}/messages/stream` | Owner | The same as above, but the answer is streamed as server-sent events (see below) |
 | `POST /tickets` | Signed in | Creates a ticket, optionally from one of your own messages |
 | `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with the shared question and answer |
 | `POST /tickets/{id}/claim` | Mentor, but not for their own ticket | Assigns the ticket to you |
 | `GET /tickets/{id}/messages` | Same as the ticket | Replies |
 | `POST /tickets/{id}/messages` | Creator, or assigned mentor | Adds a reply |
 | `POST /tickets/{id}/resolve` | Assigned mentor | Saves the resolution and closes the ticket |
-| `GET /knowledge/sources` | Reviewer, admin | Company documents |
-| `POST /knowledge/sources` | Reviewer, admin | Uploads a document (form data: `file`, `title`) |
+| `GET /knowledge/categories` | Reviewer, admin | The active document categories |
+| `GET /knowledge/access-options` | Reviewer, admin | The teams and roles a document can be shared with |
+| `GET /knowledge/sources?state=&category_id=&search=` | Reviewer, admin | Company documents. `state` is `in_use`, `needs_approval`, `rejected`, `processing`, `failed`, `expired` or `archived`. Without it, archived documents are left out |
+| `POST /knowledge/sources` | Reviewer, admin | Uploads a PDF, Word, text or Markdown document (form data: `file`, and optionally `title`, `description`, `category_id`, `expires_at`, `access_scope`, `team_ids`, `roles`). The same file twice gives `409 DUPLICATE_DOCUMENT`. At most 10 uploads a minute per person |
 | `GET /knowledge/sources/{id}` | Reviewer, admin | One document with its processing status |
+| `PATCH /knowledge/sources/{id}` | Reviewer, admin | Changes title, description, category or expiry date. Only the fields sent change; `null` removes a category or date |
+| `PUT /knowledge/sources/{id}/access` | Reviewer, admin | Sets who may use the document: `scope` `organisation`, `team` (with `team_ids`) or `restricted` (with `team_ids` and/or `roles`) |
+| `GET /knowledge/sources/{id}/file` | Signed in | Downloads the document. Reviewers and admins may open every document; others only one the AI may use for them, and get 404 otherwise. Each opening is audited |
+| `DELETE /knowledge/sources/{id}` | Reviewer, admin | Archives the document. The AI stops using it at once; the file and history are kept |
+| `GET /knowledge/sources/{id}/versions` | Reviewer, admin | Every version of the document, oldest first |
+| `POST /knowledge/sources/{id}/replace` | Reviewer, admin | Uploads a new version (form data: `file`, `title`). The current version stays in use until the new one is approved, which archives it |
+| `POST /knowledge/sources/{id}/reject` | Reviewer, admin | Rejects the document, or withdraws its approval, with a `reason` |
 | `POST /knowledge/sources/{id}/approve` | Reviewer, admin | Allows the document to be used in answers |
+| `POST /knowledge/sources/{id}/reprocess` | Reviewer, admin | Reads a failed or processed document again. An approved document stays approved |
 | `GET /ai/status` | Signed in | `live`, `simulated` or `not_configured` |
 | `POST /dev/ai-test` | Admin, not in production | Sends a fixed test message to the model |
+| `GET /admin/health/ai` | Admin | AI model, search and the latest saved evaluation. Never shows addresses or keys |
+| `GET /admin/health/ingestion` | Admin | Document worker status, documents per processing status, and a list of failed documents |
 | `GET /health` | Everyone | The backend is running |
 | `GET /health/ready` | Everyone | `ok`, `degraded`, or `down` with status 503. Lists each part outside production |
 
@@ -55,6 +69,36 @@ Lists accept `limit` (1 to 100, default 20) and `offset`. They return:
 For messages of a conversation and replies on a ticket, `offset=0` returns the newest ones. Inside each page the oldest comes first, ready to show.
 
 The text of an answer is Markdown. `[S1]` in it belongs to the source with `citation_number` 1. Other numbers in brackets, such as "choose [1] Repair", are normal text. In code, `[S1]` is not a source either, so read the Markdown first.
+
+An AI reply also has these fields (spec §13.2). Other messages have them empty.
+
+| Field | Meaning |
+|---|---|
+| `evidence_status` | `supported`, `partially_supported`, `conflicting`, `general_knowledge_only` or `insufficient` |
+| `no_internal_source` | The search found no approved document the asker may read |
+| `summary` | One sentence, without sources |
+| `general_explanation` | Markdown with general background that is not from company documents. Never has sources. For `general_knowledge_only`, the general text is in `content` instead |
+| `needs_clarification`, `clarifying_question` | A question back to the asker, when details are missing |
+| `recommend_escalation`, `escalation_reasons` | Whether a mentor is recommended, and why, from the fixed rules and the model. `escalation_reason` has the same reasons as one text |
+| `category` | One of the 13 knowledge categories, from the rules or else the model. `null` if none fits |
+| `risk_level` | `low`, `medium` or `high`. `null` for answers from before slice 2.5 |
+| `suggested_next_steps` | At most four short steps |
+
+A ticket created from an AI reply copies the same fields into `shared_context.answer`.
+
+## Streamed answers
+
+`POST /conversations/{id}/messages/stream` takes the same body as `POST /conversations/{id}/messages` and answers with `Content-Type: text/event-stream`. Errors found before the answer starts (not signed in, archived conversation, not the latest question, no AI model, too long) come back as a normal JSON error, so check the status first. Then these events follow:
+
+| Event | Data | Meaning |
+|---|---|---|
+| `question` | The saved question (a message) | Sent once, at the start. The question is kept even if the answer fails |
+| `delta` | `{"text": "..."}` | The next part of the answer text, as the model writes it. Not checked yet, and without sources: `[S1]` is plain text here |
+| `restart` | `{}` | Forget the text so far. The answer is being written again |
+| `reply` | The saved reply (a message) | The checked answer with its sources and all fields above. It replaces the text from the `delta` events, which may differ |
+| `failed` | `{"message": "..."}` | The AI could not answer. The message is safe to show |
+
+A line starting with `:` is sent every 15 seconds while the model works, to keep the connection open. Sources are sent only in `reply`, after the checks (decision D2). Nothing is sent for "not enough evidence" until the fixed text in `reply`.
 
 ## Errors
 

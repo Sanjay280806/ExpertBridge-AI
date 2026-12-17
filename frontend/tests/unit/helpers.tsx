@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { vi } from "vitest";
 
 import { SessionProvider } from "@/features/auth/session";
-import type { Me, Message, Ticket } from "@/types/api";
+import type { AnswerFacts, Me, Message, Ticket } from "@/types/api";
 
 export const junior: Me = {
   id: "junior-1",
@@ -15,6 +15,7 @@ export const junior: Me = {
   roles: ["junior"],
   permissions: ["assistant.use", "tickets.create"],
   is_demo: true,
+  team: { id: "team-payments", name: "Payments", department: "Engineering" },
 };
 
 export const mentor: Me = {
@@ -25,7 +26,22 @@ export const mentor: Me = {
   permissions: ["assistant.use", "tickets.create", "tickets.work"],
 };
 
+export const noFacts = {
+  summary: "",
+  general_explanation: "",
+  needs_clarification: false,
+  clarifying_question: null,
+  recommend_escalation: false,
+  escalation_reason: null,
+  escalation_reasons: [],
+  risk_level: null,
+  category: null,
+  suggested_next_steps: [],
+  no_internal_source: false,
+} satisfies AnswerFacts;
+
 export const answer: Message = {
+  ...noFacts,
   id: "answer-1",
   sender_type: "assistant",
   content: "Use `git revert` [S1].",
@@ -36,6 +52,8 @@ export const answer: Message = {
   simulated: false,
   kind: null,
   question_id: "question-1",
+  replaces: null,
+  superseded: false,
   sources: [
     {
       citation_number: 1,
@@ -79,6 +97,17 @@ export function failure(status: number, code: string, message: string) {
 }
 
 type Reply = { status?: number; body: unknown };
+
+/** A streamed answer as the API sends it: server-sent events, one per [name, data] pair. */
+export class Sse {
+  constructor(readonly events: [string, unknown][]) {}
+  toString() {
+    return this.events
+      .map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
+      .join("");
+  }
+}
+export const sse = (...events: [string, unknown][]) => new Sse(events);
 type Call = { method: string; path: string; body: unknown; headers: Headers };
 
 /** Answers API calls from a list such as { "GET /tickets/1": ticket }. Returns the calls made. */
@@ -96,7 +125,17 @@ export function mockApi(routes: Record<string, unknown | ((call: Call) => Reply)
     if (route === undefined) throw new Error(`No test answer for ${call.method} ${call.path}`);
     const { status = 200, body } =
       typeof route === "function" ? (route as (call: Call) => Reply)(call) : { body: route };
-    return new Response(status === 204 ? null : JSON.stringify(await body), { status });
+    const value = await body;
+    if (value instanceof ReadableStream) {
+      return new Response(value, { status, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (value instanceof Sse) {
+      return new Response(String(value), {
+        status,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response(status === 204 ? null : JSON.stringify(value), { status });
   });
   return calls;
 }

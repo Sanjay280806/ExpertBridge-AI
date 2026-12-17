@@ -56,7 +56,7 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
     assert [t["ticket_number"] for t in queue["items"]] == [ticket["ticket_number"]]
     seen = mentor.get(f"{URL}/{ticket['id']}").json()
     assert seen["shared_context"]["question"] == "When does the cafeteria open?"
-    assert seen["shared_context"]["answer"]["model_asked"] is False
+    assert seen["shared_context"]["answer"]["no_internal_source"] is True
     assert seen["allowed_actions"] == ["claim"]
 
     claimed = mentor.post(f"{URL}/{ticket['id']}/claim").json()

@@ -30,7 +30,7 @@ test.each([
     </Markdown>,
   );
   expect(container.textContent).toBe(shown);
-  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^Show source/ })).toHaveLength(1);
 });
 
 test("source marks in code stay as they are", () => {
@@ -149,4 +149,34 @@ test("text cannot imitate a source that was not supplied", () => {
 test.each([">", "- ", "1. "])("thousands of nested %j do not stop the page", (mark) => {
   const { container } = render(<Markdown keepLines>{`${mark.repeat(1600)} end`}</Markdown>);
   expect(container).toHaveTextContent(/end$/);
+});
+
+test("code with a language is highlighted, and other code is left plain", () => {
+  const { container } = render(
+    <Markdown>{"```python\ndef undo():\n    return 1\n```\n\n```\nplain text\n```"}</Markdown>,
+  );
+  const [python, plain] = container.querySelectorAll("pre code");
+  expect(python.querySelector(".hljs-keyword")).toHaveTextContent("def");
+  expect(python).toHaveTextContent("def undo(): return 1");
+  expect(plain.querySelector("[class^='hljs-']")).toBeNull();
+});
+
+test("a code block can be copied", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  render(<Markdown>{"```bash\ngit reset --soft HEAD~1\n```"}</Markdown>);
+  await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
+  expect(writeText).toHaveBeenCalledWith("git reset --soft HEAD~1\n");
+  expect(await screen.findByRole("button", { name: "Code copied" })).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
+test("HTML from the model is shown as text and never runs", () => {
+  const { container } = render(
+    <Markdown citations={[1]}>
+      {'Hi <script>window.hacked = 1</script><img src=x onerror="window.hacked=1"> [S1]'}
+    </Markdown>,
+  );
+  expect(container.querySelector("script, img, [onerror]")).toBeNull();
+  expect((window as unknown as { hacked?: number }).hacked).toBeUndefined();
 });

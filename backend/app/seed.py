@@ -17,9 +17,10 @@ from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.db import session_scope
 from app.core.permissions import ROLE_DESCRIPTIONS, RoleName
 from app.core.security import hash_password
-from app.models import KnowledgeSource, Role, User, UserRole
+from app.models import Category, Department, KnowledgeSource, Role, Team, User, UserRole
+from app.models.knowledge import DEFAULT_CATEGORIES
 from app.services import audit, knowledge
-from app.services.files import check_text_upload
+from app.services.files import check_upload
 from app.workers import queue
 
 DEMO_PASSWORD = "ExpertBridge-demo-1"  # noqa: S105 - local demo only, documented in the README
@@ -28,6 +29,32 @@ SAMPLE_DOCUMENTS = Path("/srv/data/sample_documents")
 # Optional, larger set of fictional documents. Not loaded by default, because it covers topics
 # that the presentation (guide.md) and the browser tests use as "not enough evidence" questions.
 KNOWLEDGE_BASE = Path("/srv/data/knowledge_base")
+# Loaded by default. Each is shared only with the team named in TEAM_ACCESS.
+TEAM_DOCUMENTS = Path("/srv/data/team_documents")
+TEAM_ACCESS = {"payments-dispute-handling.md": "Payments"}
+
+# Two demo teams, so that team access can be shown: junior1 sees the Payments documents, and
+# junior2 does not. junior3 has no team, and sees only documents for the whole organisation.
+DEMO_DEPARTMENT = "Engineering"
+DEMO_TEAMS = ("Payments", "Mobile apps")
+DEMO_MEMBERS = {
+    "junior1": "Payments",
+    "mentor1": "Payments",
+    "junior2": "Mobile apps",
+    "mentor2": "Mobile apps",
+}
+
+SAMPLE_CATEGORIES = {
+    "api-troubleshooting.md": "APIs and integrations",
+    "code-review-guidelines.md": "Coding standards and code review",
+    "database-connection-guide.md": "Databases and SQL",
+    "debugging-checklist.md": "Testing and debugging",
+    "deployment-policy.md": "CI/CD and deployment concepts",
+    "git-workflow.md": "Git and version control",
+    "payments-dispute-handling.md": "Internal tools and engineering processes",
+    "release-team-handbook.md": "CI/CD and deployment concepts",
+    "vpn-setup-guide.md": "Development environment setup",
+}
 
 # (email name, full name, job title, experience level, role)
 DEMO_USERS = [
@@ -51,8 +78,34 @@ def seed_roles(db: Session) -> dict[str, Role]:
     return roles
 
 
+def seed_categories(db: Session) -> None:
+    """Migration 0006 adds them. This puts back any that are missing, for example in tests."""
+    existing = set(db.scalars(select(Category.name)))
+    db.add_all(Category(name=name) for name in DEFAULT_CATEGORIES if name not in existing)
+    db.commit()
+
+
+def seed_teams(db: Session) -> dict[str, Team]:
+    department = db.scalar(select(Department).where(Department.name == DEMO_DEPARTMENT))
+    if department is None:
+        department = Department(name=DEMO_DEPARTMENT, description="Fictional demo department")
+        db.add(department)
+        db.flush()
+    teams = {
+        team.name: team
+        for team in db.scalars(select(Team).where(Team.department_id == department.id))
+    }
+    for name in DEMO_TEAMS:
+        if name not in teams:
+            teams[name] = Team(department_id=department.id, name=name)
+            db.add(teams[name])
+    db.flush()
+    return teams
+
+
 def seed_users(db: Session) -> dict[str, User]:
     roles = seed_roles(db)
+    teams = seed_teams(db)
     users: dict[str, User] = {}
     admin_id: uuid.UUID | None = None
     for key, name, job_title, level, role in DEMO_USERS:
@@ -72,6 +125,10 @@ def seed_users(db: Session) -> dict[str, User]:
             db.add(UserRole(user_id=user.id, role_id=roles[role].id, assigned_by=admin_id))
             audit.record(db, "user.seeded", "user", user.id, None, role=role)
         admin_id = admin_id or user.id
+        # Only sets a missing team, so a team changed by hand is kept.
+        if user.team_id is None and key in DEMO_MEMBERS:
+            team = teams[DEMO_MEMBERS[key]]
+            user.team_id, user.department_id = team.id, team.department_id
         users[key] = user
     db.commit()
     return users
@@ -80,8 +137,11 @@ def seed_users(db: Session) -> dict[str, User]:
 def seed_documents(db: Session, owner_id: uuid.UUID, folder: Path) -> list[uuid.UUID]:
     """Uses the same upload and ingestion steps as a real document."""
     settings = get_settings()
+    categories = {item.name: item.id for item in db.scalars(select(Category))}
+    teams = {item.name: item.id for item in db.scalars(select(Team))}
     ids = []
     for path in sorted(folder.glob("*.md")):
+        category_id = categories.get(SAMPLE_CATEGORIES.get(path.name, ""))
         existing = db.scalar(
             select(KnowledgeSource).where(
                 KnowledgeSource.file_name == path.name,
@@ -90,10 +150,28 @@ def seed_documents(db: Session, owner_id: uuid.UUID, folder: Path) -> list[uuid.
         )
         if existing is None:
             with path.open("rb") as stream:
-                file = check_text_upload(path.name, stream, ["md"], settings.max_upload_bytes)
+                file = check_upload(path.name, stream, ["md"], settings.max_upload_bytes)
             title = file.data.decode("utf-8").splitlines()[0].lstrip("# ").strip()
-            existing = knowledge.add_source(db, owner_id, file, title, DEMO_DOCUMENT_NOTE)
-        elif existing.status != "indexed":
+            team = TEAM_ACCESS.get(path.name)
+            existing = knowledge.add_source(
+                db,
+                owner_id,
+                file,
+                title,
+                DEMO_DOCUMENT_NOTE,
+                category_id=category_id,
+                access_scope="team" if team else "organisation",
+                team_ids=[teams[team]] if team else [],
+            )
+        elif existing.status == "archived":
+            continue  # an administrator took it out of use
+        else:
+            if existing.category_id is None and category_id is not None:
+                existing.category_id = category_id
+                db.commit()
+            if existing.status == "indexed":
+                ids.append(existing.id)
+                continue
             # Forget the earlier result first. Otherwise it would be reported as the new one.
             existing.status = "pending"
             existing.error_message = None
@@ -113,7 +191,9 @@ def approve_when_indexed(
         for source_id in list(waiting):
             source = db.get(KnowledgeSource, source_id, populate_existing=True)
             if source.status == "indexed":
-                knowledge.approve(db, owner_id, source_id)
+                # A document that a person rejected stays rejected.
+                if source.approval_status == "pending":
+                    knowledge.approve(db, owner_id, source_id)
                 print(f"  ready: {source.title}")
                 waiting.discard(source_id)
             elif source.status == "failed" and source.error_message:
@@ -137,9 +217,12 @@ def main(argv: list[str] | None = None) -> int:
     if get_settings().is_production:
         print("Demo data is not allowed in production.", file=sys.stderr)
         return 1
-    folders = [SAMPLE_DOCUMENTS, KNOWLEDGE_BASE] if args.knowledge_base else [SAMPLE_DOCUMENTS]
+    folders = [SAMPLE_DOCUMENTS, TEAM_DOCUMENTS]
+    if args.knowledge_base:
+        folders.append(KNOWLEDGE_BASE)
     with session_scope() as db:
         users = seed_users(db)
+        seed_categories(db)
         print(f"Demo accounts ready: {len(users)}")
         for folder in folders:
             if not folder.is_dir():

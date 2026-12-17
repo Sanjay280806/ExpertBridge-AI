@@ -1,11 +1,37 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created, short_text, updated, uuid_pk
+
+
+class Department(Base):
+    __tablename__ = "departments"
+
+    id: Mapped[uuid_pk]
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[created]
+
+
+class Team(Base):
+    """Team documents are shared with the members of a team (slice 2.4)."""
+
+    __tablename__ = "teams"
+    __table_args__ = (UniqueConstraint("department_id", "name"),)
+
+    id: Mapped[uuid_pk]
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("departments.id", ondelete="RESTRICT")
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[created]
+
+    department: Mapped[Department] = relationship()
 
 
 class User(Base):
@@ -20,6 +46,12 @@ class User(Base):
     experience_level: Mapped[str | None] = mapped_column(String(50))
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")
     onboarding_completed: Mapped[bool] = mapped_column(default=False, server_default="false")
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"), index=True
+    )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"), index=True
+    )
     created_at: Mapped[created]
     updated_at: Mapped[updated]
     last_login_at: Mapped[datetime | None]
@@ -31,6 +63,7 @@ class User(Base):
         order_by="Role.name",
         viewonly=True,
     )
+    team: Mapped[Team | None] = relationship()
 
 
 class Role(Base):

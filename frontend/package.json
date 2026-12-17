@@ -27,6 +27,7 @@
     "react-dom": "19.3.1",
     "react-hook-form": "^7.93.0",
     "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "shadcn": "^4.24.1",

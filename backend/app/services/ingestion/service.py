@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.models import KnowledgeChunk, KnowledgeSource, utcnow
 from app.services import registry
 from app.services.ingestion.chunking import chunk_document
+from app.services.ingestion.readers import UnreadableDocument
 from app.services.rag.embeddings import EmbeddingError
 from app.services.rag.vector_store import VectorRecord, VectorStoreError
 
@@ -69,9 +70,12 @@ def _index(db: Session, source: KnowledgeSource) -> int:
         data = registry.storage().read(source.storage_key)
     except OSError as exc:
         raise IngestionFailed("The stored file could not be read. Please upload it again.") from exc
-    chunks = chunk_document(
-        data, source.mime_type, settings.ai_chunk_size, settings.ai_chunk_overlap
-    )
+    try:
+        chunks = chunk_document(
+            data, source.mime_type, settings.ai_chunk_size, settings.ai_chunk_overlap
+        )
+    except UnreadableDocument as exc:
+        raise IngestionFailed(str(exc)) from exc
     if not chunks:
         raise IngestionFailed("No readable text was found in this document.")
 
@@ -102,6 +106,19 @@ def _index(db: Session, source: KnowledgeSource) -> int:
     source.processed_at = utcnow()
     db.commit()
     return len(chunks)
+
+
+def reindex(db: Session, source: KnowledgeSource) -> int:
+    """Prepares a processed document again, for example for a new search model.
+
+    The document stays usable while this runs, because its old passages are only replaced at the
+    end. If it fails, nothing changes.
+    """
+    try:
+        return _index(db, source)
+    except Exception:
+        db.rollback()
+        raise
 
 
 def _explain(exc: Exception) -> str:

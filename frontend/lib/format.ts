@@ -4,6 +4,24 @@ export function formatDateTime(value: string): string {
   return dateTime.format(new Date(value));
 }
 
+const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+
+export function formatDate(value: string): string {
+  return date.format(new Date(value));
+}
+
+/** The value of a date field ("2027-03-31") as the end of that day in the user's time zone. */
+export function endOfDay(day: string): string {
+  return new Date(`${day}T23:59:59`).toISOString();
+}
+
+/** The local day of a moment, for a date field. */
+export function dayOf(value: string): string {
+  const moment = new Date(value);
+  const offset = moment.getTimezoneOffset() * 60_000;
+  return new Date(moment.getTime() - offset).toISOString().slice(0, 10);
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;

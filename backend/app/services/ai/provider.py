@@ -3,6 +3,7 @@
 Business code only uses LLMProvider. Changing the model is a configuration change.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -43,6 +44,17 @@ class LLMProvider(Protocol):
         """
         ...
 
+    def stream(
+        self, system: str, user: str, json_schema: dict[str, Any] | None = None
+    ) -> Iterator[str]:
+        """Like generate, but yields the answer text in pieces as it is written.
+
+        Reasoning is never yielded. An empty piece means the model is still working (for example
+        reasoning), so that the caller can keep a connection alive. Raises AIUnavailable when no
+        answer can be produced, also after some pieces were yielded.
+        """
+        ...
+
     def is_reachable(self) -> bool: ...
 
 
@@ -59,6 +71,11 @@ class UnconfiguredProvider:
     def generate(
         self, system: str, user: str, json_schema: dict[str, Any] | None = None
     ) -> LLMResult:
+        raise AINotConfigured(self.message)
+
+    def stream(
+        self, system: str, user: str, json_schema: dict[str, Any] | None = None
+    ) -> Iterator[str]:
         raise AINotConfigured(self.message)
 
     def is_reachable(self) -> bool:

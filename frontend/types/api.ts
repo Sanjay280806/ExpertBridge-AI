@@ -14,7 +14,16 @@ export type Me = {
   roles: string[];
   permissions: Permission[];
   is_demo: boolean;
+  team: Team | null;
 };
+
+export type Team = { id: string; name: string; department: string };
+
+export type AccessScope = "organisation" | "team" | "restricted";
+
+export type Access = { scope: AccessScope; teams: Team[]; roles: string[]; people: number };
+
+export type AccessOptions = { teams: Team[]; roles: string[] };
 
 export type Person = { id: string; name: string; job_title: string | null };
 
@@ -28,22 +37,41 @@ export type KnowledgeSource = {
   status: "pending" | "processing" | "indexed" | "failed" | "archived";
   approval_status: "pending" | "approved" | "rejected";
   error_message: string | null;
+  /** The reason given when the document was rejected. */
+  review_note: string | null;
+  category: Category | null;
+  version: number;
+  replaces_source_id: string | null;
+  expires_at: string | null;
+  is_expired: boolean;
   uploaded_at: string;
   processed_at: string | null;
   approved_at: string | null;
+  archived_at: string | null;
   owner: Person;
+  access: Access;
 };
+
+export type Category = { id: string; name: string };
+
+export type SourceState =
+  "in_use" | "needs_approval" | "rejected" | "processing" | "failed" | "expired" | "archived";
 
 export type Conversation = {
   id: string;
   title: string;
-  status: string;
+  status: "active" | "archived";
   created_at: string;
+  /** The last activity. */
   updated_at: string;
+  /** A question from it was sent to a mentor. */
+  escalated: boolean;
 };
 
 export type Source = {
   citation_number: number;
+  /** Opens the document, if the reader may still use it. */
+  source_id?: string | null;
   source_title: string;
   page_or_section: string | null;
   excerpt: string;
@@ -55,13 +83,38 @@ export type Message = {
   content: string;
   content_format: string;
   created_at: string;
-  evidence_status: "supported" | "insufficient" | null;
-  /** False when the search found nothing, so that the reply is a fixed text. */
+  evidence_status: EvidenceStatus | null;
+  /** False for older replies where the search found nothing, so the model was not asked. */
   model_asked: boolean;
   simulated: boolean;
   kind: "ai_unavailable" | "ai_not_configured" | null;
   question_id: string | null;
   sources: Source[];
+  /** For a question: the earlier version that it edits or asks again. */
+  replaces: string | null;
+  /** For a question: a newer version replaced it. It is kept, but no longer used as context. */
+  superseded: boolean;
+} & AnswerFacts;
+
+export type EvidenceStatus =
+  "supported" | "partially_supported" | "insufficient" | "conflicting" | "general_knowledge_only";
+
+/** The structured parts of an AI answer, beside its text. Empty for other messages. */
+export type AnswerFacts = {
+  summary: string;
+  /** General background that is not from company documents, so it never has a source. */
+  general_explanation: string;
+  needs_clarification: boolean;
+  clarifying_question: string | null;
+  recommend_escalation: boolean;
+  escalation_reason: string | null;
+  /** Why a mentor is recommended, one reason each. */
+  escalation_reasons: string[];
+  risk_level: "low" | "medium" | "high" | null;
+  category: string | null;
+  suggested_next_steps: string[];
+  /** The search found no approved document that the asker may read. */
+  no_internal_source: boolean;
 };
 
 export type AskResult = { question: Message; reply: Message };
@@ -83,10 +136,11 @@ export type TicketSummary = {
 export type SharedContext = {
   question: string | null;
   answer:
-    | (Pick<Message, "content" | "evidence_status" | "simulated" | "created_at" | "sources"> & {
-        /** null for tickets from before this was saved. */
-        model_asked: boolean | null;
-      })
+    | (Pick<Message, "content" | "evidence_status" | "simulated" | "created_at" | "sources"> &
+        AnswerFacts & {
+          /** null for tickets from before this was saved. */
+          model_asked: boolean | null;
+        })
     | null;
 };
 
@@ -114,3 +168,50 @@ export type Health = {
 };
 
 export type AITest = { reply: string; provider: string; model: string; duration_ms: number };
+
+export type ComponentStatus = "up" | "down" | "not_configured" | "simulated";
+
+export type EvaluationSummary = {
+  answerable: number;
+  unanswerable: number;
+  found: number;
+  ranked_first: number;
+  stopped_by_search: number;
+  missing_documents: string[];
+  /** Only in runs that also asked the model. */
+  answered_with_correct_source?: number;
+  correctly_refused?: number;
+  no_answer?: number;
+  median_seconds?: number | null;
+};
+
+export type EvaluationRun = {
+  id: string;
+  kind: "search" | "answers";
+  search_model: string;
+  answer_provider: string | null;
+  answer_model: string | null;
+  prompt_version: string | null;
+  min_relevance: number;
+  question_count: number;
+  summary: EvaluationSummary;
+  created_at: string;
+};
+
+export type AIHealth = {
+  model_status: ComponentStatus;
+  provider: string;
+  model: string | null;
+  prompt_version: string;
+  search_status: ComponentStatus;
+  search_model: string;
+  min_relevance: number;
+  documents_in_use: number;
+  latest_evaluation: EvaluationRun | null;
+};
+
+export type IngestionHealth = {
+  worker_status: ComponentStatus;
+  counts: Record<KnowledgeSource["status"], number>;
+  failed: Page<KnowledgeSource>;
+};

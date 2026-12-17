@@ -25,7 +25,12 @@ export function HomeView() {
     <>
       <PageHeader
         title={`Hello, ${user.name.split(" ")[0]}`}
-        description={user.job_title}
+        description={[
+          user.job_title,
+          user.team && `${user.team.name} team, ${user.team.department}`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         action={
           <Button asChild size="lg">
             <Link href="/assistant">

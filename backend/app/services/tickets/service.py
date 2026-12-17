@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.errors import conflict, not_found, permission_denied
 from app.core.permissions import Permission
 from app.models import Conversation, Message, Ticket, TicketMessage, ticket_number_seq, utcnow
+from app.schemas import AnswerFacts
 from app.services import audit
 from app.services.auth import CurrentUser
 from app.services.tickets.state_machine import move
@@ -182,10 +183,14 @@ def _snapshot(db: Session, message: Message) -> dict[str, Any]:
             "evidence_status": message.metadata_json.get("evidence_status"),
             "model_asked": message.metadata_json.get("model") is not None,
             "simulated": message.metadata_json.get("simulated", False),
+            **AnswerFacts.stored(message.metadata_json),
             "created_at": message.created_at.isoformat(),
             "sources": [
                 {
                     "citation_number": source.citation_number,
+                    "source_id": str(source.knowledge_source_id)
+                    if source.knowledge_source_id
+                    else None,
                     "source_title": source.source_title,
                     "page_or_section": source.page_or_section,
                     "excerpt": source.excerpt,

@@ -20,7 +20,7 @@ function csrfToken(): string {
   return cookie?.slice(prefix.length) ?? "";
 }
 
-type Options = { method?: "GET" | "POST"; body?: unknown };
+type Options = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown };
 
 /** Every call to the backend goes through here. */
 export async function api<T>(path: string, { method = "GET", body }: Options = {}): Promise<T> {
@@ -55,6 +55,28 @@ export async function api<T>(path: string, { method = "GET", body }: Options = {
     "UNREACHABLE",
     "The server is not available right now. Please try again in a moment.",
   );
+}
+
+/** Saves a file from the backend, such as a cited document. Errors are thrown as ApiError. */
+export async function download(path: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`);
+  } catch {
+    throw new ApiError(0, "UNREACHABLE", "The server could not be reached. Try again.");
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const { code = "UNREACHABLE", message = "The file could not be opened." } = data?.error ?? {};
+    throw new ApiError(response.status, code, message);
+  }
+  const header = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(header)?.[1];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = encoded ? decodeURIComponent(encoded) : "document";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
 
 export function errorMessage(error: unknown): string {
@@ -99,4 +121,75 @@ export function oldestFirst<T extends { id: string }>({ pages }: { pages: Page<T
 export function nextOffset<T>(last: Page<T>, pages: Page<T>[]): number | undefined {
   const loaded = pages.reduce((count, page) => count + page.items.length, 0);
   return last.items.length > 0 && loaded < last.total ? loaded : undefined;
+}
+
+/**
+ * Sends a request and reads the Server-Sent Events of its response one by one.
+ * Errors before the stream starts are thrown as ApiError, just like `api`.
+ */
+export async function streamEvents(
+  path: string,
+  body: unknown,
+  onEvent: (name: string, data: unknown) => void,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken(),
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "UNREACHABLE",
+      "The server could not be reached. Check your connection and try again.",
+    );
+  }
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => null);
+    const { code = "UNREACHABLE", message = "The server is not available right now." } =
+      data?.error ?? {};
+    throw new ApiError(response.status, code, message, data?.error?.details ?? []);
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value.replace(/\r\n/g, "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const event = parseEvent(block);
+        if (event) onEvent(event.name, event.data);
+      }
+    }
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(0, "UNREACHABLE", "The connection was lost while the answer was written.");
+  }
+}
+
+function parseEvent(block: string): { name: string; data: unknown } | null {
+  let name = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith(":")) continue; // a comment that keeps the connection open
+    if (line.startsWith("event:")) name = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  if (data.length === 0) return null;
+  try {
+    return { name, data: JSON.parse(data.join("\n")) };
+  } catch {
+    return null;
+  }
 }

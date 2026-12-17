@@ -42,6 +42,16 @@ def test_valid_citations_are_numbered_in_order_of_use():
     assert [(c.number, c.chunk.text) for c in result.citations] == [(1, "three"), (2, "one")]
 
 
+def test_nul_characters_from_the_model_are_removed():
+    # Seen with the real model: the answer could not be saved and the question failed.
+    model = Scripted(
+        '{"answer": "Seven days\\u0000 [S1].", "evidence_status": "supported", '
+        '"source_ids": ["S1"]}\x00'
+    )
+    result = answer_question("q", [_chunk()], model)
+    assert result.text == "Seven days [S1]."
+
+
 def test_invented_sources_are_removed():
     model = Scripted(_reply("True [S1]. Invented [S9].", ["S1", "S7"]))
     result = answer_question("q", [_chunk()], model)
@@ -160,10 +170,12 @@ def test_answer_without_real_evidence_is_withheld(reply):
     assert "Confident" not in result.text
 
 
-def test_model_is_not_called_without_evidence():
-    model = Scripted(_reply("x [S1]", ["S1"]))
-    assert answer_question("q", [], model).evidence_status == "insufficient"
-    assert model.calls == 0
+def test_without_documents_the_model_cannot_state_company_facts():
+    model = Scripted(_reply("Our policy is x [S1]", ["S1"]))
+    result = answer_question("q", [], model)
+    assert (result.evidence_status, result.citations) == ("insufficient", [])
+    assert "senior employee" in result.text
+    assert "No approved company document matched" in build_prompt("q", [])
 
 
 def test_wrong_format_is_retried_once_then_reported():

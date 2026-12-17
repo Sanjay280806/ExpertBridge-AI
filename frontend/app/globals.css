@@ -145,4 +145,20 @@
   .prose-text :is(th, td) {
     @apply border px-2 py-1 text-left;
   }
+  /* Code colours, from the classes of highlight.js. Contrast stays readable on the code background. */
+  .prose-text :is(.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-literal) {
+    @apply text-ai;
+  }
+  .prose-text :is(.hljs-string, .hljs-attr, .hljs-symbol, .hljs-template-variable) {
+    @apply text-success;
+  }
+  .prose-text :is(.hljs-number, .hljs-variable, .hljs-params, .hljs-type) {
+    @apply text-person;
+  }
+  .prose-text :is(.hljs-comment, .hljs-quote, .hljs-meta) {
+    @apply text-muted-foreground italic;
+  }
+  .prose-text :is(.hljs-title, .hljs-section, .hljs-function) {
+    @apply font-semibold;
+  }
 }

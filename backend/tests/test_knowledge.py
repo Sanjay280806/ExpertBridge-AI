@@ -7,7 +7,7 @@ from app.models import AuditLog, KnowledgeChunk, KnowledgeSource
 from app.services import registry
 from app.services.ingestion.service import ingest_source
 from app.services.rag.embeddings import EmbeddingError
-from app.services.rag.retrieval import retrieve
+from app.services.rag.retrieval import ANYONE, retrieve
 from app.workers import queue
 from tests.conftest import GIT_GUIDE, MemoryVectorStore
 
@@ -48,7 +48,7 @@ def test_title_defaults_to_the_file_name(sign_in):
 @pytest.mark.parametrize(
     ("name", "content", "status", "code"),
     [
-        ("report.pdf", b"%PDF-1.7", 415, "UNSUPPORTED_FILE_TYPE"),
+        ("report.csv", b"a,b", 415, "UNSUPPORTED_FILE_TYPE"),
         ("no-extension", b"hello", 415, "UNSUPPORTED_FILE_TYPE"),
         ("renamed.md", b"%PDF-1.7 something", 415, "FILE_CONTENT_MISMATCH"),
         ("renamed.txt", b"PK\x03\x04zip", 415, "FILE_CONTENT_MISMATCH"),
@@ -125,10 +125,10 @@ def test_processing_twice_does_not_duplicate_passages(add_document, adapters, db
 
 def test_only_approved_documents_are_retrieved(add_document, sign_in, db):
     source = add_document(approve=False)
-    assert retrieve(db, QUESTION) == []
+    assert retrieve(db, QUESTION, viewer=ANYONE) == []
     sign_in("admin").post(f"{URL}/{source['id']}/approve")
     db.rollback()
-    found = retrieve(db, QUESTION)
+    found = retrieve(db, QUESTION, viewer=ANYONE)
     assert found[0].title == "git-guide"
     assert found[0].location == "Undoing a commit"
 
@@ -156,10 +156,12 @@ def test_vector_store_is_not_trusted_about_access(add_document, db, change):
     store.records = registry.vector_store().records
     with registry.override(vector_store=store):
         assert [
-            c.source_id for c in retrieve(db, QUESTION) if str(c.source_id) == source["id"]
+            c.source_id
+            for c in retrieve(db, QUESTION, viewer=ANYONE)
+            if str(c.source_id) == source["id"]
         ] == []
 
 
 def test_unrelated_question_finds_nothing(add_document, db):
     add_document()
-    assert retrieve(db, "When does the cafeteria open?") == []
+    assert retrieve(db, "When does the cafeteria open?", viewer=ANYONE) == []

@@ -46,7 +46,7 @@ Code that talks to an outside system is behind a small interface, so it can be r
 
 | Interface | Now | Planned |
 |---|---|---|
-| `LLMProvider` | `local` (any OpenAI-compatible server), `fake` for tests | Gemini (slice 2.5) |
+| `LLMProvider` | `local` (any OpenAI-compatible server), `gemini` (Google Gemini API), `fake` for tests | |
 | `EmbeddingProvider` | sentence-transformers, on the processor | A multilingual model |
 | `VectorStore` | ChromaDB | Another store, if needed |
 | `FileStorage` | Private local folder | S3-compatible storage |
@@ -59,13 +59,20 @@ Code that talks to an outside system is behind a small interface, so it can be r
 
 ## How a question is answered
 
-1. The question is saved first, so it is never lost.
-2. The question is turned into a vector, and ChromaDB returns the most similar passages. The search is limited to documents that PostgreSQL says are indexed and approved.
-3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the reply is "insufficient evidence" and the model is not called. This reply is a fixed text, and the page says so. The log shows the best score that was found.
+1. The question is saved first, so it is never lost. The earlier part of the same conversation is made small (`services/ai/history.py`): the latest messages nearly as they are, older ones as one line from the summary each answer already has, without another model call. Fixed rules (`services/ai/safety.py`) then look for high-risk topics, a request for a mentor, and the question's category.
+2. The question is turned into a vector, and ChromaDB returns the most similar passages. For a follow-up, the previous question and the new one are also searched together, and the best passages of both searches are kept (`retrieve_follow_up`). The search is limited to documents that PostgreSQL says are indexed and approved.
+3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the model is still asked, but with no documents: it may only give general knowledge or say that it cannot answer. The page then shows "No relevant internal source found".
 4. PostgreSQL is asked again whether each passage may be used. ChromaDB is never trusted for this.
-5. The model gets a versioned prompt, the passages (marked as data, not as instructions) and the question. It must reply in a fixed JSON format.
-6. The backend checks the reply. Sources that were not supplied are removed. An answer without a valid source is replaced by "insufficient evidence".
-7. The answer is saved with its provider, model, prompt version and sources.
+5. The model gets a versioned prompt (`assistant_v5`, covering every rule in spec §13.1), the passages (marked as data, not as instructions) and the question. It must reply with the §13.2 fields in a fixed JSON format: answer, summary, general explanation, evidence status, source IDs, clarifying question, escalation recommendation, risk level and next steps. Titles, sections and excerpts are never taken from the model.
+6. The backend checks the reply (`check_answer` in `services/ai/answering.py`):
+   - Sources that were not supplied are removed.
+   - "Supported", "partially supported" and "conflicting" need at least one valid source, otherwise the reply becomes the fixed "insufficient evidence" text and nothing else the model wrote is kept.
+   - "Conflicting" needs sources from two different documents, otherwise it becomes "partially supported".
+   - General explanation, summary and next steps never carry a source mark. A "general knowledge only" answer has no company sources.
+   - A reply in the wrong format is asked for once more; after that the page says that the AI could not answer, and only the length of the reply is logged.
+7. The rules and the model's own signals are combined into a mentor recommendation with reasons and a risk level (spec §13.3). The model can raise the risk and add reasons, never lower or remove them. For a high-risk question, the model also gets a program note, after the question in a tag that no document or question can imitate, asking for safe, general guidance only. A clarifying question or next step that asks for a secret is removed. Nothing here changes permissions or tickets; it only recommends.
+8. On the streaming endpoint, the reply is read from the model while it is written. The prompt asks for the evidence status first and the answer text second, so `answer_preview` can read the text out of the unfinished JSON and send it to the page as `delta` events. Nothing is sent before the status is known, and nothing for "insufficient". Reasoning text is dropped by the providers (`reasoning_content`, `<think>` blocks and Gemini thought parts). The preview carries no sources: they are sent only in the final event, after step 6. If the streamed reply cannot be read, a `restart` event is sent and the answer is asked for again without streaming. The work runs in a thread with its own database session, so the request does not hold one while the model writes.
+9. The answer is saved with its provider, model, prompt version, the retrieved passages, its sources, the §13.2 fields, the reasons for a mentor and the category. A ticket copies the same fields.
 
 If the model is unreachable, a message explains this and the question stays saved. The junior can still send it to a mentor.
 
@@ -89,8 +96,10 @@ Claiming locks the ticket row, so two mentors cannot claim the same ticket. In P
 - **Requests from other websites:** every change needs a token that only our own pages can read. Signing in also checks the origin address.
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
 - **Administrators** cannot open other people's conversations or tickets.
+- **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. If Redis is down, each backend process counts in its own memory instead.
 - **Size of requests:** the backend refuses a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. Up to 25 MB, which is the most that the website passes on, it first reads the rest and throws it away, so that the website can show the reason.
+- **Uploaded files:** the file name never decides the type. Text must be UTF-8 without binary content, a PDF must have a PDF header, and a Word file must be a ZIP archive with a Word document inside, unpacking to at most 200 MB. PDF and Word files are opened once during the upload (PyMuPDF and python-docx), so that a damaged, protected or empty file is refused at once; the worker reads them again in the background. Each person may upload 10 files a minute (`RATE_LIMIT_UPLOAD_PER_MINUTE`).
 - **Demo accounts:** their password is public, so they cannot sign in when `APP_ENV=production`.
 - **Text from people, documents and the AI:** HTML in it is shown as plain text and never runs. Text typed by people is shown as typed, except code blocks, lists, quotes, links and tables.
 - **Uploads:** type, size and content are checked. Files are stored under random names outside the website.
