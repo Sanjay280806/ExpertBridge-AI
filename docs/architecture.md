@@ -60,7 +60,7 @@ Code that talks to an outside system is behind a small interface, so it can be r
 ## How a question is answered
 
 1. The question is saved first, so it is never lost. The earlier part of the same conversation is made small (`services/ai/history.py`): the latest messages nearly as they are, older ones as one line from the summary each answer already has, without another model call. Fixed rules (`services/ai/safety.py`) then look for high-risk topics, a request for a mentor, and the question's category.
-2. The question is turned into a vector, and ChromaDB returns the most similar passages. For a follow-up, the previous question and the new one are also searched together, and the best passages of both searches are kept (`retrieve_follow_up`). The search is limited to documents that PostgreSQL says are indexed and approved.
+2. The question is turned into a vector, and ChromaDB returns the most similar passages. Exact terms in the question, such as error codes, commands, options and file names (`services/rag/keywords.py`), are also looked up with PostgreSQL full-text search, in the section names and text of the same permitted passages. Error codes are often section headings, so both are searched. The two lists are combined by reciprocal rank fusion: a passage high in either list comes first. A passage found only by its exact term counts as relevant enough. Questions without such terms are searched exactly as before. For a follow-up, the previous question and the new one are also searched together, and the best passages of both searches are kept (`retrieve_follow_up`). The search is limited to documents that PostgreSQL says are indexed and approved.
 3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the model is still asked, but with no documents: it may only give general knowledge or say that it cannot answer. The page then shows "No relevant internal source found".
 4. PostgreSQL is asked again whether each passage may be used. ChromaDB is never trusted for this.
 5. The model gets a versioned prompt (`assistant_v5`, covering every rule in spec §13.1), the passages (marked as data, not as instructions) and the question. It must reply with the §13.2 fields in a fixed JSON format: answer, summary, general explanation, evidence status, source IDs, clarifying question, escalation recommendation, risk level and next steps. Titles, sections and excerpts are never taken from the model.
@@ -90,33 +90,41 @@ open → assigned → in progress → resolved
 
 Claiming locks the ticket row, so two mentors cannot claim the same ticket. In Phase 1 a claim also accepts the ticket, so it goes to "assigned" and then straight to "in progress". Both steps are in the audit records.
 
+## Rating and reporting answers
+
+The person who asked can rate an AI answer as helpful or not helpful, and report it as inaccurate, unsafe or outdated (`services/feedback.py`). Both are saved in their own tables (`message_feedback`, `answer_reports`), never in the answer. A report copies that one question and answer, with the same function that tickets use (`shared_pair`). Reviewers read only that copy, on their home page, without the reporter's name (decision D15). Administrators do not see reports (D17).
+
+A "not helpful" rating or a report counts as an unanswered question for the mentor recommendation after repeated attempts, and the next prompt says that the user found that answer unhelpful. On the page, either one adds a mentor recommendation to the answer, and "not helpful" opens the form to ask a senior employee at once.
+
 ## Security
 
-- **Sign-in:** passwords are hashed with Argon2id. The login cookie cannot be read by scripts, and the session is checked in the database on every request, so signing out ends access at once.
+- **Sign-in:** passwords are hashed with Argon2id. The login cookie cannot be read by scripts, and the session is checked in the database on every request, so signing out ends access at once. The login cookie is short-lived; while the user is active, the page renews it with a rotating refresh token (`POST /auth/refresh`). Only a keyed hash of the refresh token is stored. A replaced refresh token that is used again after 60 seconds ends the session and is audited (`auth.refresh_reused`).
 - **Requests from other websites:** every change needs a token that only our own pages can read. Signing in also checks the origin address.
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
-- **Administrators** cannot open other people's conversations or tickets.
+- **Administrators** cannot open other people's conversations or tickets, or reported answers.
 - **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too.
-- **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. If Redis is down, each backend process counts in its own memory instead.
+- **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. Each person may ask `RATE_LIMIT_CHAT_PER_MINUTE` questions a minute, of at most `MAX_QUESTION_CHARS` characters; a refused question is not saved, and the page keeps the text. If Redis is down, each backend process counts in its own memory instead.
 - **Size of requests:** the backend refuses a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. Up to 25 MB, which is the most that the website passes on, it first reads the rest and throws it away, so that the website can show the reason.
 - **Uploaded files:** the file name never decides the type. Text must be UTF-8 without binary content, a PDF must have a PDF header, and a Word file must be a ZIP archive with a Word document inside, unpacking to at most 200 MB. PDF and Word files are opened once during the upload (PyMuPDF and python-docx), so that a damaged, protected or empty file is refused at once; the worker reads them again in the background. Each person may upload 10 files a minute (`RATE_LIMIT_UPLOAD_PER_MINUTE`).
 - **Demo accounts:** their password is public, so they cannot sign in when `APP_ENV=production`.
 - **Text from people, documents and the AI:** HTML in it is shown as plain text and never runs. Text typed by people is shown as typed, except code blocks, lists, quotes, links and tables.
 - **Uploads:** type, size and content are checked. Files are stored under random names outside the website.
 - **Logs:** they hold IDs, sizes and durations. They never hold passwords, questions, answers or document text. Database errors are logged without the values.
-- **Audit records:** sign-ins, uploads, approvals and ticket changes are recorded, also without any text.
+- **Audit records:** sign-ins, uploads, approvals, ticket changes and reported answers are recorded, also without any text.
 
 ## When something is down
 
 | Part | What happens |
 |---|---|
-| AI model | Questions are saved, with an explanation. Tickets work |
+| AI model | Questions are saved, with an explanation and the button to ask a senior employee. Connecting is tried three times within a few seconds; then, for `AI_OUTAGE_PAUSE_SECONDS`, further questions get the explanation at once instead of waiting. A slow or wrong answer does not start this pause. No answer is ever made up. Tickets work |
 | ChromaDB | No AI answers, and new documents fail with a clear reason. A search is given up after 15 seconds. Tickets work |
 | Redis | New documents are marked as failed, with a request to upload them again. Everything else works |
 | Worker | New documents wait. When the worker starts again, it continues with unfinished documents. Everything else works |
 | PostgreSQL | The site shows an error message and recovers by itself |
 
 **Waiting times.** One call to the model may take `LLM_TIMEOUT_SECONDS` (at most 140). The model is asked a second time when its first reply has the wrong format, and the website ends every request after 300 seconds. At most 20 model calls run at once in one backend process, so that signing in and tickets keep working while many people wait for the AI.
+
+**On the page.** A question that could not be sent (too long, too many questions, no connection, session ended) stays on the page with the reason, a **Send again** button and **Ask a senior employee**, which starts a ticket from the typed text. An expired login cookie is renewed without the user noticing, and the request is repeated once.
 
 ## Local setup and production
 

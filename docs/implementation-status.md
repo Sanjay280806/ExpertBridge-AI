@@ -5,7 +5,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | Phase | Status |
 |---|---|
 | 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
-| 2. Trustworthy AI help | In progress. Slices 2.1 to 2.8 are built and tested |
+| 2. Trustworthy AI help | In progress. Slices 2.1 to 2.11 are built and tested |
 | 3. Full mentor collaboration | Not started |
 | 4. Reusable knowledge | Not started |
 | 5. Learning, profiles and mentor discovery | Not started |
@@ -18,10 +18,13 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 - **Documents:** upload of PDF, Word, text and Markdown files, processing in the background, and approval. Sources name the PDF page or the Word heading. Disguised, oversized, duplicate, damaged and password-protected files are refused with a clear message, and a failed document can be processed again. Each document has a details page with its category, description, expiry date and version history, and can be rejected, replaced by a new version, or archived. The AI stops using archived, expired, rejected and replaced documents from the next question.
 - **Team access:** documents can be shared with everyone, selected teams, or a restricted group of teams and roles. Others get no answers from them and see no sign of them. A cited document can be opened by those it is shared with. Two demo teams (Payments and Mobile apps) show this. Teams cannot yet be managed in the app (Phase 6), and sharing with single people is possible in the database but not on the page. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
 - **AI assistant:** answers from approved documents with their sources. Each answer is labelled supported, partly supported, sources disagree, general knowledge only, or not enough evidence, and the page says when no relevant internal source was found. General explanation is shown apart from company facts. The AI can ask a clarifying question and suggest next steps. Invented sources never reach the user. Follow-up questions such as "How do I undo that?" work, and after three questions in a row without a clear answer a mentor is recommended. Conversations are saved and private, and can be renamed, archived, restored and searched. The latest question can be edited or asked again; the earlier version is kept. Answers appear while they are written, marked "Not checked yet"; the sources become clickable when the checked answer arrives. Code in answers is highlighted and has a copy button, and a whole answer can be copied with its sources.
+- **Rating and reporting:** answers can be rated helpful or not helpful, with an optional reason, and reported as inaccurate, unsafe or outdated. "Not helpful" opens the form to ask a senior employee; a report offers it. Reviewers see reported answers on their home page, with only the question and answer. Not-helpful and reported answers count towards the mentor recommendation after repeated attempts.
 - **Risky questions:** fixed rules mark questions about production data, secrets, security incidents, deleting shared work and rule exceptions as high risk. The AI then gives only safe, general guidance, and the page recommends a mentor with the reasons and a button. A ticket from a high-risk answer starts with high priority. Instructions hidden in documents have no effect, which the evaluation checks.
 - **AI providers:** the team's own model server, or Google Gemini (`LLM_PROVIDER=gemini`). Reasoning effort can be set; reasoning text is never shown or stored.
 - **Tickets:** send a question to a senior employee, see the status, and reply.
 - **Mentors:** queue, claim, reply and resolve. Two mentors cannot claim the same ticket.
+- **Exact terms:** error codes, commands and file names in a question are also found word for word with PostgreSQL full-text search, combined with the vector search. The source panel marks the words of the question in each passage.
+- **When something fails:** active users stay signed in: the 30-minute login cookie is renewed with a rotating refresh token. Questions have a length limit and a per-person limit per minute, both with clear messages. A question that could not be sent stays on the page with **Send again** and **Ask a senior employee**. When the AI model server is down, questions are still saved with an explanation, and for a short time further questions get it at once instead of waiting.
 - **System status:** shows which part is down. Without an AI model, everything except AI answers keeps working.
 - **AI health (slice 2.1):** an admin page with the AI model, search and document worker, failed documents, and the latest evaluation. The evaluation command saves each run, and can write a sheet for rating answers by hand.
 
@@ -30,9 +33,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | Now | Completed in slice |
 |---|---|
 | Scanned PDFs without selectable text cannot be read | Not planned yet |
-| AI answers cannot be rated or reported | 2.9 |
-| The number of questions per minute is not limited | 2.10 |
-| Sessions end after 8 hours, also during work | 2.10 |
+| Reported answers can be read by reviewers, but not yet reviewed or closed | 4.7 |
 | Short ticket form, with four ticket statuses | 3.1, 3.2 |
 | No files on tickets | 3.3 |
 | Every mentor sees every open ticket | 3.4 |

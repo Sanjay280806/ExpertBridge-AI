@@ -22,6 +22,34 @@ function csrfToken(): string {
 
 type Options = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown };
 
+let renewing: Promise<boolean> | null = null;
+
+/**
+ * Asks for a new login cookie with the refresh cookie, so that active users stay signed in.
+ * Several requests that fail at the same moment share one renewal.
+ */
+export function renewSession(): Promise<boolean> {
+  renewing ??= fetch("/api/v1/auth/refresh", {
+    method: "POST",
+    headers: { Accept: "application/json", "X-CSRF-Token": csrfToken() },
+  })
+    .then((response) => response.ok)
+    .catch(() => false)
+    .finally(() => {
+      // Only requests that failed while it ran share it. A later failure renews again.
+      renewing = null;
+    });
+  return renewing;
+}
+
+/** Sends a request. When the login cookie has run out, it is renewed and the request repeated. */
+async function send(path: string, init: () => RequestInit): Promise<Response> {
+  const response = await fetch(`/api/v1${path}`, init());
+  if (response.status !== 401 || path.startsWith("/auth/")) return response;
+  if (!(await renewSession())) return response;
+  return fetch(`/api/v1${path}`, init());
+}
+
 /** Every call to the backend goes through here. */
 export async function api<T>(path: string, { method = "GET", body }: Options = {}): Promise<T> {
   const headers = new Headers({ Accept: "application/json" });
@@ -33,7 +61,11 @@ export async function api<T>(path: string, { method = "GET", body }: Options = {
 
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, { method, headers, body: body as BodyInit });
+    response = await send(path, () => {
+      // Read again, in case the cookie changed while renewing the session.
+      if (method !== "GET") headers.set("X-CSRF-Token", csrfToken());
+      return { method, headers, body: body as BodyInit };
+    });
   } catch {
     throw new ApiError(
       0,
@@ -61,7 +93,7 @@ export async function api<T>(path: string, { method = "GET", body }: Options = {
 export async function download(path: string): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`);
+    response = await send(path, () => ({}));
   } catch {
     throw new ApiError(0, "UNREACHABLE", "The server could not be reached. Try again.");
   }
@@ -134,7 +166,7 @@ export async function streamEvents(
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    response = await send(path, () => ({
       method: "POST",
       headers: {
         Accept: "text/event-stream",
@@ -142,7 +174,7 @@ export async function streamEvents(
         "X-CSRF-Token": csrfToken(),
       },
       body: JSON.stringify(body),
-    });
+    }));
   } catch {
     throw new ApiError(
       0,

@@ -27,6 +27,8 @@ class Permission(StrEnum):
     WORK_TICKETS = "tickets.work"
     MANAGE_KNOWLEDGE = "knowledge.manage"
     VIEW_SYSTEM = "system.view"
+    # Reported AI answers: only the reported question and answer, never the conversation (D15).
+    REVIEW_ANSWERS = "answers.review"
 
 
 _EVERYONE = {Permission.USE_ASSISTANT, Permission.CREATE_TICKET}
@@ -34,7 +36,7 @@ _EVERYONE = {Permission.USE_ASSISTANT, Permission.CREATE_TICKET}
 ROLE_PERMISSIONS: dict[str, set[Permission]] = {
     RoleName.JUNIOR: _EVERYONE,
     RoleName.MENTOR: _EVERYONE | {Permission.WORK_TICKETS},
-    RoleName.REVIEWER: _EVERYONE | {Permission.MANAGE_KNOWLEDGE},
+    RoleName.REVIEWER: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.REVIEW_ANSWERS},
     # Administrators cannot open tickets or conversations that are not their own (decision D17).
     RoleName.ADMIN: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.VIEW_SYSTEM},
 }

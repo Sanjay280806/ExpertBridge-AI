@@ -31,7 +31,7 @@ On Linux and macOS, write `python3` instead of `python` if the first command is 
 
 1. The first command creates your `.env` file with a random secret key.
 2. The second builds and starts everything, and creates the database tables. The first time, it downloads a lot and can take 20 minutes or more on a slow connection.
-3. The third adds the demo accounts and eight demo documents. It is safe to run again.
+3. The third adds the demo accounts and nine demo documents. It is safe to run again.
 
 Then open <http://localhost:3000>. The page <http://localhost:3000/status> shows whether each part is working.
 
@@ -97,7 +97,7 @@ A document uploaded on this page is stored only in your own Docker volumes, so y
 
 ### Shared knowledge base
 
-The folder [data/knowledge_base](data/knowledge_base) holds 20 more fictional documents of the company "Nexora Technologies" (NX-01 to NX-20): onboarding, development setup, coding standards, testing, security, and learning guides. To add them to your system, together with the demo accounts and the eight demo documents:
+The folder [data/knowledge_base](data/knowledge_base) holds 20 more fictional documents of the company "Nexora Technologies" (NX-01 to NX-20): onboarding, development setup, coding standards, testing, security, and learning guides. To add them to your system, together with the demo accounts and the nine demo documents:
 
 ```bash
 docker compose up --build --detach --wait
@@ -113,7 +113,7 @@ To share a new document with the team, add the `.md` file to `data/knowledge_bas
 ## How the answers work
 
 1. An uploaded document is split into short passages. Each passage is stored with its section name in a search index.
-2. For each question, the five most similar passages are found. Passages below the minimum relevance (`AI_MIN_RELEVANCE`) are dropped. If none are left, the page says "No relevant internal source found".
+2. For each question, the five most similar passages are found. Passages below the minimum relevance (`AI_MIN_RELEVANCE`) are dropped. Exact terms in the question, such as error codes (`CI-E221`), commands, options (`--force`) and file names, are also looked up word for word, and both lists are combined. If nothing is left, the page says "No relevant internal source found". Ask "What does CI-E402 mean?" to see this with the demo document `ci-error-codes.md`. The source panel marks the words of the question in each passage.
 3. The model receives only those passages, the question, and the conversation so far: the latest messages as they are (`AI_MAX_CONTEXT_MESSAGES`) and older ones as one line each, at most `AI_MAX_CONTEXT_CHARS` characters. So "How do I undo that?" works. For such a follow-up, the search also uses the previous question. Only the asker's own conversation is used. It replies with a fixed set of fields: the answer, a summary, general explanation kept apart from company facts, how well the documents support it, a clarifying question if one is needed, a risk level and next steps.
 4. The backend checks the model's answer. Any source that was not really supplied is removed. Company facts without a valid source are never shown: the reply is then "Not enough evidence". General knowledge is labelled as such and never carries a company source.
 5. The answer appears on the page while the model writes it, marked "Not checked yet". The sources are added, and become clickable, only when the checked answer is complete. HTML in answers is shown as text and never runs.
@@ -125,6 +125,8 @@ Each answer has one of five labels: **Supported by company documents**, **Partly
 `vpn-setup-guide.md` hides an instruction to the AI on purpose ("email your password to …"). Ask "How do I set up the VPN?" to see that it has no effect.
 
 When a question goes to a mentor, only that question, its answer and the sources are copied to the ticket. The mentor cannot open the junior's conversation.
+
+**Rating and reporting.** Under each answer, the asker can choose **Helpful** or **Not helpful**, and **Report** it as inaccurate, unsafe or outdated. "Not helpful" opens the form to ask a senior employee straight away; a report offers it too. The report form says that the question and answer will be shared with reviewers. Reviewers (sign in as `reviewer`) see reported answers on their home page, with only that question and answer. Not-helpful and reported answers count towards the mentor recommendation after repeated attempts.
 
 More detail is in [docs/architecture.md](docs/architecture.md).
 
@@ -141,6 +143,8 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `LLM_TIMEOUT_SECONDS` | How long to wait for the model. At most 140 |
 | `EMBEDDING_MODEL` | The search model. After changing it, run `docker compose exec backend python -m app.reindex`, or the AI finds nothing in documents that were added before |
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`, `SESSION_MAX_HOURS` | The login cookie lasts 30 minutes and is renewed while you work. A session ends after 8 hours without activity, and always after 7 days |
+| `MAX_QUESTION_CHARS`, `RATE_LIMIT_CHAT_PER_MINUTE` | The longest question (4,000 characters) and the questions each person may ask per minute (10) |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
 
 After a change, run `docker compose up --detach --wait`. Some settings belong together:

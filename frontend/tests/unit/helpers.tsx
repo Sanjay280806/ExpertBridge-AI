@@ -111,7 +111,9 @@ export const sse = (...events: [string, unknown][]) => new Sse(events);
 type Call = { method: string; path: string; body: unknown; headers: Headers };
 
 /** Answers API calls from a list such as { "GET /tickets/1": ticket }. Returns the calls made. */
-export function mockApi(routes: Record<string, unknown | ((call: Call) => Reply)>): Call[] {
+export function mockApi(
+  routes: Record<string, unknown | ((call: Call) => Reply | Promise<Reply>)>,
+): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const call: Call = {
@@ -124,7 +126,9 @@ export function mockApi(routes: Record<string, unknown | ((call: Call) => Reply)
     const route = routes[`${call.method} ${call.path.split("?")[0]}`];
     if (route === undefined) throw new Error(`No test answer for ${call.method} ${call.path}`);
     const { status = 200, body } =
-      typeof route === "function" ? (route as (call: Call) => Reply)(call) : { body: route };
+      typeof route === "function"
+        ? await (route as (call: Call) => Reply | Promise<Reply>)(call)
+        : { body: route };
     const value = await body;
     if (value instanceof ReadableStream) {
       return new Response(value, { status, headers: { "Content-Type": "text/event-stream" } });

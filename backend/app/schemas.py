@@ -203,7 +203,8 @@ class ConversationUpdate(BaseModel):
 
 
 class AskIn(BaseModel):
-    content: _text(4000)
+    # The real limit is MAX_QUESTION_CHARS, checked with a clear message when the question is sent.
+    content: _text(20000)
     # The latest question, when this one edits it or asks it again. The earlier version is kept.
     replaces: uuid.UUID | None = None
 
@@ -249,6 +250,29 @@ class AnswerFacts(BaseModel):
         return found
 
 
+class FeedbackIn(BaseModel):
+    rating: Literal["helpful", "not_helpful"]
+    reason: _text(1000) | None = None
+
+
+class FeedbackOut(Schema):
+    rating: Literal["helpful", "not_helpful"]
+    reason: str | None
+
+
+class ReportIn(BaseModel):
+    reason: Literal["inaccurate", "unsafe", "outdated"]
+    details: _text(2000) | None = None
+
+
+class OwnReportOut(Schema):
+    """The asker's own report, shown under the answer."""
+
+    reason: Literal["inaccurate", "unsafe", "outdated"]
+    details: str | None
+    created_at: datetime
+
+
 class MessageOut(AnswerFacts):
     id: uuid.UUID
     sender_type: str
@@ -264,9 +288,12 @@ class MessageOut(AnswerFacts):
     # For questions: the version this one replaced, and whether a newer version replaced it.
     replaces: uuid.UUID | None = None
     superseded: bool = False
+    # For AI answers: the asker's own rating and report. Only the asker sees them.
+    feedback: FeedbackOut | None = None
+    report: OwnReportOut | None = None
 
     @classmethod
-    def of(cls, message: Message) -> "MessageOut":
+    def of(cls, message: Message, feedback: Any = None, report: Any = None) -> "MessageOut":
         facts = message.metadata_json
         return cls(
             id=message.id,
@@ -283,6 +310,8 @@ class MessageOut(AnswerFacts):
             sources=[SourceOut.model_validate(source) for source in message.sources],
             replaces=facts.get("replaces"),
             superseded=bool(facts.get("superseded_by")),
+            feedback=FeedbackOut.model_validate(feedback) if feedback else None,
+            report=OwnReportOut.model_validate(report) if report else None,
             **AnswerFacts.stored(facts),
         )
 
@@ -321,6 +350,19 @@ class SharedAnswer(AnswerFacts):
 
 
 class SharedContext(BaseModel):
+    question: str | None
+    answer: SharedAnswer | None
+
+
+class ReportOut(BaseModel):
+    """A reported answer as reviewers see it: the copied question and answer, and nothing about the
+    rest of the conversation or who reported it (D15)."""
+
+    id: uuid.UUID
+    reason: Literal["inaccurate", "unsafe", "outdated"]
+    details: str | None
+    status: Literal["open", "closed"]
+    created_at: datetime
     question: str | None
     answer: SharedAnswer | None
 
@@ -397,6 +439,8 @@ class DashboardOut(BaseModel):
 
 class AIStatusOut(BaseModel):
     mode: Literal["live", "simulated", "not_configured"]
+    # The longest question the assistant accepts, so the page can say so before sending.
+    max_question_chars: int = 4000
 
 
 class HealthOut(BaseModel):

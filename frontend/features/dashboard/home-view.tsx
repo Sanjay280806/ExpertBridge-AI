@@ -9,6 +9,8 @@ import { EmptyState, ErrorState, LoadingRows, PageHeader } from "@/components/st
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/features/auth/session";
 import { TicketRows } from "@/features/tickets/ticket-list";
+
+import { ReportedAnswers } from "./reported-answers";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { Conversation, Dashboard } from "@/types/api";
@@ -47,6 +49,7 @@ export function HomeView() {
         <div className="space-y-10">
           {dashboard.data.mentor && <MentorPart mentor={dashboard.data.mentor} />}
           {dashboard.data.knowledge && <KnowledgePart knowledge={dashboard.data.knowledge} />}
+          {user.permissions.includes("answers.review") && <ReportedAnswers />}
           <EmployeePart employee={dashboard.data.employee} />
         </div>
       )}

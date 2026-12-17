@@ -2,36 +2,91 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import Db, SignedIn, check_origin
 from app.core.config import get_settings
-from app.core.security import CSRF_COOKIE, SESSION_COOKIE, create_session_token, csrf_token
+from app.core.errors import AppError
+from app.core.security import (
+    CSRF_COOKIE,
+    CSRF_HEADER,
+    REFRESH_COOKIE,
+    REFRESH_PATH,
+    SESSION_COOKIE,
+    create_session_token,
+    csrf_matches,
+    csrf_token,
+    read_refresh_token,
+    refresh_token,
+)
 from app.schemas import LoginIn, Me
 from app.services import auth
 
 router = APIRouter(tags=["auth"])
 
 
+def _set_cookies(response: Response, tokens: auth.Tokens) -> None:
+    settings = get_settings()
+    session = tokens.session
+    # The cookies live as long as the session may. The login token inside expires sooner and is
+    # renewed through the refresh endpoint while the user is active.
+    options = {
+        "max_age": settings.refresh_token_expire_minutes * 60,
+        "samesite": "lax",
+        "secure": settings.is_production,
+    }
+    token = create_session_token(session.id, tokens.access_expires_at)
+    response.set_cookie(SESSION_COOKIE, token, httponly=True, path="/", **options)
+    # Readable by our own pages, which send it back in a header. Other sites cannot read it.
+    response.set_cookie(CSRF_COOKIE, csrf_token(session.id), httponly=False, path="/", **options)
+    if tokens.refresh_secret is not None:
+        response.set_cookie(
+            REFRESH_COOKIE,
+            refresh_token(session.id, tokens.refresh_secret),
+            httponly=True,
+            path=REFRESH_PATH,
+            **options,
+        )
+
+
+def _clear_cookies(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(CSRF_COOKIE, path="/")
+    response.delete_cookie(REFRESH_COOKIE, path=REFRESH_PATH)
+
+
 @router.post("/auth/login", dependencies=[Depends(check_origin)])
 def login(body: LoginIn, request: Request, response: Response, db: Db) -> Me:
     client = request.client.host if request.client else "unknown"
-    session = auth.login(db, body.email, body.password, client)
-    settings = get_settings()
-    options = {
-        "max_age": settings.access_token_expire_minutes * 60,
-        "samesite": "lax",
-        "secure": settings.is_production,
-        "path": "/",
-    }
-    token = create_session_token(session.id, session.expires_at)
-    response.set_cookie(SESSION_COOKIE, token, httponly=True, **options)
-    # Readable by our own pages, which send it back in a header. Other sites cannot read it.
-    response.set_cookie(CSRF_COOKIE, csrf_token(session.id), httponly=False, **options)
-    return Me.of(auth.load_session(db, session.id))
+    tokens = auth.login(db, body.email, body.password, client)
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))
+
+
+@router.post("/auth/refresh", dependencies=[Depends(check_origin)])
+def refresh(request: Request, response: Response, db: Db) -> Me:
+    """Renew the login cookie of an active user, and replace the refresh token.
+
+    Needs the security token in a header too, so another website cannot make the browser do it.
+    """
+    token = request.cookies.get(REFRESH_COOKIE)
+    parsed = read_refresh_token(token) if token else None
+    if parsed and not csrf_matches(parsed[0], request.headers.get(CSRF_HEADER)):
+        raise AppError(
+            403, "CSRF_FAILED", "This request could not be verified. Refresh the page and retry."
+        )
+    try:
+        tokens = auth.refresh(db, token)
+    except AppError as error:
+        error.headers = {
+            **(error.headers or {}),
+            "Set-Cookie": f"{REFRESH_COOKIE}=; Max-Age=0; Path={REFRESH_PATH}",
+        }
+        raise
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))
 
 
 @router.post("/auth/logout", status_code=204)
 def logout(response: Response, db: Db, current: SignedIn) -> None:
     auth.logout(db, current)
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    response.delete_cookie(CSRF_COOKIE, path="/")
+    _clear_cookies(response)
 
 
 @router.get("/users/me")

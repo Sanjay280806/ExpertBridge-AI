@@ -28,7 +28,13 @@ class Settings(BaseSettings):
     redis_url: str
     secret_key: SecretStr
 
+    # The login cookie lives this long. While the user is active, it is renewed with the refresh
+    # token, so work is not interrupted.
     access_token_expire_minutes: int = Field(default=30, ge=1)
+    # A session ends after this long without any activity ...
+    refresh_token_expire_minutes: int = Field(default=480, ge=5)
+    # ... and always after this long, even with activity.
+    session_max_hours: int = Field(default=168, ge=1)
 
     llm_provider: Literal["local", "gemini", "fake"] = "local"
     local_llm_base_url: str = ""
@@ -64,6 +70,12 @@ class Settings(BaseSettings):
     ai_chunk_size: int = Field(default=800, ge=200)
     ai_chunk_overlap: int = Field(default=120, ge=0)
 
+    # After the model server could not be reached, questions in the next seconds get the
+    # "not available" message at once instead of waiting. 0 turns this off.
+    ai_outage_pause_seconds: int = Field(default=30, ge=0, le=600)
+    # The longest question that can be sent to the assistant.
+    max_question_chars: int = Field(default=4000, ge=200, le=20000)
+    rate_limit_chat_per_minute: int = Field(default=10, ge=1)
     rate_limit_login_per_minute: int = Field(default=5, ge=1)
     rate_limit_upload_per_minute: int = Field(default=10, ge=1)
 

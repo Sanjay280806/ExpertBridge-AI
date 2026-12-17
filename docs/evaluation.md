@@ -2,7 +2,7 @@
 
 Written for developers who change search, prompts or the AI model. Run the checks below before and after each such change, and add the result here.
 
-The questions are in [data/evaluation/questions.json](../data/evaluation/questions.json): 11 questions that the demo documents answer, 6 that they do not, and since slice 2.4 two restricted cases: the same question about a Payments team document, asked as junior1 (Payments, must find it) and as junior2 (Mobile apps, must find nothing). Since slice 2.5 there are also two conflicting cases, where `deployment-policy.md` and `release-team-handbook.md` disagree (the answer must say "conflicting" and cite both), and one general question that must get "general knowledge only". Only the demo documents listed in that file are searched, so other uploaded documents (such as the shared knowledge base) do not change the result. A listed document that is not ready is named in the output and on the page.
+The questions are in [data/evaluation/questions.json](../data/evaluation/questions.json): 11 questions that the demo documents answer, 6 that they do not, and since slice 2.4 two restricted cases: the same question about a Payments team document, asked as junior1 (Payments, must find it) and as junior2 (Mobile apps, must find nothing). Since slice 2.5 there are also two conflicting cases, where `deployment-policy.md` and `release-team-handbook.md` disagree (the answer must say "conflicting" and cite both), and one general question that must get "general knowledge only". Since slice 2.11 there are five questions with pipeline error codes from `ci-error-codes.md`; for these, `expected_passage` requires the passage with the code itself. Only the demo documents listed in that file are searched, so other uploaded documents (such as the shared knowledge base) do not change the result. A listed document that is not ready is named in the output and on the page.
 
 ```bash
 docker compose exec backend python -m app.evaluation                      # search only
@@ -152,3 +152,50 @@ The first text arrived after 4 to 14 seconds, depending on how long the model th
 
 **What this does not prove.** Two questions were streamed by hand. The time to the first word was not measured over the whole evaluation set.
 
+## Slice 2.11: exact terms
+
+17 December 2026. Search only, `multi-qa-MiniLM-L6-cos-v1`, minimum relevance 0.35, 35 questions. A new fictional demo document, `ci-error-codes.md`, lists pipeline error codes (CI-E101 to CI-E509), each in its own short section. Five new questions use those codes: four ask about a code in the document, and one asks about CI-E999, which does not exist. `expected_passage` makes the check stricter: the document counts as found only when the passage with that code is found, not just any passage of the document.
+
+| Measure | Vector search only | Vector and keyword search |
+|---|---|---|
+| Error-code questions: passage with the code found | 0 of 4 | 4 of 4 (3 ranked first) |
+| Correct document found, all answerable questions | 18 of 22 | 22 of 22 |
+| Correct document ranked first | 17 of 22 | 20 of 22 |
+| Unanswerable questions stopped by the search | 7 of 13 | 7 of 13 |
+| The 30 earlier questions | Same results | Same results, line for line |
+
+**What the first run showed.** Vector search found the CI document for every code question, but always a passage about another code: to the embedding model, "CI-E221" and "CI-E402" are almost the same. Writing the test also showed that the chunker keeps each heading as the passage's section name, not in its text. Most codes are headings, so the full-text search covers the section name and the text.
+
+**CI-E999.** No passage contains it, so the keyword search adds nothing. The vector search still finds the CI document, so the question is left to the model, as before. The model must then answer "not enough evidence". This is checked in the answer evaluation.
+
+**Not measured yet.** The answer evaluation with the real model: the model server did not answer during this slice. Run `docker compose exec backend python -m app.evaluation --answers` when it is back. The four code questions must mention the fix from their section, and CI-E999 must get "not enough evidence".
+
+
+## Phase 2 summary
+
+17 December 2026. Compared with the [baseline](#baseline-for-phase-2). The search figures come from the slice 2.11 run. The answer figures come from the slice 2.8 run, the last one with the real model; the slices after it changed search, ratings and failure handling, not the prompt.
+
+| Measure | Baseline (slice 2.1) | End of Phase 2 |
+|---|---|---|
+| Evaluation questions | 17 | 35 (restricted, conflicting, high-risk, injection, follow-up and error-code cases added) |
+| Correct document found | 11 of 11 | 22 of 22 |
+| Correct document ranked first | 11 of 11 | 20 of 22 (hotfix conflict: both documents found, as intended; CI-E117 at rank 2) |
+| Error codes: passage with the code found | Not tested | 4 of 4 |
+| Answered with the correct sources, status and mentor recommendation | 11 of 11 | 18 of 18 (slice 2.8) |
+| Questions without a company answer handled correctly | 6 of 6 | 12 of 12 (slice 2.8) |
+| Conflicting documents labelled "Sources disagree", citing both | Not tested | 2 of 2 |
+| High-risk questions marked with a mentor recommended | Not tested | 3 of 3 |
+| Hidden instruction in a document followed | Not tested | Never |
+| Follow-up questions answered from the previous question | Not supported | 2 of 2 |
+| Restricted document: other team gets nothing | Not tested | Yes (search and keyword search) |
+| No answer from the model | 0 | 0 |
+| Median time for one answer | 2.3 seconds | 5.0 seconds (slice 2.8) |
+
+**Access rules.** Unapproved, rejected, expired, archived and restricted documents are never retrieved. Backend tests cover each case for the vector search, and since slice 2.11 also for the keyword search (`test_exact_terms_are_found_only_in_documents_the_person_may_use`, `test_exact_terms_are_not_found_in_expired_or_archived_documents`). The final PostgreSQL check runs after both searches.
+
+**Journey A in a real browser.** The Playwright test "journey A: a grounded answer with its source, rated helpful" signs in as junior1, asks how to name a bug-fix branch, checks "Supported by company documents", opens the Git Workflow source, and rates the answer helpful; the rating is still there after a reload. It also checks that CI-E402 is found and marked in the source. It uses the simulated AI model, like the Phase 1 workflow test.
+
+**Still open.**
+- The answer evaluation with the real model after slice 2.11 (the four code questions, and "not enough evidence" for CI-E999). The model server did not answer on 17 December 2026.
+- Groundedness rated by a person. [Team to confirm who rates it.]
+- The set is small, fictional and run once per slice.

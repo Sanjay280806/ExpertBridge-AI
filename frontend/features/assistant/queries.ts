@@ -11,7 +11,16 @@ import { useRef } from "react";
 
 import { api, ApiError, nextOffset, oldestFirst, streamEvents } from "@/lib/api";
 import { useMounted } from "@/lib/use-mounted";
-import type { AskResult, Conversation, Message, Page } from "@/types/api";
+import type {
+  AskResult,
+  Conversation,
+  Feedback,
+  Message,
+  OwnReport,
+  Page,
+  Rating,
+  ReportReason,
+} from "@/types/api";
 
 const CONVERSATIONS = ["conversations"];
 const messagesKey = (conversationId: string) => ["conversations", conversationId, "messages"];
@@ -61,6 +70,43 @@ export function useUpdateConversation(id: string) {
       queryClient.setQueryData(["conversations", id], conversation);
       return queryClient.invalidateQueries({ queryKey: [...CONVERSATIONS, "list"] });
     },
+  });
+}
+
+/** Changes one message in the loaded pages, so that the page updates without waiting. */
+function useUpdateMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+  return (id: string, change: Partial<Message>) =>
+    queryClient.setQueryData<InfiniteData<Page<Message>>>(messagesKey(conversationId), (data) =>
+      data
+        ? {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => (item.id === id ? { ...item, ...change } : item)),
+            })),
+          }
+        : data,
+    );
+}
+
+/** Helpful or not helpful. Rating again replaces the rating. */
+export function useRateAnswer(conversationId: string, messageId: string) {
+  const update = useUpdateMessage(conversationId);
+  return useMutation({
+    mutationFn: (body: { rating: Rating; reason?: string }) =>
+      api<Feedback>(`/messages/${messageId}/feedback`, { method: "POST", body }),
+    onSuccess: (feedback) => update(messageId, { feedback }),
+  });
+}
+
+/** Reports an answer. Its question and the answer are then shared with reviewers. */
+export function useReportAnswer(conversationId: string, messageId: string) {
+  const update = useUpdateMessage(conversationId);
+  return useMutation({
+    mutationFn: (body: { reason: ReportReason; details?: string }) =>
+      api<OwnReport>(`/messages/${messageId}/report`, { method: "POST", body }),
+    onSuccess: (report) => update(messageId, { report }),
   });
 }
 

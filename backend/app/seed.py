@@ -46,6 +46,7 @@ DEMO_MEMBERS = {
 
 SAMPLE_CATEGORIES = {
     "api-troubleshooting.md": "APIs and integrations",
+    "ci-error-codes.md": "CI/CD and deployment concepts",
     "code-review-guidelines.md": "Coding standards and code review",
     "database-connection-guide.md": "Databases and SQL",
     "debugging-checklist.md": "Testing and debugging",

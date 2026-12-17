@@ -71,8 +71,11 @@ def test_nobody_else_can_reach_a_conversation(sign_in, other):
     assert stranger.get("/api/v1/conversations").json() == {"items": [], "total": 0}
 
 
-@pytest.mark.parametrize("content", ["", "   ", "x" * 4001])
-def test_question_length_is_checked(sign_in, content):
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [("", "VALIDATION_ERROR"), ("   ", "VALIDATION_ERROR"), ("x" * 4001, "QUESTION_TOO_LONG")],
+)
+def test_question_length_is_checked(sign_in, content, code):
     junior = sign_in("junior1")
     conversation = junior.post("/api/v1/conversations").json()
     response = junior.post(
@@ -80,7 +83,7 @@ def test_question_length_is_checked(sign_in, content):
     )
     assert response.status_code == 422
     error = response.json()["error"]
-    assert error["code"] == "VALIDATION_ERROR"
+    assert error["code"] == code
     assert error["details"][0]["field"] == "content"
 
 
@@ -111,7 +114,7 @@ def test_limited_mode_explains_itself(add_document, sign_in):
     unconfigured = UnconfiguredProvider("local", "The AI assistant has not been set up yet.")
     with registry.override(llm=unconfigured):
         junior = sign_in("junior1")
-        assert junior.get("/api/v1/ai/status").json() == {"mode": "not_configured"}
+        assert junior.get("/api/v1/ai/status").json()["mode"] == "not_configured"
         reply = ask(junior, QUESTION)["reply"]
     assert reply["kind"] == "ai_not_configured"
     assert "has not been set up" in reply["content"]

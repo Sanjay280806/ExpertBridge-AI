@@ -498,6 +498,242 @@ test("the whole answer can be copied", async () => {
   expect(copied).toContain("Git Workflow");
 });
 
+// --- Rating and reporting answers (slice 2.9) ----------------------------------------------------
+
+test("“Not helpful” is saved and opens the form to ask a senior employee", async () => {
+  const calls = conversationApi([question, answer], {
+    "POST /messages/answer-1/feedback": ({ body }: { body: unknown }) => ({
+      body: { reason: null, ...(body as object) },
+    }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  const card = await screen.findByRole("article", { name: "AI answer" });
+  await userEvent.click(within(card).getByRole("button", { name: "Not helpful" }));
+
+  const dialog = await screen.findByRole("dialog", { name: "Ask a senior employee" });
+  const description = within(dialog).getByLabelText("What do you need help with?");
+  await waitFor(() =>
+    expect((description as HTMLTextAreaElement).value).toContain("The AI answer did not help me."),
+  );
+  expect(calls.find((call) => call.path === "/messages/answer-1/feedback")?.body).toEqual({
+    rating: "not_helpful",
+  });
+  await userEvent.keyboard("{Escape}");
+
+  expect(within(card).getByRole("button", { name: "Not helpful" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const advice = within(card).getByRole("region", { name: "Mentor recommendation" });
+  expect(advice).toHaveTextContent("You said this answer did not help.");
+  // The reason is optional, and asked for after the rating.
+  await userEvent.type(within(card).getByLabelText("What was wrong? (optional)"), "Wrong branch");
+  await userEvent.click(within(card).getByRole("button", { name: "Save reason" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.path === "/messages/answer-1/feedback").at(-1)?.body,
+    ).toEqual({ rating: "not_helpful", reason: "Wrong branch" }),
+  );
+  await waitFor(() =>
+    expect(within(card).queryByLabelText("What was wrong? (optional)")).not.toBeInTheDocument(),
+  );
+}, 15_000);
+
+test("“Helpful” is saved without opening anything", async () => {
+  conversationApi([question, answer], {
+    "POST /messages/answer-1/feedback": { rating: "helpful", reason: null },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  const card = await screen.findByRole("article", { name: "AI answer" });
+  await userEvent.click(within(card).getByRole("button", { name: "Helpful" }));
+  await waitFor(() =>
+    expect(within(card).getByRole("button", { name: "Helpful" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(within(card).queryByRole("region", { name: "Mentor recommendation" })).toBeNull();
+});
+
+test("a report says what is shared, needs a reason, and then offers a senior employee", async () => {
+  const calls = conversationApi([question, answer], {
+    "POST /messages/answer-1/report": () => ({
+      status: 201,
+      body: { reason: "unsafe", details: "Deletes data", created_at: "2026-12-01T11:00:00Z" },
+    }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  const card = await screen.findByRole("article", { name: "AI answer" });
+  await userEvent.click(within(card).getByRole("button", { name: "Report" }));
+  const dialog = await screen.findByRole("dialog", { name: "Report this answer" });
+  expect(within(dialog).getByRole("note")).toHaveTextContent(
+    "Your question and this answer will be shared with reviewers",
+  );
+  expect(within(dialog).getByRole("note")).toHaveTextContent(
+    "The rest of your conversation stays private",
+  );
+
+  await userEvent.click(within(dialog).getByRole("button", { name: "Send report" }));
+  expect(within(dialog).getByText("Choose what is wrong")).toBeInTheDocument();
+  expect(calls.some((call) => call.path === "/messages/answer-1/report")).toBe(false);
+
+  await userEvent.click(within(dialog).getByRole("radio", { name: /Unsafe/ }));
+  await userEvent.type(within(dialog).getByLabelText("Details (optional)"), "Deletes data");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Send report" }));
+  expect(await within(dialog).findByText("Thank you for the report")).toBeInTheDocument();
+  expect(calls.find((call) => call.path === "/messages/answer-1/report")?.body).toEqual({
+    reason: "unsafe",
+    details: "Deletes data",
+  });
+
+  await userEvent.click(within(dialog).getByRole("button", { name: "Ask a senior employee" }));
+  const form = await screen.findByRole("dialog", { name: "Ask a senior employee" });
+  expect(within(form).getByLabelText("Priority")).toHaveValue("high");
+  expect(
+    (within(form).getByLabelText("What do you need help with?") as HTMLTextAreaElement).value,
+  ).toContain("I reported the AI answer as unsafe. Deletes data");
+});
+
+test("a reported answer says so, and cannot be reported twice", async () => {
+  const reported: Message = {
+    ...answer,
+    report: { reason: "outdated", details: null, created_at: "2026-12-01T11:00:00Z" },
+  };
+  conversationApi([question, reported]);
+  show(<AssistantView conversationId="c1" />, junior);
+  const card = await screen.findByRole("article", { name: "AI answer" });
+  expect(within(card).getByText(/You reported this answer as outdated/)).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Report" })).toBeNull();
+  expect(within(card).getByRole("region", { name: "Mentor recommendation" })).toHaveTextContent(
+    "You reported this answer.",
+  );
+});
+
+test("reviewers see reported answers on their home page, and others do not", async () => {
+  const report = {
+    id: "r1",
+    reason: "outdated",
+    details: "We use main now.",
+    status: "open",
+    created_at: "2026-12-01T11:00:00Z",
+    question: question.content,
+    answer,
+  };
+  const dashboard = {
+    employee: { recent_conversations: [], open_tickets: { items: [], total: 0 } },
+    mentor: null,
+    knowledge: null,
+  };
+  const calls = mockApi({
+    "GET /dashboard": dashboard,
+    "GET /reports": { items: [report], total: 1 },
+  });
+  const reviewer: Me = {
+    ...junior,
+    roles: ["reviewer"],
+    permissions: ["assistant.use", "tickets.create", "knowledge.manage", "answers.review"],
+  };
+  const { unmount } = show(<HomeView />, reviewer);
+  const item = await screen.findByRole("article", { name: "Answer reported as outdated" });
+  expect(item).toHaveTextContent("We use main now.");
+  expect(item).toHaveTextContent(question.content);
+  expect(within(item).getByRole("article", { name: "AI answer" })).toHaveTextContent("git revert");
+  expect(within(item).queryByRole("button", { name: /Helpful|Report|Ask a senior/ })).toBeNull();
+  unmount();
+
+  calls.length = 0;
+  show(<HomeView />, junior);
+  await screen.findByRole("heading", { name: /Your open tickets/ });
+  expect(screen.queryByRole("heading", { name: /Reported AI answers/ })).toBeNull();
+  expect(calls.some((call) => call.path.startsWith("/reports"))).toBe(false);
+});
+
+// --- When something fails (slice 2.10) -----------------------------------------------------------
+
+test("a question above the limit is stopped before sending, and the text stays", async () => {
+  const calls = conversationApi([question, answer], {
+    "GET /ai/status": { mode: "live", max_question_chars: 300 },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  const box = await screen.findByLabelText("Write your question");
+  await waitFor(() => expect(calls.some((call) => call.path === "/ai/status")).toBe(true));
+  await userEvent.click(box);
+  await userEvent.paste("x".repeat(301));
+  expect(await screen.findByText("301 / 300")).toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  expect(
+    await screen.findByText(/Your question is too long. Keep it under 300 characters/),
+  ).toBeInTheDocument();
+  expect((box as HTMLTextAreaElement).value).toHaveLength(301);
+  expect(calls.some((call) => call.path.endsWith("/messages/stream"))).toBe(false);
+});
+
+test("too many questions: the reason is shown, and the question can go to a senior", async () => {
+  conversationApi([question, answer], {
+    "POST /conversations/c1/messages/stream": failure(
+      429,
+      "RATE_LIMITED",
+      "You are asking questions very quickly. Please wait a minute.",
+    ),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.type(
+    await screen.findByLabelText("Write your question"),
+    "Why is CI red?{Enter}",
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This question was not sent");
+  expect(alert).toHaveTextContent("You are asking questions very quickly");
+  expect(within(alert).getByRole("button", { name: "Send again" })).toBeInTheDocument();
+
+  await userEvent.click(within(alert).getByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog", { name: "Ask a senior employee" });
+  expect(within(dialog).getByLabelText("Title")).toHaveValue("Why is CI red?");
+  expect(
+    (within(dialog).getByLabelText("What do you need help with?") as HTMLTextAreaElement).value,
+  ).toContain("Why is CI red?");
+  expect(within(dialog).getByText(/Nothing from your AI conversations is shared/)).toBeVisible();
+}, 15_000);
+
+test("with no connection the question is kept and can be sent again", async () => {
+  let online = false;
+  const items: Message[] = [question, answer];
+  conversationApi(items, {
+    "POST /conversations/c1/messages/stream": () => {
+      if (!online) throw new TypeError("Failed to fetch");
+      const asked = { ...question, id: "question-2", content: "Still there?" };
+      const reply = { ...answer, id: "answer-2", question_id: "question-2" };
+      items.push(asked, reply);
+      return { body: sse(["question", asked], ["reply", reply]) };
+    },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.type(await screen.findByLabelText("Write your question"), "Still there?{Enter}");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The server could not be reached");
+  expect(alert).toHaveTextContent("Still there?");
+  online = true;
+  await userEvent.click(within(alert).getByRole("button", { name: "Send again" }));
+  await waitFor(() =>
+    expect(screen.getAllByRole("article", { name: "AI answer" })).toHaveLength(2),
+  );
+}, 15_000);
+
+test("the source panel marks the words of the question in the passage", async () => {
+  conversationApi([question, answer]);
+  show(<AssistantView conversationId="c1" />, junior);
+  const card = await screen.findByRole("article", { name: "AI answer" });
+  await userEvent.click(within(card).getByRole("button", { name: "Show source 1" }));
+  const panel = await screen.findByRole("dialog", { name: "Sources for this answer" });
+  const marked = [...panel.querySelectorAll("mark")].map((mark) => mark.textContent);
+  // "How do I undo a commit?" and "Run git revert to undo a shared commit."
+  expect(marked).toEqual(expect.arrayContaining(["undo", "commit"]));
+  expect(within(panel).getByText(/Run git revert to/)).toHaveTextContent(
+    "Run git revert to undo a shared commit.",
+  );
+});
+
 test("a damaged address is also not found", async () => {
   const invalid = failure(422, "VALIDATION_ERROR", "Please check the submitted information.");
   conversationApi([], {

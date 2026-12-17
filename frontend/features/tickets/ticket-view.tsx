@@ -159,7 +159,7 @@ function SharedConversation({ context }: { context: SharedContext }) {
         </div>
       )}
       {context.answer ? (
-        <AIAnswer answer={context.answer} />
+        <AIAnswer answer={context.answer} question={context.question} />
       ) : (
         <p className="text-sm text-muted-foreground">The AI gave no answer to this question.</p>
       )}

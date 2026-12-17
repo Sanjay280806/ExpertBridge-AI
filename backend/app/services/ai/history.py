@@ -6,7 +6,7 @@ the conversation being answered are used, and that conversation belongs to the a
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from app.models import Message
@@ -18,6 +18,7 @@ _RECENT_QUESTION_CHARS = 600
 _RECENT_ANSWER_CHARS = 1500
 _OLDER_LINE_CHARS = 240
 _MAX_OLDER_LINES = 20
+_DISLIKED = "(The user said this answer did not help.)"
 
 
 @dataclass(frozen=True)
@@ -28,12 +29,18 @@ class Turn:
     answer: str = ""
     summary: str = ""
     # False when the AI gave no clear answer: not enough evidence, only general knowledge, or no
-    # answer at all because the model was unavailable.
+    # answer at all because the model was unavailable. Also false when the asker rated the answer
+    # not helpful or reported it.
     resolved: bool = False
+    # The asker said that this answer did not help.
+    disliked: bool = False
 
 
-def turns_of(messages: Sequence[Message]) -> list[Turn]:
-    """Pair each question with its reply, oldest first. Replaced questions are left out."""
+def turns_of(messages: Sequence[Message], disliked: Collection[str] = ()) -> list[Turn]:
+    """Pair each question with its reply, oldest first. Replaced questions are left out.
+
+    `disliked` holds the IDs of answers that the asker rated not helpful or reported.
+    """
     replies = {m.metadata_json.get("question_id"): m for m in messages if m.sender_type != "user"}
     turns = []
     for message in messages:
@@ -51,7 +58,16 @@ def turns_of(messages: Sequence[Message]) -> list[Turn]:
             text = "(The documents did not answer this.)"
         elif reply.sender_type != "assistant":
             text = "(The AI was not available.)"
-        turns.append(Turn(message.content, text, facts.get("summary") or "", answered))
+        unhelpful = str(reply.id) in disliked
+        turns.append(
+            Turn(
+                message.content,
+                text,
+                facts.get("summary") or "",
+                answered and not unhelpful,
+                unhelpful,
+            )
+        )
     return turns
 
 
@@ -101,13 +117,15 @@ def build(turns: Sequence[Turn], *, recent_messages: int, max_chars: int) -> str
 
 def _recent(turn: Turn) -> str:
     answer = _cut(_SOURCE_MARK.sub("", turn.answer), _RECENT_ANSWER_CHARS) or "(No reply yet.)"
-    return f"User: {_cut(turn.question, _RECENT_QUESTION_CHARS)}\nAssistant: {answer}"
+    note = f"\n{_DISLIKED}" if turn.disliked else ""
+    return f"User: {_cut(turn.question, _RECENT_QUESTION_CHARS)}\nAssistant: {answer}{note}"
 
 
 def _older(turn: Turn) -> str:
     answer = turn.summary or _SOURCE_MARK.sub("", turn.answer) or "(No reply.)"
+    note = f" {_DISLIKED}" if turn.disliked else ""
     return _cut(
-        f"- Asked: {_one_line(turn.question)} Answer: {_one_line(answer)}", _OLDER_LINE_CHARS
+        f"- Asked: {_one_line(turn.question)} Answer: {_one_line(answer)}{note}", _OLDER_LINE_CHARS
     )
 
 

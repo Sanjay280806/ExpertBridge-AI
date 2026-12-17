@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import secrets
 import uuid
 from datetime import datetime
 
@@ -13,6 +14,9 @@ from app.core.config import get_settings
 
 SESSION_COOKIE = "eb_session"
 CSRF_COOKIE = "eb_csrf"
+REFRESH_COOKIE = "eb_refresh"
+# The refresh cookie is sent only to the refresh endpoint, not with every request.
+REFRESH_PATH = "/api/v1/auth/refresh"
 CSRF_HEADER = "X-CSRF-Token"
 _ALGORITHM = "HS256"
 
@@ -64,3 +68,24 @@ def csrf_token(session_id: uuid.UUID) -> str:
 
 def csrf_matches(session_id: uuid.UUID, sent: str | None) -> bool:
     return hmac.compare_digest(csrf_token(session_id).encode(), (sent or "").encode())
+
+
+def new_refresh_secret() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def refresh_hash(secret: str) -> str:
+    """Only this is stored, so a copy of the database cannot be used to sign in."""
+    return hmac.new(_key("refresh"), secret.encode(), hashlib.sha256).hexdigest()
+
+
+def refresh_token(session_id: uuid.UUID, secret: str) -> str:
+    return f"{session_id}.{secret}"
+
+
+def read_refresh_token(token: str) -> tuple[uuid.UUID, str] | None:
+    session_id, _, secret = token.partition(".")
+    try:
+        return uuid.UUID(session_id), secret
+    except ValueError:
+        return None

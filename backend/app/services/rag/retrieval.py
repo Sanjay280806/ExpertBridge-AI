@@ -11,8 +11,13 @@ from sqlalchemy.orm import Session, aliased
 from app.core.config import get_settings
 from app.models import KnowledgeAccessGrant, KnowledgeChunk, KnowledgeSource, Role, User
 from app.services import registry
+from app.services.rag.keywords import exact_terms, keyword_search
 
 logger = logging.getLogger("app.rag.retrieval")
+# How many more passages the vector search returns than are finally kept.
+_CANDIDATES = 4
+# The usual constant for reciprocal rank fusion. Larger values flatten the difference between ranks.
+_FUSION_K = 60
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,8 @@ class RetrievedChunk:
     location: str | None
     text: str
     score: float
+    # Found because it contains an exact term of the question, such as an error code.
+    exact_match: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,15 +111,29 @@ def retrieve(
         query = query.where(KnowledgeSource.id.in_(list(restrict_to)))
     if categories is not None:
         query = query.where(KnowledgeSource.category_id.in_(list(categories)))
-    allowed = [str(id_) for id_ in db.scalars(query)]
-    db.commit()  # give the database connection back while searching
-    if not allowed:
+    allowed_ids = list(db.scalars(query))
+    if not allowed_ids:
+        db.commit()
         return []
+    allowed = [str(id_) for id_ in allowed_ids]
+    top_k = settings.ai_retrieval_top_k
+
+    # Exact terms, such as error codes, are looked up word for word in the same documents.
+    terms = exact_terms(question)
+    by_keyword = [
+        chunk.id
+        for chunk in keyword_search(
+            db, terms, KnowledgeChunk.knowledge_source_id.in_(allowed_ids), top_k
+        )
+    ]
+    db.commit()  # give the database connection back while searching
 
     vector = registry.embeddings().embed_query(question)
-    hits = registry.vector_store().search(vector, settings.ai_retrieval_top_k, allowed)
-    scores = {hit.id: hit.score for hit in hits if hit.score >= settings.ai_min_relevance}
-    if not scores:
+    # More candidates than needed, so that a passage found by its terms often has a score too.
+    hits = registry.vector_store().search(vector, top_k * _CANDIDATES, allowed)
+    similarity = {hit.id: hit.score for hit in hits}
+    by_meaning = [hit.id for hit in hits if hit.score >= settings.ai_min_relevance][:top_k]
+    if not by_meaning and not by_keyword:
         logger.info(
             "No passage fits the question, so the AI model is not asked",
             extra={
@@ -120,29 +141,50 @@ def retrieve(
                 "minimum": settings.ai_min_relevance,
             },
         )
+        return []
 
     # PostgreSQL decides what may be used. Anything stale in the vector store is dropped here.
     rows = db.execute(
         select(KnowledgeChunk, KnowledgeSource)
         .join(KnowledgeSource)
         .where(
-            KnowledgeChunk.vector_id.in_(scores),
-            KnowledgeSource.id.in_([uuid.UUID(id_) for id_ in allowed]),
+            or_(KnowledgeChunk.vector_id.in_(by_meaning), KnowledgeChunk.id.in_(by_keyword)),
+            KnowledgeSource.id.in_(allowed_ids),
             usable_sources(viewer),
         )
     )
-    found = [
+    meaning_rank = {vector_id: rank for rank, vector_id in enumerate(by_meaning)}
+    keyword_rank = {chunk_id: rank for rank, chunk_id in enumerate(by_keyword)}
+
+    def fused(chunk: KnowledgeChunk) -> float:
+        """Reciprocal rank fusion: a passage high in either list, or in both, comes first."""
+        total = 0.0
+        if chunk.vector_id in meaning_rank:
+            total += 1 / (_FUSION_K + meaning_rank[chunk.vector_id])
+        if chunk.id in keyword_rank:
+            total += 1 / (_FUSION_K + keyword_rank[chunk.id])
+        return total
+
+    ranked = sorted(rows, key=lambda row: (-fused(row[0]), row[0].id))[:top_k]
+    return [
         RetrievedChunk(
             chunk_id=chunk.id,
             source_id=source.id,
             title=source.title,
             location=chunk.page_or_section,
             text=chunk.content,
-            score=round(scores[chunk.vector_id], 4),
+            # Found only by its exact terms: its similarity if known, but never below the minimum,
+            # because the exact term makes it relevant.
+            score=round(
+                max(similarity.get(chunk.vector_id, 0.0), settings.ai_min_relevance)
+                if chunk.vector_id not in meaning_rank
+                else similarity[chunk.vector_id],
+                4,
+            ),
+            exact_match=chunk.id in keyword_rank,
         )
-        for chunk, source in rows
+        for chunk, source in ranked
     ]
-    return sorted(found, key=lambda item: item.score, reverse=True)
 
 
 def retrieve_follow_up(
