@@ -1,8 +1,10 @@
 """Adds fictional demo accounts and documents. Safe to run again. Refused in production.
 
 Run with: docker compose exec backend python -m app.seed
+Also the knowledge base: docker compose exec backend python -m app.seed --knowledge-base
 """
 
+import argparse
 import sys
 import time
 import uuid
@@ -23,6 +25,9 @@ from app.workers import queue
 DEMO_PASSWORD = "ExpertBridge-demo-1"  # noqa: S105 - local demo only, documented in the README
 DEMO_DOCUMENT_NOTE = "Fictional demo document"
 SAMPLE_DOCUMENTS = Path("/srv/data/sample_documents")
+# Optional, larger set of fictional documents. Not loaded by default, because it covers topics
+# that the presentation (guide.md) and the browser tests use as "not enough evidence" questions.
+KNOWLEDGE_BASE = Path("/srv/data/knowledge_base")
 
 # (email name, full name, job title, experience level, role)
 DEMO_USERS = [
@@ -121,18 +126,27 @@ def approve_when_indexed(
     return not waiting and bool(deadline)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Adds fictional demo accounts and documents.")
+    parser.add_argument(
+        "--knowledge-base",
+        action="store_true",
+        help=f"also add the documents in {KNOWLEDGE_BASE}",
+    )
+    args = parser.parse_args(argv or [])
     if get_settings().is_production:
         print("Demo data is not allowed in production.", file=sys.stderr)
         return 1
+    folders = [SAMPLE_DOCUMENTS, KNOWLEDGE_BASE] if args.knowledge_base else [SAMPLE_DOCUMENTS]
     with session_scope() as db:
         users = seed_users(db)
         print(f"Demo accounts ready: {len(users)}")
-        if not SAMPLE_DOCUMENTS.is_dir():
-            print(f"No sample documents found in {SAMPLE_DOCUMENTS}", file=sys.stderr)
-            return 1
+        for folder in folders:
+            if not folder.is_dir():
+                print(f"No documents found in {folder}", file=sys.stderr)
+                return 1
         try:
-            ids = seed_documents(db, users["admin"].id, SAMPLE_DOCUMENTS)
+            ids = [i for folder in folders for i in seed_documents(db, users["admin"].id, folder)]
         except queue.QueueUnavailable:
             print("The document worker could not be reached. Check: docker compose ps")
             return 1
@@ -145,4 +159,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
