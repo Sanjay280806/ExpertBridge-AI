@@ -91,6 +91,23 @@ Administrators and reviewers can add documents on the **Company documents** page
 
 A document is used in answers only after it has been processed **and** approved. Every signed-in user can receive answers based on it.
 
+A document uploaded on this page is stored only in your own Docker volumes, so your teammates do not see it. Documents that the whole team should have belong in the repository instead.
+
+### Shared knowledge base
+
+The folder [data/knowledge_base](data/knowledge_base) holds 20 more fictional documents of the company "Nexora Technologies" (NX-01 to NX-20): onboarding, development setup, coding standards, testing, security, and learning guides. To add them to your system, together with the demo accounts and the five demo documents:
+
+```bash
+docker compose up --build --detach --wait
+docker compose exec backend python -m app.seed --knowledge-base
+```
+
+Like the normal seed, this is safe to run again: documents that are already there are not added twice.
+
+The plain `python -m app.seed` leaves these 20 out on purpose. They cover topics, such as laptops, that the presentation in [guide.md](guide.md) and the browser tests use for "Not enough evidence". Present on a system seeded without `--knowledge-base`, or [reset the data](#stop-or-reset) first.
+
+To share a new document with the team, add the `.md` file to `data/knowledge_base`, commit it, and ask everyone to run the command above again. Use fictional content only.
+
 ## How the answers work
 
 1. An uploaded document is split into short passages. Each passage is stored with its section name in a search index.

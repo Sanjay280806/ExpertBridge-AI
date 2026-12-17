@@ -127,3 +127,16 @@ def test_demo_data_recovers_after_a_failed_first_run(documents, monkeypatch):
     monkeypatch.setattr(seed.time, "sleep", lambda _: [work(waiting.pop()) for _ in list(waiting)])
     assert seed.main() == 0
     assert _state()[1] == [("indexed", "approved")] * 2
+
+
+def test_knowledge_base_is_added_only_when_asked(documents, tmp_path_factory, monkeypatch):
+    extra = tmp_path_factory.mktemp("knowledge_base")
+    (extra / "three.md").write_text("# Guide three\n\n## Part\n\nMore text", "utf-8")
+    monkeypatch.setattr(seed, "KNOWLEDGE_BASE", extra)
+
+    assert seed.main() == 0
+    assert len(_state()[1]) == 2, "the default run leaves the knowledge base out"
+
+    assert seed.main(["--knowledge-base"]) == 0
+    assert seed.main(["--knowledge-base"]) == 0
+    assert _state()[1] == [("indexed", "approved")] * 3

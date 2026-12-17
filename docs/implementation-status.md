@@ -15,7 +15,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 ## What works now
 
 - **Sign in:** four roles (junior, mentor, reviewer, administrator), each with its own home page. Signing out ends access at once.
-- **Documents:** upload of text and Markdown files, processing in the background, and approval.
+- **Documents:** upload of text and Markdown files, processing in the background, and approval. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
 - **AI assistant:** answers from approved documents with their sources, or a clear "not enough evidence". The page says whether the AI model was asked. Conversations are saved and private.
 - **Tickets:** send a question to a senior employee, see the status, and reply.
 - **Mentors:** queue, claim, reply and resolve. Two mentors cannot claim the same ticket.
