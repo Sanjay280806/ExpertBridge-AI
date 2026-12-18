@@ -85,9 +85,36 @@ export const ticket: Ticket = {
   created_at: "2026-12-01T10:00:00Z",
   updated_at: "2026-12-01T10:00:00Z",
   description: "Please help",
-  shared_context: { question: question.content, answer },
+  category: null,
+  tags: [],
+  attempted_steps: null,
+  expected_outcome: null,
+  urgent_reason: null,
+  preferred_mentor: null,
+  preferred_team: null,
+  shared_context: {
+    messages: [
+      {
+        id: question.id,
+        sender_type: "user",
+        content: question.content,
+        created_at: question.created_at,
+        answer: null,
+      },
+      {
+        id: answer.id,
+        sender_type: "assistant",
+        content: answer.content,
+        created_at: answer.created_at,
+        answer,
+      },
+    ],
+  },
   resolution_summary: null,
   resolved_at: null,
+  closed_at: null,
+  routing_reason: null,
+  first_response_at: null,
   allowed_actions: ["reply"],
 };
 

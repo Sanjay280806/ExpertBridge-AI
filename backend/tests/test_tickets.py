@@ -21,10 +21,37 @@ QUESTION = "How do I undo the last commit and keep the changes?"
 
 
 def test_only_listed_status_changes_are_possible():
+    """Spec section 7.6, as listed in slice 3.1 of the implementation plan."""
     allowed = {
+        ("draft", "submitted"),
+        ("submitted", "assigned"),
+        ("submitted", "open"),
         ("open", "assigned"),
         ("assigned", "in_progress"),
+        ("assigned", "open"),
+        ("assigned", "assigned"),
+        ("in_progress", "assigned"),
+        ("in_progress", "waiting_for_employee"),
+        ("waiting_for_employee", "in_progress"),
         ("in_progress", "resolved"),
+        ("waiting_for_employee", "resolved"),
+        ("resolved", "closed"),
+        ("resolved", "reopened"),
+        ("closed", "reopened"),
+        ("reopened", "in_progress"),
+        ("reopened", "open"),
+        *(
+            (current, "cancelled")
+            for current in (
+                "draft",
+                "submitted",
+                "open",
+                "assigned",
+                "in_progress",
+                "waiting_for_employee",
+            )
+        ),
+        *((current, "rejected") for current in ("submitted", "open", "assigned")),
     }
     for current in TICKET_STATUSES:
         for target in TICKET_STATUSES:
@@ -50,19 +77,32 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
     ticket = escalate(junior, asked["reply"]["id"], title="Cafeteria hours", priority="high")
     assert ticket["ticket_number"].startswith("EB-")
     assert ticket["status"] == "open"
-    assert ticket["allowed_actions"] == ["reply"]
+    assert ticket["allowed_actions"] == ["reply", "attach", "cancel"]
 
     queue = mentor.get(URL, params={"view": "unassigned"}).json()
     assert [t["ticket_number"] for t in queue["items"]] == [ticket["ticket_number"]]
     seen = mentor.get(f"{URL}/{ticket['id']}").json()
-    assert seen["shared_context"]["question"] == "When does the cafeteria open?"
-    assert seen["shared_context"]["answer"]["no_internal_source"] is True
-    assert seen["allowed_actions"] == ["claim"]
+    question, answer = seen["shared_context"]["messages"]
+    assert question == {
+        "id": asked["question"]["id"],
+        "sender_type": "user",
+        "content": "When does the cafeteria open?",
+        "created_at": question["created_at"],
+        "answer": None,
+    }
+    assert answer["answer"]["no_internal_source"] is True
+    assert seen["allowed_actions"] == ["claim", "assign", "reject"]
 
     claimed = mentor.post(f"{URL}/{ticket['id']}/claim").json()
     assert claimed["status"] == "in_progress"
     assert claimed["assigned_to"]["name"] == "Meera Iyer"
-    assert claimed["allowed_actions"] == ["reply", "resolve"]
+    assert claimed["allowed_actions"] == [
+        "reply",
+        "attach",
+        "assign",
+        "request_information",
+        "resolve",
+    ]
 
     mentor.post(f"{URL}/{ticket['id']}/messages", json={"body": "It opens at 8."})
     junior.post(f"{URL}/{ticket['id']}/messages", json={"body": "Thank you!"})
@@ -72,7 +112,7 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
     final = junior.get(f"{URL}/{ticket['id']}").json()
     assert final["resolution_summary"] == "Opens at 8."
     assert final["resolved_at"]
-    assert final["allowed_actions"] == []
+    assert final["allowed_actions"] == ["close", "reopen"]
     messages = junior.get(f"{URL}/{ticket['id']}/messages").json()["items"]
     assert [(m["sender"]["name"], m["body"]) for m in messages] == [
         ("Meera Iyer", "It opens at 8."),
@@ -84,7 +124,10 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
         .where(AuditLog.entity_id == uuid.UUID(ticket["id"]))
         .order_by(AuditLog.created_at)
     ).all()
-    assert actions == ["ticket.created", "ticket.assigned", "ticket.accepted", "ticket.resolved"]
+    steps = [action for action in actions if action != "ticket.status_changed"]
+    assert steps == ["ticket.created", "ticket.assigned", "ticket.accepted", "ticket.resolved"]
+    # draft -> submitted -> open -> assigned -> in progress -> resolved
+    assert actions.count("ticket.status_changed") == 5
 
 
 def test_replies_are_paged_from_the_newest(sign_in):
@@ -111,9 +154,10 @@ def test_only_the_chosen_question_and_answer_are_shared(add_document, sign_in):
 
     mentor = sign_in("mentor1")
     seen = mentor.get(f"{URL}/{ticket['id']}").json()
-    assert seen["shared_context"]["question"] == QUESTION
-    assert "git reset --soft" in seen["shared_context"]["answer"]["content"]
-    assert seen["shared_context"]["answer"]["sources"][0]["source_title"] == "git-guide"
+    question, answer = seen["shared_context"]["messages"]
+    assert question["content"] == QUESTION
+    assert "git reset --soft" in answer["answer"]["content"]
+    assert answer["answer"]["sources"][0]["source_title"] == "git-guide"
     assert "private question" not in json.dumps(seen)
     assert first["conversation_id"] not in json.dumps(seen)
     mentor.post(f"{URL}/{ticket['id']}/claim")
@@ -125,7 +169,7 @@ def test_shared_copy_and_original_answer_do_not_change(add_document, sign_in, db
     junior, mentor = sign_in("junior1"), sign_in("mentor1")
     reply = ask(junior, QUESTION)["reply"]
     ticket = escalate(junior, reply["id"])
-    assert ticket["shared_context"]["answer"]["content"] == reply["content"]
+    assert ticket["shared_context"]["messages"][-1]["answer"]["content"] == reply["content"]
     mentor.post(f"{URL}/{ticket['id']}/claim")
     mentor.post(f"{URL}/{ticket['id']}/resolve", json={"summary": "The AI was partly wrong."})
     final = junior.get(f"{URL}/{ticket['id']}").json()
@@ -148,7 +192,8 @@ def test_ticket_can_be_created_while_the_ai_is_down(add_document, sign_in):
         ticket = escalate(junior, result["reply"]["id"])
         direct = escalate(junior)
     assert result["reply"]["kind"] == "ai_unavailable"
-    assert ticket["shared_context"] == {"question": QUESTION, "answer": None}
+    # The notice "the AI is not available" is not shared, only the question.
+    assert [m["content"] for m in ticket["shared_context"]["messages"]] == [QUESTION]
     assert direct["shared_context"] is None
 
 
@@ -220,7 +265,7 @@ def test_two_mentors_claiming_at_once(sign_in):
 def test_mentor_cannot_claim_their_own_ticket(sign_in):
     mentor = sign_in("mentor1")
     ticket = escalate(mentor)
-    assert ticket["allowed_actions"] == ["reply"]
+    assert ticket["allowed_actions"] == ["reply", "attach", "cancel"]
     assert mentor.post(f"{URL}/{ticket['id']}/claim").json()["error"]["code"] == "OWN_TICKET"
 
 

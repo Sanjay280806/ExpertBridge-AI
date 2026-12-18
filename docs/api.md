@@ -19,17 +19,35 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `PATCH /conversations/{id}` | Owner | Renames (`title`), archives or restores (`status`) it. An archived conversation takes no new questions (`409 CONVERSATION_ARCHIVED`) |
 | `GET /conversations/{id}/messages` | Owner | Its messages and sources |
 | `POST /conversations/{id}/messages` | Owner | Asks a question. Returns the saved question and the reply. With `replaces`, it edits or repeats your latest question: the earlier version stays, marked `superseded`, and is no longer sent to the AI. Only the latest question can be replaced (`409 NOT_LATEST_QUESTION`) |
-| `GET /tickets?view=` | Signed in | A list of tickets. The views are below |
+| `GET /tickets?view=` | Signed in | A list of tickets. The views, filters and sorting are below |
+| `GET /tickets/summary?view=` | Signed in | Counts for the same list: `total`, `by_status`, `by_priority`. For `assigned`, also `workload`: active tickets, resolved in the last 30 days, and the average minutes to the first response |
 | `POST /conversations/{id}/messages/stream` | Owner | The same as above, but the answer is streamed as server-sent events (see below) |
 | `POST /messages/{id}/feedback` | Asker | Rates an AI answer: `{"rating": "helpful" \| "not_helpful", "reason": "..."}`. Rating again replaces the rating. The reason (up to 1,000 characters) is kept only for `not_helpful`. Other messages give `409 NOT_AN_ANSWER` |
 | `POST /messages/{id}/report` | Asker | Reports an AI answer: `{"reason": "inaccurate" \| "unsafe" \| "outdated", "details": "..."}` (details up to 2,000 characters). The question and this answer are copied for reviewers; the rest of the conversation is not (D15). Once per answer (`409 ALREADY_REPORTED`) |
 | `GET /reports?status=` | Reviewer | Reported answers, newest first. Each has the reason, the details, and the copied `question` and `answer`, but nothing about the conversation or who reported it. `status` is `open` (default) or `closed` |
-| `POST /tickets` | Signed in | Creates a ticket, optionally from one of your own messages |
-| `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with the shared question and answer |
+| `GET /tickets/form-options` | Signed in | The choices for the ticket form: active categories, teams, and mentors (never yourself) with their expertise and availability |
+| `POST /tickets` | Signed in | Creates a ticket (see the form below). With `submit: false` it stays a draft that only you can see |
+| `PATCH /tickets/{id}` | Creator, while a draft | Replaces the draft's fields. `message_ids` replaces the shared messages |
+| `POST /tickets/{id}/submit` | Creator, while a draft | Sends the draft to the mentors' queue |
+| `GET /mentors` | Signed in | Active mentors with their expertise, availability and whether they accept requests |
+| `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with every form field, the shared messages, and `routing_reason`: why it is with its mentor or in the queue |
+| `POST /tickets/{id}/accept` | The mentor the ticket was routed or assigned to, while assigned | Takes the ticket on: in progress |
+| `POST /tickets/{id}/decline` | The same mentor, while assigned | Needs a `reason`. Back to the queue, unassigned. It is not routed again |
+| `POST /tickets/{id}/assign` | Mentor: for a ticket in the queue, or one assigned to you; never your own | `{"mentor_id": ..., "reason": "..."}` (reason optional). The new mentor accepts or declines. Not yourself, not the person who asked, and only active mentors (`422 UNKNOWN_MENTOR`) |
 | `POST /tickets/{id}/claim` | Mentor, but not for their own ticket | Assigns the ticket to you |
 | `GET /tickets/{id}/messages` | Same as the ticket | Replies |
 | `POST /tickets/{id}/messages` | Creator, or assigned mentor | Adds a reply |
-| `POST /tickets/{id}/resolve` | Assigned mentor | Saves the resolution and closes the ticket |
+| `POST /tickets/{id}/resolve` | Assigned mentor, while in progress or waiting | Saves the resolution summary (`summary`). Replies stop |
+| `POST /tickets/{id}/request-information` | Assigned mentor, while in progress | Posts `question` as a reply. The ticket waits for the employee; their next reply sends it back |
+| `POST /tickets/{id}/resume` | Assigned mentor, while waiting | Back to in progress without an answer |
+| `POST /tickets/{id}/close` | Creator or assigned mentor, once resolved | Closes the ticket |
+| `POST /tickets/{id}/reopen` | Creator or assigned mentor, once resolved or closed | Needs a `reason`. Back to the same mentor, or to the queue if they are not available |
+| `POST /tickets/{id}/cancel` | Creator, before it is resolved | Optional `reason` |
+| `POST /tickets/{id}/reject` | Mentor, for a ticket in the queue or assigned to them, never their own | Needs a `reason`, which the creator sees |
+| `GET /tickets/{id}/attachments` | Same as the ticket | Files on the ticket and its replies, oldest first. `message_id` names the reply a file belongs to |
+| `POST /tickets/{id}/attachments` | Creator or assigned mentor, while replies are open; the creator also for a draft | Multipart `file`, and optional `message_id` of your own reply on this ticket. The same checks as documents: PDF, Word, text or Markdown, up to `MAX_UPLOAD_SIZE_MB`, real content only. At most 10 files per ticket (`409 TOO_MANY_ATTACHMENTS`) |
+| `GET /tickets/{id}/attachments/{attachment_id}` | Same as the ticket | Downloads the file. Checked on every download; anyone else gets 404 |
+| `GET /tickets/{id}/events` | Same as the ticket | The activity timeline, oldest first: `created`, `status_changed` and `assigned`, with who did it (`actor` is null for the system) and any reason |
 | `GET /knowledge/categories` | Reviewer, admin | The active document categories |
 | `GET /knowledge/access-options` | Reviewer, admin | The teams and roles a document can be shared with |
 | `GET /knowledge/sources?state=&category_id=&search=` | Reviewer, admin | Company documents. `state` is `in_use`, `needs_approval`, `rejected`, `processing`, `failed`, `expired` or `archived`. Without it, archived documents are left out |
@@ -57,6 +75,23 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `unassigned` | Mentors only: open tickets that nobody has claimed |
 | `assigned` | Mentors only: tickets assigned to you |
 
+## The ticket form
+
+`POST /tickets` and `PATCH /tickets/{id}` take:
+
+| Field | Rules |
+|---|---|
+| `title`, `description` | Required |
+| `priority` | `low`, `normal`, `high` or `urgent`. `urgent` needs `urgent_reason`; urgent tickets are listed first, with no promise of an immediate answer |
+| `category_id`, `preferred_team_id`, `preferred_mentor_id` | Optional. Must be an active category, a team, or a mentor other than yourself, from `form-options`. Otherwise `422 UNKNOWN_CATEGORY`, `UNKNOWN_TEAM` or `UNKNOWN_MENTOR` |
+| `tags` | Up to 5, each up to 30 characters. Stored in lower case without `#`, without repeats |
+| `attempted_steps`, `expected_outcome` | Optional text (5,000 and 2,000 characters) |
+| `message_ids` | Up to 20 of your own questions and AI answers from one conversation. Only these are copied (`shared_context.messages`, oldest first); nothing else from the conversation is shared. Someone else's message gives 404, messages from two conversations `422 SHARE_ONE_CONVERSATION`, other kinds of message `422 NOT_SHAREABLE` |
+| `message_id` | The older form: one answer, which brings its question. Not together with `message_ids` |
+| `submit` | `true` (default) sends the ticket at once; `false` saves a draft |
+
+The copy does not change when the conversation changes later.
+
 ## Signing in from a script
 
 1. Send `POST /auth/login` with `{"email": "...", "password": "..."}` and keep the cookies.
@@ -69,6 +104,8 @@ Lists accept `limit` (1 to 100, default 20) and `offset`. They return:
 ```json
 { "items": [], "total": 0 }
 ```
+
+Ticket lists also take filters, each only inside the tickets of the view: `status` and `priority` (each can be repeated), `category_id`, `min_age_days` (1 to 365: created at least that many days ago), `search` (up to 200 characters, found in the number, title or description, without wildcards) and `sort`: `priority` (most important first, then the oldest; the default for mentors), `oldest`, `newest` or `updated` (the default for `mine`). Each ticket in a list has its `category` and `first_response_at`: the first reply or resolution from a mentor.
 
 For messages of a conversation and replies on a ticket, `offset=0` returns the newest ones. Inside each page the oldest comes first, ready to show.
 
@@ -125,7 +162,7 @@ Every error has the same form. `message` is safe to show to the user.
 | 401 | Not signed in (`NOT_AUTHENTICATED`), or a wrong email or password (`INVALID_CREDENTIALS`) |
 | 403 | Your role may not do this (`PERMISSION_DENIED`), or the security token is missing (`CSRF_FAILED`) |
 | 404 | It does not exist, **or** you may not know that it exists |
-| 409 | Not possible in the current state, for example `TICKET_ALREADY_CLAIMED` |
+| 409 | Not possible in the current state, for example `TICKET_ALREADY_CLAIMED`, or `INVALID_TICKET_STATUS` for a change the ticket's status does not allow, such as editing a ticket that was already sent |
 | 413, 415 | The request or file is too large, or the file type is not supported |
 | 422 | Some fields are not valid. `details` names each field. A question above `MAX_QUESTION_CHARS` gives `QUESTION_TOO_LONG` |
 | 429 | Too many attempts (`RATE_LIMITED`): signing in, uploads, or questions (`RATE_LIMIT_CHAT_PER_MINUTE`). The header `Retry-After` says how many seconds to wait. A refused question is not saved |

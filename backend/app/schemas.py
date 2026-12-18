@@ -11,6 +11,8 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
+    model_validator,
 )
 
 from app.models import (
@@ -19,6 +21,7 @@ from app.models import (
     Message,
     Team,
     Ticket,
+    TicketEvent,
     TicketMessage,
     User,
     utcnow,
@@ -324,12 +327,46 @@ class AskOut(BaseModel):
 # --- Tickets -----------------------------------------------------------------------------------
 
 
+MAX_TAGS = 5
+MAX_SHARED_MESSAGES = 20
+
+
 class TicketIn(BaseModel):
+    """The escalation form (spec §7.6). Also used to save changes to a draft."""
+
     title: _text(200, 3)
     description: _text(5000, 3)
-    # "urgent" needs a reason and extra rules, which slice 3.2 adds.
-    priority: Literal["low", "normal", "high"] = "normal"
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    # Urgent needs a reason, and is not a promise of an immediate answer (D18).
+    urgent_reason: _text(1000, 3) | None = None
+    category_id: uuid.UUID | None = None
+    tags: list[_text(30)] = Field(default_factory=list, max_length=MAX_TAGS)
+    attempted_steps: _text(5000) | None = None
+    expected_outcome: _text(2000) | None = None
+    preferred_mentor_id: uuid.UUID | None = None
+    preferred_team_id: uuid.UUID | None = None
+    # One AI answer, shared with its question. Or: the chosen messages of one conversation (D14).
     message_id: uuid.UUID | None = None
+    message_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_SHARED_MESSAGES)
+    # False saves a draft that only its author sees.
+    submit: bool = True
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, tags: list[str]) -> list[str]:
+        """Lower case, without "#" and repeats, in the order given."""
+        cleaned = (tag.lstrip("#").strip().lower() for tag in tags)
+        return list(dict.fromkeys(tag for tag in cleaned if tag))
+
+    @model_validator(mode="after")
+    def _rules(self) -> "TicketIn":
+        if self.priority == "urgent" and not self.urgent_reason:
+            raise ValueError("Say why this is urgent. Urgent tickets are shown first.")
+        if self.priority != "urgent":
+            self.urgent_reason = None
+        if self.message_id and self.message_ids:
+            raise ValueError("Share either one answer or chosen messages, not both.")
+        return self
 
 
 class TicketReplyIn(BaseModel):
@@ -338,6 +375,29 @@ class TicketReplyIn(BaseModel):
 
 class TicketResolveIn(BaseModel):
     summary: _text(5000, 3)
+
+
+class TicketQuestionIn(BaseModel):
+    """What the mentor needs to know. It is posted as a reply."""
+
+    question: _text(5000, 3)
+
+
+class TicketReasonIn(BaseModel):
+    """Reopening and rejecting need a reason."""
+
+    reason: _text(1000, 3)
+
+
+class TicketAssignIn(BaseModel):
+    """Giving a ticket to another mentor. The reason is optional and shown in the timeline."""
+
+    mentor_id: uuid.UUID
+    reason: _text(1000) | None = None
+
+
+class TicketCancelIn(BaseModel):
+    reason: _text(1000) | None = None
 
 
 class SharedAnswer(AnswerFacts):
@@ -349,9 +409,41 @@ class SharedAnswer(AnswerFacts):
     sources: list[SourceOut]
 
 
+class SharedMessage(BaseModel):
+    """One message copied into a ticket. AI answers carry their sources and facts."""
+
+    id: uuid.UUID | None = None  # empty for tickets from before slice 3.2
+    sender_type: Literal["user", "assistant"]
+    content: str
+    created_at: datetime | None = None
+    answer: SharedAnswer | None = None
+
+
 class SharedContext(BaseModel):
-    question: str | None
-    answer: SharedAnswer | None
+    """Exactly the messages the employee chose to share, copied when the ticket was made (D14)."""
+
+    messages: list[SharedMessage]
+
+    @classmethod
+    def stored(cls, data: dict[str, Any] | None) -> "SharedContext | None":
+        """Tickets from before slice 3.2 hold one question and its answer."""
+        if not data:
+            return None
+        if "messages" in data:
+            return cls.model_validate(data)
+        messages = []
+        if data.get("question"):
+            messages.append(SharedMessage(sender_type="user", content=data["question"]))
+        if answer := data.get("answer"):
+            messages.append(
+                SharedMessage(
+                    sender_type="assistant",
+                    content=answer["content"],
+                    created_at=answer.get("created_at"),
+                    answer=answer,
+                )
+            )
+        return cls(messages=messages)
 
 
 class ReportOut(BaseModel):
@@ -375,15 +467,42 @@ class TicketSummary(Schema):
     status: str
     created_by: Person
     assigned_to: Person | None
+    category: CategoryOut | None
     created_at: datetime
     updated_at: datetime
+    first_response_at: datetime | None
+
+
+class Workload(BaseModel):
+    active: int
+    resolved_last_30_days: int
+    average_first_response_minutes: int | None
+
+
+class TicketCounts(BaseModel):
+    """Counts for one list of tickets, only ever of tickets the user may see (slice 3.5)."""
+
+    total: int
+    by_status: dict[str, int]
+    by_priority: dict[str, int]
+    # For a mentor's own tickets: what they have on, and how fast they answer.
+    workload: Workload | None = None
 
 
 class TicketOut(TicketSummary):
     description: str
+    tags: list[str]
+    attempted_steps: str | None
+    expected_outcome: str | None
+    urgent_reason: str | None
+    preferred_mentor: Person | None
+    preferred_team: TeamOut | None
     shared_context: SharedContext | None
     resolution_summary: str | None
     resolved_at: datetime | None
+    closed_at: datetime | None
+    # Why the ticket is with its mentor, or waits in the queue (slice 3.4).
+    routing_reason: str | None
     allowed_actions: list[str]
 
     @classmethod
@@ -392,9 +511,19 @@ class TicketOut(TicketSummary):
         return cls(
             **summary.model_dump(),
             description=ticket.description,
-            shared_context=ticket.visibility_context_json,
+            tags=[tag.name for tag in ticket.tags],
+            attempted_steps=ticket.attempted_steps,
+            expected_outcome=ticket.expected_outcome,
+            urgent_reason=ticket.urgent_reason,
+            preferred_mentor=Person.model_validate(ticket.preferred_mentor)
+            if ticket.preferred_mentor
+            else None,
+            preferred_team=TeamOut.of(ticket.preferred_team) if ticket.preferred_team else None,
+            shared_context=SharedContext.stored(ticket.visibility_context_json),
             resolution_summary=ticket.resolution_summary,
             resolved_at=ticket.resolved_at,
+            closed_at=ticket.closed_at,
+            routing_reason=ticket.routing_reason,
             allowed_actions=actions,
         )
 
@@ -408,6 +537,65 @@ class TicketMessageOut(Schema):
     @classmethod
     def of(cls, message: TicketMessage) -> "TicketMessageOut":
         return cls.model_validate(message)
+
+
+class TicketAttachmentOut(Schema):
+    """A file on a ticket, or on one reply when `message_id` is set. Never the storage key."""
+
+    id: uuid.UUID
+    message_id: uuid.UUID | None
+    file_name: str = Field(validation_alias="original_filename")
+    mime_type: str
+    size: int = Field(validation_alias="file_size")
+    uploaded_by: Person
+    created_at: datetime
+
+
+class MentorOut(Person):
+    """What employees may see to choose a mentor: no contact details, no workload."""
+
+    team: str | None
+    expertise_tags: list[str]
+    availability_status: Literal["available", "busy", "away"]
+    accepting_requests: bool
+
+
+class TicketFormOptions(BaseModel):
+    categories: list[CategoryOut]
+    teams: list[TeamOut]
+    mentors: list[MentorOut]
+
+
+class TicketEventOut(BaseModel):
+    """One line of the activity timeline. `actor` is empty for changes made by the system."""
+
+    id: uuid.UUID
+    kind: Literal["created", "status_changed", "assigned", "attachment_added"]
+    actor: Person | None
+    from_status: str | None
+    to_status: str | None
+    reason: str | None
+    # For "assigned": the new mentor, or empty when the ticket went back to the queue.
+    mentor: Person | None
+    # For "attachment_added": the name of the file.
+    file_name: str | None = None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, event: TicketEvent, people: dict[str, User]) -> "TicketEventOut":
+        old, new = event.old_value_json or {}, event.new_value_json or {}
+        mentor = people.get(new.get("mentor_id") or "")
+        return cls(
+            id=event.id,
+            kind=event.event_type,
+            actor=Person.model_validate(event.actor) if event.actor else None,
+            from_status=old.get("status"),
+            to_status=new.get("status"),
+            reason=new.get("reason"),
+            mentor=Person.model_validate(mentor) if mentor else None,
+            file_name=new.get("file_name"),
+            created_at=event.created_at,
+        )
 
 
 # --- Dashboard and system ----------------------------------------------------------------------

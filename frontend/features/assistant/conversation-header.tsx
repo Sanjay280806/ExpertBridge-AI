@@ -1,12 +1,13 @@
 "use client";
 
-import { Archive, ArchiveRestore, Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, MessagesSquare, Pencil } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { errorMessage } from "@/lib/api";
 import type { Conversation } from "@/types/api";
 
@@ -60,7 +61,14 @@ export function ConversationHeader({
         )}
       </h1>
       {conversation && (
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
+          {/* Any conversation can be escalated, whatever the AI answered (slice 3.2). */}
+          <EscalateDialog
+            label="Share with a mentor"
+            variant="outline"
+            icon={MessagesSquare}
+            conversationId={id}
+          />
           <Button variant="ghost" size="sm" onClick={() => setRenaming(true)}>
             <Pencil aria-hidden /> Rename
           </Button>

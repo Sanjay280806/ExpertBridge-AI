@@ -14,7 +14,6 @@ from app.schemas import (
     PageOf,
     ReportIn,
     ReportOut,
-    SharedContext,
 )
 from app.services import feedback
 from app.services.auth import CurrentUser
@@ -54,7 +53,8 @@ def list_reports(
                 details=item.details,
                 status=item.status,
                 created_at=item.created_at,
-                **SharedContext.model_validate(item.shared_json).model_dump(),
+                question=item.shared_json.get("question"),
+                answer=item.shared_json.get("answer"),
             )
             for item in items
         ],

@@ -13,8 +13,19 @@ import { RequirePermission } from "@/features/auth/session";
 import { HomeView } from "@/features/dashboard/home-view";
 import { KnowledgeView } from "@/features/knowledge/knowledge-view";
 import { SourceDetailView } from "@/features/knowledge/source-detail-view";
+import { MentorQueueView, MyTicketsView } from "@/features/tickets/ticket-pages";
 import { TicketView } from "@/features/tickets/ticket-view";
-import type { AIHealth, IngestionHealth, KnowledgeSource, Me, Message } from "@/types/api";
+import type {
+  AIHealth,
+  IngestionHealth,
+  KnowledgeSource,
+  Me,
+  Message,
+  Ticket,
+  TicketAttachment,
+  TicketEvent,
+  TicketFormOptions,
+} from "@/types/api";
 
 import { answer, failure, junior, mentor, mockApi, question, show, sse, ticket } from "./helpers";
 import { routerPush } from "./setup";
@@ -111,6 +122,25 @@ test("a page without permission explains why", () => {
 
 // --- Conversation --------------------------------------------------------------------------------
 
+const formOptions: TicketFormOptions = {
+  categories: [
+    { id: "cat-git", name: "Git and version control" },
+    { id: "cat-db", name: "Databases and SQL" },
+  ],
+  teams: [{ id: "team-pay", name: "Payments", department: "Engineering" }],
+  mentors: [
+    {
+      id: mentor.id,
+      name: mentor.name,
+      job_title: null,
+      team: "Payments",
+      expertise_tags: ["Databases and SQL", "PostgreSQL"],
+      availability_status: "available",
+      accepting_requests: true,
+    },
+  ],
+};
+
 function conversationApi(items: Message[], more: Parameters<typeof mockApi>[0] = {}) {
   const conversation = { id: "c1", title: "Undo a commit", status: "active" };
   return mockApi({
@@ -118,6 +148,7 @@ function conversationApi(items: Message[], more: Parameters<typeof mockApi>[0] =
     "GET /conversations": { items: [], total: 0 },
     "GET /conversations/c1": conversation,
     "GET /conversations/c1/messages": { items, total: items.length },
+    "GET /tickets/form-options": formOptions,
     ...more,
   });
 }
@@ -806,7 +837,16 @@ test("escalating shows exactly what is shared and sends the chosen answer", asyn
     description:
       "The AI assistant answered this, but I still need help.\n\nHow do I undo a commit?",
     priority: "high",
-    message_id: "answer-1",
+    urgent_reason: null,
+    category_id: null,
+    tags: [],
+    attempted_steps: null,
+    expected_outcome: null,
+    preferred_mentor_id: null,
+    preferred_team_id: null,
+    // Only the answer and its question, not the older question (D14).
+    message_ids: ["question-1", "answer-1"],
+    submit: true,
   });
 });
 
@@ -947,6 +987,17 @@ test("after a lost connection, a late answer is not called a question that was n
 
 // --- Ticket --------------------------------------------------------------------------------------
 
+const created: TicketEvent = {
+  id: "e1",
+  kind: "created",
+  actor: { id: junior.id, name: junior.name, job_title: null },
+  from_status: null,
+  to_status: "open",
+  reason: null,
+  mentor: null,
+  created_at: "2026-12-01T10:00:00Z",
+};
+
 function ticketApi(changes: object, more: Parameters<typeof mockApi>[0] = {}) {
   return mockApi({
     "GET /tickets/ticket-1": { ...ticket, ...changes },
@@ -961,6 +1012,8 @@ function ticketApi(changes: object, more: Parameters<typeof mockApi>[0] = {}) {
       ],
       total: 1,
     },
+    "GET /tickets/ticket-1/events": [created],
+    "GET /tickets/ticket-1/attachments": [],
     ...more,
   });
 }
@@ -1435,3 +1488,631 @@ test("a team document needs at least one team before it is uploaded", async () =
   expect(body.get("access_scope")).toBe("team");
   expect(body.getAll("team_ids")).toEqual(["team-payments"]);
 });
+
+// --- Slice 3.1: the full ticket lifecycle --------------------------------------------------------
+
+test("only the changes the backend allows are offered as buttons", async () => {
+  ticketApi({ status: "resolved", allowed_actions: ["close", "reopen"] });
+  show(<TicketView id="ticket-1" />, junior);
+  const actions = await screen.findByRole("group", { name: "Ticket actions" });
+  expect(
+    within(actions)
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim()),
+  ).toEqual(["Close ticket", "Reopen ticket"]);
+  expect(screen.getByText("Resolved")).toBeInTheDocument();
+});
+
+test("reopening needs a reason, which is sent with the request", async () => {
+  const calls = ticketApi(
+    { status: "closed", allowed_actions: ["reopen"] },
+    { "POST /tickets/ticket-1/reopen": { ...ticket, status: "in_progress" } },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Reopen ticket" }));
+  const dialog = screen.getByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Reopen ticket" }));
+  expect(within(dialog).getByText("Write at least 3 characters")).toBeInTheDocument();
+  await userEvent.type(within(dialog).getByLabelText("Why does it need more work?"), "Broke again");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Reopen ticket" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(calls.find((call) => call.path.endsWith("/reopen"))?.body).toEqual({
+    reason: "Broke again",
+  });
+});
+
+test("cancelling works without a reason and can be called off", async () => {
+  const calls = ticketApi(
+    { allowed_actions: ["reply", "cancel"] },
+    { "POST /tickets/ticket-1/cancel": { ...ticket, status: "cancelled" } },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel ticket" }));
+  await userEvent.click(screen.getByRole("button", { name: "Keep ticket" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(calls.some((call) => call.path.endsWith("/cancel"))).toBe(false);
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel ticket" }));
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel ticket" }),
+  );
+  await waitFor(() =>
+    expect(calls.find((call) => call.path.endsWith("/cancel"))?.body).toEqual({}),
+  );
+});
+
+test("the mentor asks for information, and the employee is told what to do", async () => {
+  const waiting = {
+    status: "waiting_for_employee",
+    assigned_to: { id: mentor.id, name: mentor.name, job_title: null },
+  };
+  const calls = ticketApi(
+    { status: "in_progress", allowed_actions: ["reply", "request_information", "resolve"] },
+    { "POST /tickets/ticket-1/request-information": { ...ticket, ...waiting } },
+  );
+  const { unmount } = show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask for information" }));
+  await userEvent.type(screen.getByLabelText("What do you need to know?"), "Which version?");
+  await userEvent.click(screen.getByRole("button", { name: "Send question" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.path.endsWith("/request-information"))?.body).toEqual({
+      question: "Which version?",
+    }),
+  );
+  unmount();
+
+  ticketApi({ ...waiting, allowed_actions: ["reply", "cancel"] });
+  show(<TicketView id="ticket-1" />, junior);
+  expect(
+    await screen.findByText(
+      `${mentor.name} needs more information. Answer with a reply, and the ticket goes back to them.`,
+    ),
+  ).toBeInTheDocument();
+});
+
+test("the timeline shows who changed what, and the reason", async () => {
+  ticketApi(
+    { status: "rejected", allowed_actions: [] },
+    {
+      "GET /tickets/ticket-1/events": [
+        created,
+        {
+          ...created,
+          id: "e2",
+          kind: "status_changed",
+          actor: { id: mentor.id, name: mentor.name, job_title: null },
+          from_status: "open",
+          to_status: "rejected",
+          reason: "Ask the office desk.",
+        },
+        { ...created, id: "e3", kind: "assigned", actor: null, to_status: null },
+      ],
+    },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  const activity = await screen.findByRole("region", { name: "Activity" });
+  const lines = await within(activity).findAllByRole("listitem");
+  expect(lines.map((line) => line.textContent)).toEqual([
+    expect.stringContaining(`${junior.name} (you) created the ticket`),
+    expect.stringMatching(
+      new RegExp(`${mentor.name} changed the status to rejected.*Reason: Ask the office desk.`),
+    ),
+    expect.stringContaining("ExpertBridge returned the ticket to the queue"),
+  ]);
+  // The reason is also shown at the top, where the employee looks first.
+  expect(screen.getByRole("status")).toHaveTextContent(
+    `${mentor.name} rejected this ticket.Reason: Ask the office desk.`,
+  );
+});
+
+// --- Slice 3.2: the full escalation form ---------------------------------------------------------
+
+test("from the conversation, nothing is shared until messages are ticked", async () => {
+  const older = { ...question, id: "question-0", content: "An older private question" };
+  const calls = conversationApi([older, question, answer], {
+    "POST /tickets": () => ({ status: 201, body: ticket }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Share with a mentor" }));
+  const dialog = await screen.findByRole("dialog");
+  const preview = within(dialog).getByRole("region", { name: "What will be shared" });
+  expect(preview).toHaveTextContent("Nothing from your AI conversations is shared.");
+
+  const choices = within(dialog).getByRole("group", { name: "Messages to share" });
+  await userEvent.click(
+    within(choices).getByRole("checkbox", { name: /An older private question/ }),
+  );
+  expect(preview).toHaveTextContent("An older private question");
+  expect(preview).not.toHaveTextContent("Use git revert");
+
+  await userEvent.type(within(dialog).getByLabelText("Title"), "Old question");
+  await userEvent.type(within(dialog).getByLabelText("What do you need help with?"), "Help");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Create ticket" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.path === "/tickets")?.body).toMatchObject({
+      message_ids: ["question-0"],
+      submit: true,
+    }),
+  );
+});
+
+test("urgent needs a reason and promises no immediate response", async () => {
+  const calls = conversationApi([question, answer]);
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.selectOptions(within(dialog).getByLabelText("Priority"), "urgent");
+  expect(dialog).toHaveTextContent("Not a guaranteed immediate response.");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Create ticket" }));
+  expect(await within(dialog).findByText("Say why this is urgent")).toBeInTheDocument();
+  expect(calls.some((call) => call.path === "/tickets")).toBe(false);
+});
+
+test("the category found by the AI is suggested and can be changed", async () => {
+  const categorised = { ...answer, category: "Git and version control" };
+  conversationApi([question, categorised]);
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog");
+  const category = within(dialog).getByLabelText("Category");
+  await waitFor(() => expect(category).toHaveValue("cat-git"));
+  expect(dialog).toHaveTextContent("Suggested by the AI from your question.");
+  expect(within(dialog).getByRole("region", { name: "What will be shared" })).toHaveTextContent(
+    "Git and version control",
+  );
+  await userEvent.selectOptions(category, "cat-db");
+  expect(dialog).not.toHaveTextContent("Suggested by the AI");
+});
+
+test("a ticket can be saved as a draft with every field", async () => {
+  const calls = conversationApi([question, answer], {
+    "POST /tickets": () => ({ status: 201, body: { ...ticket, status: "draft" } }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.type(within(dialog).getByLabelText("What have you tried? (optional)"), "revert");
+  await userEvent.type(within(dialog).getByLabelText("What should happen? (optional)"), "Undone");
+  await userEvent.type(within(dialog).getByLabelText("Tags (optional)"), "Git, #undo, git");
+  await userEvent.selectOptions(
+    within(dialog).getByLabelText("Preferred mentor (optional)"),
+    mentor.id,
+  );
+  await userEvent.selectOptions(
+    within(dialog).getByLabelText("Preferred team (optional)"),
+    "team-pay",
+  );
+  const preview = within(dialog).getByRole("region", { name: "What will be shared" });
+  expect(preview).toHaveTextContent("git, undo");
+  expect(preview).toHaveTextContent(mentor.name);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save as draft" }));
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tickets/ticket-1"));
+  expect(calls.find((call) => call.path === "/tickets")?.body).toMatchObject({
+    tags: ["git", "undo"],
+    attempted_steps: "revert",
+    expected_outcome: "Undone",
+    preferred_mentor_id: mentor.id,
+    preferred_team_id: "team-pay",
+    submit: false,
+  });
+}, 15_000);
+
+test("a draft is edited and sent from its page", async () => {
+  const draft = {
+    ...ticket,
+    status: "draft" as const,
+    tags: ["git"],
+    allowed_actions: ["edit", "submit", "cancel"] as Ticket["allowed_actions"],
+  };
+  const calls = ticketApi(draft, {
+    "GET /tickets/form-options": formOptions,
+    "PATCH /tickets/ticket-1": () => ({ body: draft }),
+    "POST /tickets/ticket-1/submit": () => ({ body: { ...draft, status: "open" } }),
+  });
+  show(<TicketView id="ticket-1" />, junior);
+  expect(await screen.findByText(/This is a draft. Only you can see it./)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit draft EB-000001" });
+  expect(within(dialog).getByLabelText("Tags (optional)")).toHaveValue("git");
+  // The shared messages of the draft can be kept or removed.
+  const kept = within(dialog).getByRole("checkbox", { name: /How do I undo a commit/ });
+  expect(kept).toBeChecked();
+  await userEvent.click(kept);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save draft" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+      message_ids: ["answer-1"],
+      submit: false,
+    }),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Send ticket" }));
+  await waitFor(() =>
+    expect(calls.some((call) => call.path === "/tickets/ticket-1/submit")).toBe(true),
+  );
+});
+
+test("the mentor sees every detail of the form and only the shared messages", async () => {
+  ticketApi({
+    status: "open",
+    priority: "urgent",
+    urgent_reason: "Payments are blocked.",
+    category: { id: "cat-db", name: "Databases and SQL" },
+    tags: ["postgresql"],
+    attempted_steps: "Ran it twice.",
+    expected_outcome: "It finishes.",
+    preferred_team: { id: "team-pay", name: "Payments", department: "Engineering" },
+    allowed_actions: ["claim", "reject"],
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  const details = await screen.findByRole("region", { name: /needs/ });
+  expect(details).toHaveTextContent("Why it is urgentPayments are blocked.");
+  expect(details).toHaveTextContent("What was triedRan it twice.");
+  expect(details).toHaveTextContent("What should happenIt finishes.");
+  expect(screen.getByText("Not a guaranteed immediate response.")).toBeInTheDocument();
+  expect(screen.getByText("Databases and SQL")).toBeInTheDocument();
+  expect(screen.getByText("postgresql")).toBeInTheDocument();
+  const shared = screen.getByRole("region", { name: "Shared from the AI conversation" });
+  expect(within(shared).getByText("How do I undo a commit?")).toBeInTheDocument();
+  expect(within(shared).getByRole("article", { name: "AI answer" })).toBeInTheDocument();
+});
+
+// --- Slice 3.3: files on tickets and replies -----------------------------------------------------
+
+const logFile = (changes: Partial<TicketAttachment> = {}): TicketAttachment => ({
+  id: "file-1",
+  message_id: null,
+  file_name: "error-log.md",
+  mime_type: "text/markdown",
+  size: 2048,
+  uploaded_by: { id: junior.id, name: junior.name, job_title: null },
+  created_at: "2026-12-01T10:30:00Z",
+  ...changes,
+});
+
+test("files on the ticket and on a reply are shown where they belong and can be downloaded", async () => {
+  const fix = logFile({ id: "file-2", message_id: "m1", file_name: "fix.txt" });
+  const calls = ticketApi(
+    { allowed_actions: [] },
+    {
+      "GET /tickets/ticket-1/attachments": [logFile(), fix],
+      "GET /tickets/ticket-1/attachments/file-2": "Run the migration again.",
+    },
+  );
+  const createObjectURL = vi.fn(() => "blob:fix");
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  show(<TicketView id="ticket-1" />, junior);
+
+  const onTicket = await screen.findByRole("list", { name: "Files on the ticket" });
+  expect(onTicket).toHaveTextContent("error-log.md");
+  expect(onTicket).toHaveTextContent("2 KB");
+  const onReply = await screen.findByRole("list", { name: `Files from ${mentor.name}` });
+  expect(onReply).toHaveTextContent("fix.txt");
+  expect(onReply).not.toHaveTextContent("error-log.md");
+  // Nothing can be added once the ticket does not allow it.
+  expect(screen.queryByLabelText("Add files")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Files (optional)")).not.toBeInTheDocument();
+
+  await userEvent.click(within(onReply).getByRole("button", { name: "Download fix.txt" }));
+  await waitFor(() => expect(click).toHaveBeenCalled());
+  expect(calls.some((call) => call.path === "/tickets/ticket-1/attachments/file-2")).toBe(true);
+  click.mockRestore();
+});
+
+test("a refused download is explained", async () => {
+  ticketApi(
+    {},
+    {
+      "GET /tickets/ticket-1/attachments": [logFile()],
+      "GET /tickets/ticket-1/attachments/file-1": failure(
+        404,
+        "NOT_FOUND",
+        "We could not find this file.",
+      ),
+    },
+  );
+  show(
+    <>
+      <TicketView id="ticket-1" />
+      <Toaster />
+    </>,
+    junior,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Download error-log.md" }, { timeout: 5000 }),
+  );
+  expect(await screen.findByText("We could not find this file.")).toBeInTheDocument();
+});
+
+test("files chosen for a reply are sent with it, and wrong files are refused at once", async () => {
+  const user = userEvent.setup({ applyAccept: false });
+  const calls = ticketApi(
+    { allowed_actions: ["reply", "attach"] },
+    {
+      "POST /tickets/ticket-1/messages": () => ({
+        status: 201,
+        body: {
+          id: "m2",
+          body: "See the log.",
+          created_at: "2026-12-01T12:00:00Z",
+          sender: { id: junior.id, name: junior.name, job_title: null },
+        },
+      }),
+      "POST /tickets/ticket-1/attachments": () => ({ status: 201, body: logFile() }),
+    },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  const picker = await screen.findByLabelText("Files (optional)");
+  await user.upload(picker, [
+    new File(["# Log"], "error-log.md", { type: "text/markdown" }),
+    new File(["MZ"], "tool.exe"),
+  ]);
+  expect(screen.getByText(/tool.exe: Choose a PDF, Word/)).toBeInTheDocument();
+  const chosen = screen.getByRole("list", { name: "Files to send" });
+  expect(chosen).toHaveTextContent("error-log.md");
+  expect(chosen).not.toHaveTextContent("tool.exe");
+
+  await user.type(screen.getByLabelText("Your reply"), "See the log.");
+  await user.click(screen.getByRole("button", { name: "Send reply" }));
+  await waitFor(() =>
+    expect(
+      calls.some((call) => call.method === "POST" && call.path === "/tickets/ticket-1/attachments"),
+    ).toBe(true),
+  );
+  const uploads = calls.filter(
+    (call) => call.method === "POST" && call.path === "/tickets/ticket-1/attachments",
+  );
+  expect(uploads).toHaveLength(1);
+  const body = uploads[0].body as FormData;
+  expect(body.get("message_id")).toBe("m2");
+  expect((body.get("file") as File).name).toBe("error-log.md");
+  await waitFor(() =>
+    expect(screen.queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument(),
+  );
+});
+
+test("files can be added to the ticket itself while that is allowed", async () => {
+  const calls = ticketApi(
+    { allowed_actions: ["reply", "attach", "cancel"] },
+    {
+      "POST /tickets/ticket-1/attachments": () => ({
+        status: 400 + 22,
+        body: {
+          error: { code: "FILE_EMPTY", message: "This file has no text in it.", details: [] },
+        },
+      }),
+    },
+  );
+  show(<TicketView id="ticket-1" />, junior);
+  expect(await screen.findByText("No files yet.")).toBeInTheDocument();
+  await userEvent.upload(screen.getByLabelText("Add files"), new File([" "], "empty.md"));
+  await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+  // A file the API refuses is named with the reason.
+  expect(
+    await screen.findByText("empty.md was not added: This file has no text in it."),
+  ).toBeInTheDocument();
+  const body = calls.find(
+    (call) => call.method === "POST" && call.path === "/tickets/ticket-1/attachments",
+  )!.body as FormData;
+  expect(body.get("message_id")).toBeNull();
+});
+
+test("files chosen in the escalation form are previewed and added to the new ticket", async () => {
+  const calls = conversationApi([question, answer], {
+    "POST /tickets": () => ({ status: 201, body: ticket }),
+    "POST /tickets/ticket-1/attachments": () => ({ status: 201, body: logFile() }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.upload(
+    within(dialog).getByLabelText("Files (optional)"),
+    new File(["# Log"], "error-log.md", { type: "text/markdown" }),
+  );
+  expect(within(dialog).getByRole("region", { name: "What will be shared" })).toHaveTextContent(
+    "Fileserror-log.md",
+  );
+  await userEvent.click(within(dialog).getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tickets/ticket-1"));
+  const paths = calls.filter((call) => call.method === "POST").map((call) => call.path);
+  expect(paths).toEqual(["/tickets", "/tickets/ticket-1/attachments"]);
+});
+
+// --- Slice 3.4: routing, accept, decline and assign ----------------------------------------------
+
+const routed = {
+  status: "assigned",
+  assigned_to: { id: mentor.id, name: mentor.name, job_title: null },
+  routing_reason: `${mentor.name} knows Databases and SQL.`,
+  allowed_actions: ["accept", "decline", "assign", "reject"],
+};
+
+const otherMentor = {
+  id: "mentor-2",
+  name: "Tomas Silva",
+  job_title: null,
+  team: "Mobile apps",
+  expertise_tags: ["Frontend development", "React"],
+  availability_status: "busy" as const,
+  accepting_requests: true,
+};
+
+test("a routed ticket says why, and its mentor accepts it", async () => {
+  const calls = ticketApi(routed, {
+    "POST /tickets/ticket-1/accept": () => ({ body: { ...ticket, status: "in_progress" } }),
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  expect(await screen.findByText(`${mentor.name} knows Databases and SQL.`)).toBeInTheDocument();
+  expect(screen.getByText(/This ticket was given to you/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Accept ticket" }));
+  await waitFor(() =>
+    expect(calls.some((call) => call.path === "/tickets/ticket-1/accept")).toBe(true),
+  );
+});
+
+test("declining needs a reason and sends the ticket back to the queue", async () => {
+  const calls = ticketApi(routed, {
+    "POST /tickets/ticket-1/decline": () => ({ body: { ...ticket, status: "open" } }),
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.click(await screen.findByRole("button", { name: "Decline" }));
+  const dialog = await screen.findByRole("dialog", { name: "Decline EB-000001" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Decline ticket" }));
+  expect(await within(dialog).findByText("Write at least 3 characters")).toBeInTheDocument();
+  await userEvent.type(within(dialog).getByLabelText("Why can you not take it?"), "On leave.");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Decline ticket" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.path === "/tickets/ticket-1/decline")?.body).toEqual({
+      reason: "On leave.",
+    }),
+  );
+});
+
+test("a mentor passes a ticket on to another mentor", async () => {
+  const calls = ticketApi(
+    { ...routed, status: "in_progress", allowed_actions: ["reply", "assign", "resolve"] },
+    {
+      "GET /mentors": [
+        { ...otherMentor, id: mentor.id, name: mentor.name },
+        otherMentor,
+        { ...otherMentor, id: junior.id, name: junior.name },
+      ],
+      "POST /tickets/ticket-1/assign": () => ({
+        body: { ...ticket, status: "assigned", assigned_to: otherMentor },
+      }),
+    },
+  );
+  show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.click(await screen.findByRole("button", { name: "Pass to another mentor" }));
+  const dialog = await screen.findByRole("dialog", { name: "Pass EB-000001 on" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+  const select = within(dialog).getByLabelText("Senior mentor");
+  expect(select).toHaveAttribute("aria-invalid", "true");
+  expect(calls.some((call) => call.path === "/tickets/ticket-1/assign")).toBe(false);
+  // Neither yourself nor the person who asked can be chosen.
+  await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
+  expect(select).toHaveTextContent("Tomas Silva: Frontend development, React (busy)");
+  await userEvent.selectOptions(select, "mentor-2");
+  await userEvent.type(within(dialog).getByLabelText(/Note for the timeline/), "React problem.");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.path === "/tickets/ticket-1/assign")?.body).toEqual({
+      mentor_id: "mentor-2",
+      reason: "React problem.",
+    }),
+  );
+});
+
+test("the employee sees who the ticket went to and why", async () => {
+  ticketApi({ ...routed, allowed_actions: ["reply", "attach", "cancel"] });
+  show(<TicketView id="ticket-1" />, junior);
+  expect(
+    await screen.findByText(`${mentor.name} has been asked to take this ticket.`, { exact: false }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(`${mentor.name} knows Databases and SQL.`)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Accept ticket" })).not.toBeInTheDocument();
+});
+
+// --- Slice 3.5: filters, counts and workload -----------------------------------------------------
+
+const listOf = (...tickets: (typeof ticket)[]) => ({ items: tickets, total: tickets.length });
+
+function queryOf(path: string): URLSearchParams {
+  return new URLSearchParams(path.split("?")[1] ?? "");
+}
+
+test("an employee filters their own tickets, and counts filter too", async () => {
+  const urgent = { ...ticket, id: "t2", ticket_number: "EB-000002", priority: "urgent" as const };
+  const calls = mockApi({
+    "GET /tickets/form-options": formOptions,
+    "GET /tickets/summary": {
+      total: 2,
+      by_status: { open: 2 },
+      by_priority: { normal: 1, urgent: 1 },
+      workload: null,
+    },
+    "GET /tickets": ({ path }: { path: string }) => {
+      const query = queryOf(path);
+      if (query.get("search") === "nothing") return { body: listOf() };
+      return { body: query.get("priority") === "urgent" ? listOf(urgent) : listOf(ticket, urgent) };
+    },
+  });
+  show(<MyTicketsView />, junior);
+  const counts = await screen.findByRole("group", { name: "Your tickets" });
+  expect(counts).toHaveTextContent("2 in total:");
+  await userEvent.click(within(counts).getByRole("button", { name: "Urgent: 1" }));
+  expect(within(counts).getByRole("button", { name: "Urgent: 1" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await waitFor(() => expect(screen.queryByText("How do I undo a commit?")).toBeNull());
+  expect(screen.getByLabelText("Priority")).toHaveValue("urgent");
+
+  await userEvent.selectOptions(screen.getByLabelText("Status"), "open");
+  await userEvent.selectOptions(screen.getByLabelText("Category"), "cat-git");
+  await userEvent.selectOptions(screen.getByLabelText("Age"), "7");
+  await waitFor(() => {
+    const query = queryOf(calls.filter((call) => call.path.startsWith("/tickets?")).at(-1)!.path);
+    expect(Object.fromEntries(query)).toMatchObject({
+      view: "mine",
+      priority: "urgent",
+      status: "open",
+      category_id: "cat-git",
+      min_age_days: "7",
+    });
+  });
+
+  await userEvent.type(screen.getByLabelText("Search tickets"), "nothing");
+  expect(await screen.findByText("No tickets match these filters")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(2));
+  expect(screen.getByLabelText("Search tickets")).toHaveValue("");
+}, 15_000);
+
+test("a mentor finds the oldest urgent ticket and sees their workload", async () => {
+  const calls = mockApi({
+    "GET /tickets/form-options": formOptions,
+    "GET /tickets/summary": ({ path }: { path: string }) => ({
+      body:
+        queryOf(path).get("view") === "assigned"
+          ? {
+              total: 1,
+              by_status: { in_progress: 1 },
+              by_priority: { high: 1 },
+              workload: {
+                active: 1,
+                resolved_last_30_days: 4,
+                average_first_response_minutes: 95,
+              },
+            }
+          : { total: 1, by_status: { open: 1 }, by_priority: { urgent: 1 }, workload: null },
+    }),
+    "GET /tickets": listOf(ticket),
+  });
+  show(<MentorQueueView />, mentor);
+  expect(await screen.findByText(/1 active · 4 resolved in the last 30 days/)).toHaveTextContent(
+    "first response after 1 h 35 min on average",
+  );
+  const waiting = await screen.findByRole("group", { name: "Waiting tickets" });
+  // The waiting list is all open tickets, so it has no status counts.
+  expect(waiting).toHaveTextContent("Urgent: 1");
+  expect(waiting).not.toHaveTextContent("Waiting for a mentor: 1");
+
+  await userEvent.selectOptions(screen.getByLabelText("Priority"), "urgent");
+  await userEvent.selectOptions(screen.getByLabelText("Sort"), "oldest");
+  await userEvent.selectOptions(screen.getByLabelText("Status"), "in_progress");
+  await waitFor(() => {
+    const lists = calls
+      .filter((call) => call.path.startsWith("/tickets?"))
+      .map((c) => queryOf(c.path));
+    const last = (view: string) => lists.filter((query) => query.get("view") === view).at(-1)!;
+    expect(Object.fromEntries(last("unassigned"))).toMatchObject({
+      priority: "urgent",
+      sort: "oldest",
+    });
+    expect(last("unassigned").has("status")).toBe(false);
+    expect(last("assigned").get("status")).toBe("in_progress");
+  });
+}, 15_000);

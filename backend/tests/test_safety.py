@@ -255,4 +255,5 @@ def test_risky_question_gets_a_mentor_recommendation_and_a_high_priority_ticket(
 
     ticket = escalate(junior, reply["id"])
     shared = sign_in("mentor1").get(f"/api/v1/tickets/{ticket['id']}").json()
-    assert shared["shared_context"]["answer"]["escalation_reasons"] == reply["escalation_reasons"]
+    answer = shared["shared_context"]["messages"][-1]["answer"]
+    assert answer["escalation_reasons"] == reply["escalation_reasons"]

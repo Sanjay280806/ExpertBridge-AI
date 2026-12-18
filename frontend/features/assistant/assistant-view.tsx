@@ -274,6 +274,7 @@ function MessageItem({
       label="Ask a senior employee"
       variant={primary ? "default" : "outline"}
       share={{ message, question: question?.content }}
+      conversationId={conversationId}
       open={escalating}
       onOpenChange={setEscalating}
     />

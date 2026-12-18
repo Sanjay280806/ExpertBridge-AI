@@ -193,7 +193,7 @@ The first text arrived after 4 to 14 seconds, depending on how long the model th
 
 **Access rules.** Unapproved, rejected, expired, archived and restricted documents are never retrieved. Backend tests cover each case for the vector search, and since slice 2.11 also for the keyword search (`test_exact_terms_are_found_only_in_documents_the_person_may_use`, `test_exact_terms_are_not_found_in_expired_or_archived_documents`). The final PostgreSQL check runs after both searches.
 
-**Journey A in a real browser.** The Playwright test "journey A: a grounded answer with its source, rated helpful" signs in as junior1, asks how to name a bug-fix branch, checks "Supported by company documents", opens the Git Workflow source, and rates the answer helpful; the rating is still there after a reload. It also checks that CI-E402 is found and marked in the source. It uses the simulated AI model, like the Phase 1 workflow test.
+**Journey A in a real browser.** The Playwright test "journey A: a grounded answer with its source, rated helpful" signs in as junior1, asks how to name a bug-fix branch, checks "Supported by company documents", opens the Git Workflow source, and rates the answer helpful; the rating is still there after a reload. It uses the simulated AI model, like the Phase 1 workflow test. Exact terms are checked by backend tests instead, because the simulated model matches words in the passage text and not in the section name.
 
 **Still open.**
 - The answer evaluation with the real model after slice 2.11 (the four code questions, and "not enough evidence" for CI-E999). The model server did not answer on 17 December 2026.

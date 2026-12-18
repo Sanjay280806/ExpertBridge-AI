@@ -80,15 +80,36 @@ The model's reasoning text is removed. It is never shown, stored or logged.
 
 ## How a question reaches a mentor
 
-Creating a ticket copies the question, the answer and the sources into the ticket. The mentor sees this copy and never the conversation. The AI model is not needed for any of this.
+The employee chooses which of their questions and answers to share, and the form shows a preview of exactly what the mentor will see. Creating the ticket copies only those messages, with each answer's sources, into the ticket (D14). The mentor sees this copy and never the conversation. The AI model is not needed for any of this.
 
-The ticket status can only change along this path, and only in `state_machine.py`:
+The form also has a category (the one the AI found is suggested and can be changed), tags, what was tried, the expected outcome, and a preferred mentor or team. Urgent needs a reason and is listed first, without a promise of an immediate answer (D18). A ticket can be saved as a draft, which only its creator sees, edited, and sent later. Each mentor has a profile with their expertise and availability; the two demo mentors cover databases and frontend work. Routing by these profiles follows in slice 3.4.
+
+The ticket status can only change along the table in `state_machine.py` (spec §7.6, slice 3.1). Any other change is refused with `INVALID_TICKET_STATUS`:
 
 ```text
-open → assigned → in progress → resolved
+open → assigned → in progress ⇄ waiting for the employee → resolved → closed
+resolved or closed → reopened → in progress (same mentor) or open (queue)
+before the work is finished → cancelled (by the person who asked)
+before the work starts → rejected (by a mentor, with a reason)
 ```
 
-Claiming locks the ticket row, so two mentors cannot claim the same ticket. In Phase 1 a claim also accepts the ticket, so it goes to "assigned" and then straight to "in progress". Both steps are in the audit records.
+A ticket starts as a draft. Sending it moves it to submitted, and routing (slice 3.4, `tickets/routing.py`) then gives it to a mentor or leaves it in the queue. Routing is a fixed set of rules, never decided by the AI model; the AI only suggests the category, which the employee confirms or changes:
+
+1. The preferred mentor, if they take requests and are not away.
+2. Otherwise points: 3 when the category is in the mentor's expertise, 1 for each matching tag, 2 when the mentor is in the preferred team. The most points win. At equal points, an available mentor comes before a busy one, then the one with fewer open tickets, then by name.
+3. Nobody scores: the ticket waits in the queue, where any mentor can claim it.
+
+Mentors who are away or do not take requests are never chosen, and nobody is routed their own ticket. The reason is saved on the ticket (`routing_reason`) and in the timeline. A routed ticket is "assigned": only that mentor sees it, and accepts it (in progress) or declines it with a reason (back to the queue, not routed again). A mentor can pass their own ticket on, or give a queued ticket to another mentor, who then accepts or declines it in the same way.
+
+Who may make which change is one table in `tickets/service.py` (`_RULES`). The same table gives the ticket's `allowed_actions`, so the page shows exactly the buttons the backend accepts. Someone who may never make a change gets 403; the right person at the wrong moment gets 409.
+
+Every change locks the ticket row, so two changes at the same moment give one success and one clear conflict, for example when two mentors claim at once. Claiming also accepts the ticket, so it goes to "assigned" and then straight to "in progress".
+
+Files on a ticket or a reply (slice 3.3) get the same checks as documents (D19): the type is read from the content, not the name, and the size and upload rate are limited. They are kept in the private upload folder under a generated name, in `tickets/`, never under the name the user gave. Each download checks again that the user may see the ticket, so a file can never be opened through a guessed address or another ticket. Adding and opening a file are in the audit log, without the file name.
+
+Lists, filters, search and counts (slice 3.5) all combine the rule of the view with `visible_to`, the same rule that guards a single ticket. A filter can therefore only narrow what the user may see, and counts never include hidden tickets (spec §7.13). The first reply or resolution from anyone but the employee sets `first_response_at` once, for the mentor's response time.
+
+Each change adds a line to `ticket_events`: who, the old and the new value, and the reason for reopening, cancelling or rejecting. The ticket page shows them as its activity timeline. The audit log records the same change with the statuses only, never the reason. A reply from the employee to a ticket that waits for them sends it back to the mentor.
 
 ## Rating and reporting answers
 

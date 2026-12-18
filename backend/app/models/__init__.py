@@ -11,7 +11,16 @@ from app.models.knowledge import (
     KnowledgeChunk,
     KnowledgeSource,
 )
-from app.models.ticket import Ticket, TicketMessage, ticket_number_seq
+from app.models.ticket import (
+    MentorProfile,
+    Tag,
+    Ticket,
+    TicketAttachment,
+    TicketEvent,
+    TicketMessage,
+    ticket_number_seq,
+    ticket_tags,
+)
 
 __all__ = [
     "AnswerReport",
@@ -24,16 +33,21 @@ __all__ = [
     "KnowledgeAccessGrant",
     "KnowledgeChunk",
     "KnowledgeSource",
+    "MentorProfile",
     "Message",
     "MessageFeedback",
     "MessageSource",
     "Role",
+    "Tag",
     "Team",
     "Ticket",
+    "TicketAttachment",
+    "TicketEvent",
     "TicketMessage",
     "User",
     "UserRole",
     "UserSession",
     "ticket_number_seq",
+    "ticket_tags",
     "utcnow",
 ]

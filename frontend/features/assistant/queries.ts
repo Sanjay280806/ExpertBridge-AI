@@ -118,8 +118,10 @@ export function useConversation(id: string) {
 }
 
 /** The newest messages first load; older ones are added on request. Returned oldest first. */
-export function useMessages(conversationId: string) {
+export function useMessages(conversationId: string, { reuse = false } = {}) {
   return useInfiniteQuery({
+    // A form that lists the messages already on the page does not load them again.
+    ...(reuse && { refetchOnMount: false }),
     queryKey: messagesKey(conversationId),
     queryFn: ({ pageParam }) =>
       api<Page<Message>>(`/conversations/${conversationId}/messages?limit=50&offset=${pageParam}`),

@@ -32,7 +32,8 @@ def _clean_title(title: str) -> str:
     return " ".join(title.replace("\x00", "").split())
 
 
-def _checked_upload(current: CurrentUser, file: UploadFile) -> CheckedFile:
+def checked_upload(current: CurrentUser, file: UploadFile) -> CheckedFile:
+    """The checks for every uploaded file: documents and ticket attachments (D19)."""
     settings = get_settings()
     check_rate_limit("upload", str(current.id), settings.rate_limit_upload_per_minute)
     return check_upload(
@@ -79,7 +80,7 @@ def upload_source(
     team_ids: Annotated[list[uuid.UUID], Form(max_length=50)] = [],  # noqa: B006 - FastAPI copies it
     roles: Annotated[list[str], Form(max_length=10)] = [],  # noqa: B006 - FastAPI copies it
 ) -> KnowledgeSourceOut:
-    checked = _checked_upload(current, file)
+    checked = checked_upload(current, file)
     source = knowledge.add_source(
         db,
         current.id,
@@ -149,7 +150,7 @@ def replace_source(
     file: Annotated[UploadFile, File()],
     title: Annotated[str, Form(max_length=200)] = "",
 ) -> KnowledgeSourceOut:
-    checked = _checked_upload(current, file)
+    checked = checked_upload(current, file)
     source = knowledge.replace(db, current.id, source_id, checked, _clean_title(title))
     return KnowledgeSourceOut.of(source)
 
