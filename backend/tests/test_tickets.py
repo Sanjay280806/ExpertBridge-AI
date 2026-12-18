@@ -89,19 +89,24 @@ def test_full_workflow_from_document_to_resolution(add_document, sign_in, db):
         "content": "When does the cafeteria open?",
         "created_at": question["created_at"],
         "answer": None,
+        # Questions get no review label; only AI answers do (slice 3.7).
+        "review_label": None,
     }
     assert answer["answer"]["no_internal_source"] is True
-    assert seen["allowed_actions"] == ["claim", "assign", "reject"]
+    assert seen["allowed_actions"] == ["claim", "assign", "reject", "note"]
 
     claimed = mentor.post(f"{URL}/{ticket['id']}/claim").json()
     assert claimed["status"] == "in_progress"
     assert claimed["assigned_to"]["name"] == "Meera Iyer"
+    # The shared AI answer can be reviewed now (slice 3.7).
     assert claimed["allowed_actions"] == [
         "reply",
         "attach",
         "assign",
         "request_information",
         "resolve",
+        "review_answer",
+        "note",
     ]
 
     mentor.post(f"{URL}/{ticket['id']}/messages", json={"body": "It opens at 8."})
@@ -318,7 +323,12 @@ def test_dashboard_shows_only_permitted_parts(sign_in, add_document):
 
     other = sign_in("junior2").get("/api/v1/dashboard").json()
     nothing = {"items": [], "total": 0}
-    assert other["employee"] == {"recent_conversations": [], "open_tickets": nothing}
+    assert other["employee"] == {
+        "recent_conversations": [],
+        "open_tickets": nothing,
+        "recent_mentor_feedback": [],
+        "notifications": {"unread": 0, "latest": []},
+    }
 
     mentor = sign_in("mentor1").get("/api/v1/dashboard").json()
     assert mentor["mentor"]["unassigned"]["total"] == 1

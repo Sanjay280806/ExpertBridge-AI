@@ -12,42 +12,50 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /auth/refresh` | Holder of the refresh cookie | Renews the login cookie and replaces the refresh token. Needs the `X-CSRF-Token` header. `401 NOT_AUTHENTICATED` when the session has ended |
 | `POST /auth/logout` | Signed in | Ends the session at once |
 | `GET /users/me` | Signed in | Your own name, roles and permissions |
-| `GET /dashboard` | Signed in | Home page data. Parts you may not see are `null` |
+| `GET /dashboard` | Signed in | Home page data, only your own or permitted records (see "The home page" below). Parts you may not see are `null` |
 | `GET /conversations?status=&search=` | Signed in | Your own conversations, latest activity first. `status` is `active` (default) or `archived`. `search` (up to 100 characters) looks in titles and in questions and answers. Each has `escalated`: a question from it went to a mentor |
 | `POST /conversations` | Signed in | Starts a conversation |
-| `GET /conversations/{id}` | Owner | One conversation |
-| `PATCH /conversations/{id}` | Owner | Renames (`title`), archives or restores (`status`) it. An archived conversation takes no new questions (`409 CONVERSATION_ARCHIVED`) |
-| `GET /conversations/{id}/messages` | Owner | Its messages and sources |
+| `GET /conversations/{id}` | Owner | One conversation, with `tickets`: your own tickets made from it, oldest first, each with `id`, `ticket_number`, `title`, its current `status` and `assigned_to` (the mentor who has it now, or `null`) |
+| `PATCH /conversations/{id}` | Owner | Renames (`title`), archives or restores (`status`) it. An archived conversation takes no new questions (`409 CONVERSATION_ARCHIVED`). Returns the same as `GET` |
+| `GET /conversations/{id}/messages` | Owner | Its messages and sources, and the lines and resolutions from its tickets (see "Tickets in the conversation" below) |
 | `POST /conversations/{id}/messages` | Owner | Asks a question. Returns the saved question and the reply. With `replaces`, it edits or repeats your latest question: the earlier version stays, marked `superseded`, and is no longer sent to the AI. Only the latest question can be replaced (`409 NOT_LATEST_QUESTION`) |
 | `GET /tickets?view=` | Signed in | A list of tickets. The views, filters and sorting are below |
 | `GET /tickets/summary?view=` | Signed in | Counts for the same list: `total`, `by_status`, `by_priority`. For `assigned`, also `workload`: active tickets, resolved in the last 30 days, and the average minutes to the first response |
 | `POST /conversations/{id}/messages/stream` | Owner | The same as above, but the answer is streamed as server-sent events (see below) |
 | `POST /messages/{id}/feedback` | Asker | Rates an AI answer: `{"rating": "helpful" \| "not_helpful", "reason": "..."}`. Rating again replaces the rating. The reason (up to 1,000 characters) is kept only for `not_helpful`. Other messages give `409 NOT_AN_ANSWER` |
 | `POST /messages/{id}/report` | Asker | Reports an AI answer: `{"reason": "inaccurate" \| "unsafe" \| "outdated", "details": "..."}` (details up to 2,000 characters). The question and this answer are copied for reviewers; the rest of the conversation is not (D15). Once per answer (`409 ALREADY_REPORTED`) |
+| `POST /messages/{id}/review` | The ticket's assigned mentor, while the ticket is in progress, waiting for the employee, resolved or closed | Reviews an AI answer shared on that ticket (slice 3.7): `{"ticket_id", "verdict", "corrected_answer", "explanation", "suitable_for_reuse"}`. See "Reviews of AI answers" below. Returns the review (`201`) |
 | `GET /reports?status=` | Reviewer | Reported answers, newest first. Each has the reason, the details, and the copied `question` and `answer`, but nothing about the conversation or who reported it. `status` is `open` (default) or `closed` |
 | `GET /tickets/form-options` | Signed in | The choices for the ticket form: active categories, teams, and mentors (never yourself) with their expertise and availability |
 | `POST /tickets` | Signed in | Creates a ticket (see the form below). With `submit: false` it stays a draft that only you can see |
 | `PATCH /tickets/{id}` | Creator, while a draft | Replaces the draft's fields. `message_ids` replaces the shared messages |
 | `POST /tickets/{id}/submit` | Creator, while a draft | Sends the draft to the mentors' queue |
 | `GET /mentors` | Signed in | Active mentors with their expertise, availability and whether they accept requests |
-| `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with every form field, the shared messages, and `routing_reason`: why it is with its mentor or in the queue |
+| `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with every form field, the shared messages, and `routing_reason`: why it is with its mentor or in the queue. `conversation_id` is the conversation it came from, only for the creator; for everyone else it is `null`. `answer_reviews` lists the mentors' reviews of the shared AI answers, newest first, and each shared AI answer has its `review_label` |
 | `POST /tickets/{id}/accept` | The mentor the ticket was routed or assigned to, while assigned | Takes the ticket on: in progress |
 | `POST /tickets/{id}/decline` | The same mentor, while assigned | Needs a `reason`. Back to the queue, unassigned. It is not routed again |
 | `POST /tickets/{id}/assign` | Mentor: for a ticket in the queue, or one assigned to you; never your own | `{"mentor_id": ..., "reason": "..."}` (reason optional). The new mentor accepts or declines. Not yourself, not the person who asked, and only active mentors (`422 UNKNOWN_MENTOR`) |
-| `POST /tickets/{id}/claim` | Mentor, but not for their own ticket | Assigns the ticket to you |
-| `GET /tickets/{id}/messages` | Same as the ticket | Replies |
+| `POST /tickets/{id}/claim` | Mentor, but not for their own ticket | Assigns the ticket to you and accepts it. `409 TICKET_ALREADY_CLAIMED` when it no longer waits in the queue; `404` for a draft |
+| `GET /tickets/{id}/messages` | Same as the ticket | Replies, each with `visibility`. Mentors who may see the ticket, except on their own ticket, also get the internal notes (`"visibility": "internal"`), in the order written. For everyone else the query leaves notes out, so neither `items` nor `total` shows them |
 | `POST /tickets/{id}/messages` | Creator, or assigned mentor | Adds a reply |
+| `POST /tickets/{id}/internal-notes` | Mentor who may see the ticket, never on their own ticket (`403`); any status but draft | `{"body": "..."}` (1 to 5,000 characters, like a reply). Text only: no files. Adds no timeline event and changes neither `updated_at` nor `first_response_at`. Returns the note (`201`). Employees get `403` |
 | `POST /tickets/{id}/resolve` | Assigned mentor, while in progress or waiting | Saves the resolution summary (`summary`). Replies stop |
 | `POST /tickets/{id}/request-information` | Assigned mentor, while in progress | Posts `question` as a reply. The ticket waits for the employee; their next reply sends it back |
 | `POST /tickets/{id}/resume` | Assigned mentor, while waiting | Back to in progress without an answer |
 | `POST /tickets/{id}/close` | Creator or assigned mentor, once resolved | Closes the ticket |
-| `POST /tickets/{id}/reopen` | Creator or assigned mentor, once resolved or closed | Needs a `reason`. Back to the same mentor, or to the queue if they are not available |
+| `POST /tickets/{id}/reopen` | Creator or assigned mentor, once resolved or closed | Needs a `reason`. Back to the same mentor, or to the queue if their account is off or they are no longer a mentor |
 | `POST /tickets/{id}/cancel` | Creator, before it is resolved | Optional `reason` |
 | `POST /tickets/{id}/reject` | Mentor, for a ticket in the queue or assigned to them, never their own | Needs a `reason`, which the creator sees |
 | `GET /tickets/{id}/attachments` | Same as the ticket | Files on the ticket and its replies, oldest first. `message_id` names the reply a file belongs to |
 | `POST /tickets/{id}/attachments` | Creator or assigned mentor, while replies are open; the creator also for a draft | Multipart `file`, and optional `message_id` of your own reply on this ticket. The same checks as documents: PDF, Word, text or Markdown, up to `MAX_UPLOAD_SIZE_MB`, real content only. At most 10 files per ticket (`409 TOO_MANY_ATTACHMENTS`) |
 | `GET /tickets/{id}/attachments/{attachment_id}` | Same as the ticket | Downloads the file. Checked on every download; anyone else gets 404 |
-| `GET /tickets/{id}/events` | Same as the ticket | The activity timeline, oldest first: `created`, `status_changed` and `assigned`, with who did it (`actor` is null for the system) and any reason |
+| `GET /tickets/{id}/events` | Same as the ticket | The activity timeline, oldest first: `created`, `status_changed`, `assigned`, `attachment_added` and `answer_reviewed` (with the `verdict` only), with who did it (`actor` is null for the system) and any reason. Internal notes are never in it |
+| `GET /notifications?unread_only=` | Signed in | Your own notifications, newest first (see "Notifications" below). With `unread_only=true` only the unread ones |
+| `GET /notifications/unread-count` | Signed in | `{"unread": 3}`. Small, for asking again and again |
+| `POST /notifications/{id}/read` | Recipient | Marks one as read and returns it. Reading twice is fine and keeps the first time. Anyone else's gives `404` |
+| `POST /notifications/read-all` | Signed in | Marks all your notifications as read: `{"updated": 2}` says how many were unread |
+| `GET /notification-preferences` | Signed in | Every type with its `key`, `label`, `description` and whether it is `enabled`. All are on until you switch one off |
+| `PATCH /notification-preferences` | Signed in | `{"preferences": {"ticket_reply": false}}`: changes only the types sent, and returns the full list. An unknown type gives `422` and changes nothing |
 | `GET /knowledge/categories` | Reviewer, admin | The active document categories |
 | `GET /knowledge/access-options` | Reviewer, admin | The teams and roles a document can be shared with |
 | `GET /knowledge/sources?state=&category_id=&search=` | Reviewer, admin | Company documents. `state` is `in_use`, `needs_approval`, `rejected`, `processing`, `failed`, `expired` or `archived`. Without it, archived documents are left out |
@@ -129,6 +137,77 @@ A ticket created from an AI reply copies the same fields into `shared_context.an
 
 In the list of messages, an AI reply also has `feedback` (`{"rating", "reason"}`) and `report` (`{"reason", "details", "created_at"}`): the asker's own rating and report, or `null`. Only the asker sees them.
 
+## Reviews of AI answers
+
+The ticket's assigned mentor can say whether a shared AI answer was right (spec section 7.8, slice 3.7). Each review is a new record: the latest one counts and the earlier ones are kept. The AI message itself is never changed.
+
+| Field | Rules |
+|---|---|
+| `ticket_id` | The ticket the answer was shared on. A ticket you may not see gives `404` |
+| `verdict` | `correct`, `partially_correct`, `incorrect`, `insufficient` (not enough evidence) or `not_applicable` (decision D1) |
+| `corrected_answer` | Markdown, up to 8,000 characters. Required for `partially_correct` and `incorrect`. Dropped for `correct` |
+| `explanation` | What was missing or wrong, up to 4,000 characters. Required for every verdict except `correct` |
+| `suitable_for_reuse` | `true` or `false` (default). Only noted; nothing is published before Phase 4 |
+
+Texts are trimmed. A missing required text gives `422 VALIDATION_ERROR`. Who may review: employees, reviewers and admins get `403`; a mentor who sees the ticket but is not its assigned mentor (for example in the queue, or on their own ticket) gets `403`; a ticket the mentor cannot see, or a message that is not an AI answer in this ticket's shared messages, gives `404`; a draft is `404` (only its author sees it); and a ticket that is not in progress, waiting for the employee, resolved or closed gives `409 INVALID_TICKET_STATUS`. `allowed_actions` holds `review_answer` exactly when the review is possible.
+
+The reply, and each item of `answer_reviews` in `GET /tickets/{id}`, has `id`, `message_id`, `ticket_id`, `verdict`, `corrected_answer`, `explanation` (`null` when empty), `suitable_for_reuse`, `reviewer` (`id`, `name`, `job_title`), `created_at` and `label`. The timeline gets an `answer_reviewed` event with the verdict, and the audit log the IDs and the verdict; neither holds any text. The status does not change, so no line is added to the conversation.
+
+Labels are calculated from the review records, never stored:
+
+| `review_label` | When |
+|---|---|
+| `ai_generated` | No review yet |
+| `human_corrected` | The latest review has a corrected answer |
+| `human_reviewed` | The latest review has none |
+
+`ai_generated` only says that no person has reviewed the answer yet. A "Not enough evidence" reply (`evidence_status` `insufficient`) is a standard text, not written by the AI, so the interface shows no badge for it while its label is `ai_generated`; once reviewed, it shows "Human-reviewed" or "Human-corrected" like any other answer. `knowledge_base_approved` arrives with approved articles in slice 4.1. On a ticket, each shared AI answer's label comes from the reviews on that ticket. In `GET /conversations/{id}/messages`, every AI answer has `review_label` and `human_review`: the latest review of that answer on any of the owner's own tickets, with `verdict`, `corrected_answer`, `explanation`, `reviewer_name`, `created_at`, `ticket_id`, `ticket_number` and `label`, or `null`. Both are `null` for every other message. Reviews are never sent to the AI as context.
+
+## Tickets in the conversation
+
+A ticket made from a conversation adds messages to it, for its owner only (decision D13). Mentors never get the conversation.
+
+| Message | `sender_type` | `kind` | Fields |
+|---|---|---|---|
+| A line about the ticket's status, added when the status changes, at most one per change and never for drafts | `system` | `ticket_update` | `ticket_id`, `ticket_number`, and `ticket_status`: the status at that moment. `content` is the text to show |
+| The mentor's resolution, added each time the ticket is resolved | `mentor` | `ticket_resolution` | `ticket_id`, `ticket_number`, and `sender_name`: the mentor's name. `content` is the summary in Markdown |
+
+A line is added only when the status changes, so a ticket passed from one mentor to another before it was accepted (still `assigned`) adds none. `tickets` in `GET /conversations/{id}` always names the mentor who has it now.
+
+These messages have no `question_id`, `sources` or evidence. They cannot be rated, reported or shared in a ticket (`409 NOT_AN_ANSWER`, `422 NOT_SHAREABLE`), they are not found by the conversation search, and they are never sent to the AI as context. For every other message the four fields are `null`.
+
+## Notifications
+
+Each change to a ticket can notify the other people on it (spec section 7.12, slice 3.8). One request gives one person at most one notification, with the most specific type, and never the person who made the change.
+
+| `type` | When | Who gets it |
+|---|---|---|
+| `ticket_assigned` | A ticket is routed, assigned or passed on to a mentor. The title says when it is urgent | That mentor |
+| `ticket_urgent` | An urgent ticket enters the queue: sent without a matching mentor, declined, or reopened without its mentor | Every active mentor who takes requests and is not away, except the creator |
+| `ticket_reply` | A reply | The other side: the creator or the assigned mentor |
+| `ticket_information_requested` | The mentor asks for more information | The creator |
+| `ticket_resolved` | The ticket is resolved | The creator |
+| `ticket_reopened` | The ticket is reopened | The mentor it goes back to; the creator when the mentor reopened it |
+| `ticket_status_changed` | Claimed, accepted, declined, assigned to another mentor, resumed, closed, cancelled or rejected | The creator or the assigned mentor, whoever did not do it |
+
+Internal notes, drafts, files and reviews of AI answers notify nobody. A review shows on the ticket and on the home page, and the resolution that follows it is announced.
+
+A notification has `id`, `type`, `title`, `body`, `target_type` (`ticket`), `target_id`, `read_at` (`null` while unread) and `created_at`. `title` and `body` hold only the ticket's number and title and who did what, never the text of a reply, note, reason or resolution. Opening the ticket checks access again, so an old notification can lead to a `404`, for example when another mentor has claimed an urgent ticket.
+
+`GET /notifications` returns `items`, `total` and `unread`. `total` follows the filter; `unread` always counts every unread one. Switching a type off stops new notifications of that type and keeps the earlier ones.
+
+## The home page
+
+`GET /dashboard` has three parts. `mentor` is `null` without the mentor role, and `knowledge` without the right to manage documents. Every list holds at most five items, and its `total` counts all of them.
+
+| Part | Fields |
+|---|---|
+| `employee` | `recent_conversations`, `open_tickets`, `recent_mentor_feedback` and `notifications` (`unread`, and `latest`: the newest five, read or not) |
+| `mentor` | `unassigned` (the queue), `assigned` (your unfinished tickets), `awaiting_acceptance` (sent to you, not yet accepted or declined), `waiting_for_employee` (a count), and `queue_counts` and `own_counts`: the same as `GET /tickets/summary` for `unassigned` and `assigned`, so `own_counts` has the `workload` |
+| `knowledge` | `in_use`, `awaiting_approval` and `failed` |
+
+`recent_mentor_feedback` holds the newest five things that mentors did on your own tickets. Each has `kind` (`reply`, `resolution` or `review`), `ticket_id`, `ticket_number`, `ticket_title`, `mentor`, `created_at` and `excerpt`: the beginning of the text in at most 200 characters, without Markdown marks. For a review, the text is the corrected answer, or else the explanation; it is empty for a correct answer without a comment. Only the latest review of each answer on a ticket is in it. Reviews also have `verdict` and `label`, which are `null` for the others. Internal notes are never in it. A resolution leaves the list when its ticket is reopened.
+
 ## Streamed answers
 
 `POST /conversations/{id}/messages/stream` takes the same body as `POST /conversations/{id}/messages` and answers with `Content-Type: text/event-stream`. Errors found before the answer starts (not signed in, archived conversation, not the latest question, no AI model, too long) come back as a normal JSON error, so check the status first. Then these events follow:
@@ -174,6 +253,6 @@ When the AI model is unavailable, asking a question still returns 201. The quest
 
 ## Staying signed in
 
-Signing in sets three cookies: the login cookie (`eb_session`, valid for `ACCESS_TOKEN_EXPIRE_MINUTES`), the security token (`eb_csrf`) and the refresh cookie (`eb_refresh`, sent only to `/api/v1/auth/refresh`). When a request returns 401, call `POST /auth/refresh` with the `X-CSRF-Token` header and repeat the request once. Each refresh replaces the refresh token. The replaced token is still accepted for 60 seconds, for a second open tab; used later, it ends the session, because someone may have copied it. A session ends after `REFRESH_TOKEN_EXPIRE_MINUTES` without activity and always after `SESSION_MAX_HOURS`.
+Signing in sets three cookies: the login cookie (`eb_session`, valid for `ACCESS_TOKEN_EXPIRE_MINUTES`), the security token (`eb_csrf`) and the refresh cookie (`eb_refresh`, sent only to `/api/v1/auth/refresh`). When a request returns 401, call `POST /auth/refresh` with the `X-CSRF-Token` header and repeat the request once. Each refresh replaces the refresh token. The replaced token is still accepted for 60 seconds, for a second open tab; used later, it ends the session, because someone may have copied it. A session ends `REFRESH_TOKEN_EXPIRE_MINUTES` after the last refresh and always after `SESSION_MAX_HOURS`. The website asks for news by itself, which can refresh the session, until 30 minutes after the last input.
 
 `GET /ai/status` returns `max_question_chars`, so a page can stop a long question before sending it.

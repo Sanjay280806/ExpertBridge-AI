@@ -30,6 +30,8 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useCurrentUser } from "@/features/auth/session";
+import { NotificationBell } from "@/features/notifications/notification-bell";
+import { useRefreshOnNotification } from "@/features/notifications/queries";
 import { api, isSignedOut } from "@/lib/api";
 import { roleNames } from "@/lib/format";
 import { announceUser } from "@/lib/session-events";
@@ -60,6 +62,7 @@ const NAVIGATION: NavItem[] = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const news = useRefreshOnNotification();
 
   return (
     <div className="lg:grid lg:min-h-dvh lg:grid-cols-[15.5rem_1fr]">
@@ -69,10 +72,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
+      {/* Here once, because the bell is on the page twice. */}
+      <p role="status" aria-label="New notifications" className="sr-only">
+        {news}
+      </p>
 
       <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-card lg:flex">
-        <div className="px-5 pt-5 pb-4">
+        <div className="flex items-center justify-between gap-2 py-4 pr-3 pl-5">
           <Logo />
+          <NotificationBell />
         </div>
         <Navigation />
         <Account />
@@ -80,25 +88,28 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 lg:hidden">
         <Logo />
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger asChild>
-            <Button variant="ghost" size="icon-lg" aria-label="Open menu">
-              <Menu aria-hidden />
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="gap-0">
-            <SheetHeader className="px-5 pt-5 pb-4">
-              <SheetTitle asChild>
-                <div>
-                  <Logo />
-                </div>
-              </SheetTitle>
-              <SheetDescription className="sr-only">Main menu</SheetDescription>
-            </SheetHeader>
-            <Navigation onNavigate={() => setMenuOpen(false)} />
-            <Account />
-          </SheetContent>
-        </Sheet>
+        <div className="flex items-center gap-1">
+          <NotificationBell />
+          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon-lg" aria-label="Open menu">
+                <Menu aria-hidden />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="gap-0">
+              <SheetHeader className="px-5 pt-5 pb-4">
+                <SheetTitle asChild>
+                  <div>
+                    <Logo />
+                  </div>
+                </SheetTitle>
+                <SheetDescription className="sr-only">Main menu</SheetDescription>
+              </SheetHeader>
+              <Navigation onNavigate={() => setMenuOpen(false)} />
+              <Account />
+            </SheetContent>
+          </Sheet>
+        </div>
       </header>
 
       <div className="min-w-0">

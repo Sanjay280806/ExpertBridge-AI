@@ -10,12 +10,14 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
 )
 
 from app.models import (
+    AIAnswerReview,
     EvaluationRun,
     KnowledgeSource,
     Message,
@@ -26,7 +28,10 @@ from app.models import (
     User,
     utcnow,
 )
+from app.models.review import NEEDS_CORRECTION
 from app.services.auth import CurrentUser, is_demo_account
+from app.services.tickets import chat as ticket_chat
+from app.services.tickets import reviews as answer_reviews
 
 
 def _without_nul(value: Any) -> Any:
@@ -200,6 +205,26 @@ class ConversationOut(Schema):
     escalated: bool = False
 
 
+class LinkedTicket(Schema):
+    """A ticket made from this conversation, with its current status and mentor (slice 3.6).
+
+    The notices in the chat only follow changes of status, so the mentor is read here: a ticket
+    passed on before it was accepted stays "assigned", but goes to someone else.
+    """
+
+    id: uuid.UUID
+    ticket_number: str
+    title: str
+    status: str
+    assigned_to: Person | None
+
+
+class ConversationDetail(ConversationOut):
+    """One conversation, with the owner's own tickets from it, oldest first."""
+
+    tickets: list[LinkedTicket] = []
+
+
 class ConversationUpdate(BaseModel):
     title: _text(200, 1) | None = None
     status: Literal["active", "archived"] | None = None
@@ -276,6 +301,94 @@ class OwnReportOut(Schema):
     created_at: datetime
 
 
+# --- Reviews of AI answers (slice 3.7) ------------------------------------------------------------
+
+# All five verdicts (decision D1). "insufficient": the documents held too little to answer.
+Verdict = Literal["correct", "partially_correct", "incorrect", "insufficient", "not_applicable"]
+# Calculated from the review records, never stored. "knowledge_base_approved" arrives in slice 4.1.
+ReviewLabel = Literal["ai_generated", "human_reviewed", "human_corrected"]
+
+
+class AnswerReviewIn(BaseModel):
+    """A mentor's review of one AI answer shared on a ticket (spec section 7.8)."""
+
+    ticket_id: uuid.UUID
+    verdict: Verdict
+    corrected_answer: _text(8000) | None = None
+    # What was missing or wrong.
+    explanation: _text(4000) | None = None
+    suitable_for_reuse: bool = False
+
+    @model_validator(mode="after")
+    def _rules(self) -> "AnswerReviewIn":
+        if self.verdict in NEEDS_CORRECTION and not self.corrected_answer:
+            raise ValueError("Write the corrected answer: the AI answer was not fully correct.")
+        if self.verdict != "correct" and not self.explanation:
+            raise ValueError("Say what was missing or wrong in the AI answer.")
+        # A correct answer needs no correction, so its label stays "Human-reviewed".
+        if self.verdict == "correct":
+            self.corrected_answer = None
+        return self
+
+
+class AnswerReviewOut(BaseModel):
+    """One review, as everyone who may see the ticket sees it. The AI answer stays unchanged."""
+
+    id: uuid.UUID
+    # Empty if the answer was deleted later.
+    message_id: uuid.UUID | None
+    ticket_id: uuid.UUID
+    verdict: Verdict
+    corrected_answer: str | None
+    explanation: str | None
+    suitable_for_reuse: bool
+    reviewer: Person
+    created_at: datetime
+    label: ReviewLabel
+
+    @classmethod
+    def of(cls, review: AIAnswerReview) -> "AnswerReviewOut":
+        return cls(
+            id=review.id,
+            message_id=review.message_id,
+            ticket_id=review.ticket_id,
+            verdict=review.verdict,
+            corrected_answer=review.corrected_answer,
+            explanation=review.explanation or None,
+            suitable_for_reuse=review.suitable_for_reuse,
+            reviewer=Person.model_validate(review.reviewer),
+            created_at=review.created_at,
+            label=answer_reviews.label_of(review),
+        )
+
+
+class HumanReviewOut(BaseModel):
+    """The latest review of an AI answer, shown under it in the asker's own chat, with a link to
+    the ticket it was made on."""
+
+    verdict: Verdict
+    corrected_answer: str | None
+    explanation: str | None
+    reviewer_name: str
+    created_at: datetime
+    ticket_id: uuid.UUID
+    ticket_number: str
+    label: ReviewLabel
+
+    @classmethod
+    def of(cls, review: AIAnswerReview, ticket: Ticket) -> "HumanReviewOut":
+        return cls(
+            verdict=review.verdict,
+            corrected_answer=review.corrected_answer,
+            explanation=review.explanation or None,
+            reviewer_name=review.reviewer.name,
+            created_at=review.created_at,
+            ticket_id=ticket.id,
+            ticket_number=ticket.ticket_number,
+            label=answer_reviews.label_of(review),
+        )
+
+
 class MessageOut(AnswerFacts):
     id: uuid.UUID
     sender_type: str
@@ -294,10 +407,32 @@ class MessageOut(AnswerFacts):
     # For AI answers: the asker's own rating and report. Only the asker sees them.
     feedback: FeedbackOut | None = None
     report: OwnReportOut | None = None
+    # For notices and resolutions from a ticket (kind "ticket_update" or "ticket_resolution"):
+    # which ticket, and for a notice the status it reports. Empty for every other message.
+    ticket_id: uuid.UUID | None = None
+    ticket_number: str | None = None
+    ticket_status: str | None = None
+    # For a mentor's resolution: the mentor's name. Mentor messages are written by a person.
+    sender_name: str | None = None
+    # For AI answers: the label calculated from mentors' reviews, and the latest review on one of
+    # the asker's own tickets (slice 3.7). Empty for every other message.
+    review_label: ReviewLabel | None = None
+    human_review: HumanReviewOut | None = None
 
     @classmethod
-    def of(cls, message: Message, feedback: Any = None, report: Any = None) -> "MessageOut":
+    def of(
+        cls,
+        message: Message,
+        feedback: Any = None,
+        report: Any = None,
+        review: tuple[AIAnswerReview, Ticket] | None = None,
+    ) -> "MessageOut":
         facts = message.metadata_json
+        is_answer = message.sender_type == "assistant"
+        latest = review if is_answer else None
+        from_ticket = facts.get("kind") in ticket_chat.KINDS
+        is_notice = facts.get("kind") == ticket_chat.UPDATE
+        mentor = message.sender if message.sender_type == "mentor" else None
         return cls(
             id=message.id,
             sender_type=message.sender_type,
@@ -315,6 +450,14 @@ class MessageOut(AnswerFacts):
             superseded=bool(facts.get("superseded_by")),
             feedback=FeedbackOut.model_validate(feedback) if feedback else None,
             report=OwnReportOut.model_validate(report) if report else None,
+            ticket_id=facts.get("ticket_id") if from_ticket else None,
+            ticket_number=facts.get("ticket_number") if from_ticket else None,
+            ticket_status=facts.get("status") if is_notice else None,
+            sender_name=mentor.name if mentor else None,
+            review_label=answer_reviews.label_of(latest[0] if latest else None)
+            if is_answer
+            else None,
+            human_review=HumanReviewOut.of(*latest) if latest else None,
             **AnswerFacts.stored(facts),
         )
 
@@ -417,6 +560,8 @@ class SharedMessage(BaseModel):
     content: str
     created_at: datetime | None = None
     answer: SharedAnswer | None = None
+    # For AI answers: calculated from the reviews on this ticket (slice 3.7). Empty for questions.
+    review_label: ReviewLabel | None = None
 
 
 class SharedContext(BaseModel):
@@ -444,6 +589,14 @@ class SharedContext(BaseModel):
                 )
             )
         return cls(messages=messages)
+
+    def labelled(self, latest: dict[uuid.UUID, AIAnswerReview]) -> "SharedContext":
+        """Each AI answer with the label from its latest review on this ticket."""
+        for message in self.messages:
+            if message.sender_type == "assistant":
+                review = latest.get(message.id) if message.id else None
+                message.review_label = answer_reviews.label_of(review)
+        return self
 
 
 class ReportOut(BaseModel):
@@ -473,7 +626,7 @@ class TicketSummary(Schema):
     first_response_at: datetime | None
 
 
-class Workload(BaseModel):
+class Workload(Schema):
     active: int
     resolved_last_30_days: int
     average_first_response_minutes: int | None
@@ -487,6 +640,18 @@ class TicketCounts(BaseModel):
     by_priority: dict[str, int]
     # For a mentor's own tickets: what they have on, and how fast they answer.
     workload: Workload | None = None
+
+    @classmethod
+    def of(
+        cls, total: int, by_status: dict[str, int], by_priority: dict[str, int], workload: Any
+    ) -> "TicketCounts":
+        """From the four parts that `tickets.service.counts` returns."""
+        return cls(
+            total=total,
+            by_status=by_status,
+            by_priority=by_priority,
+            workload=Workload.model_validate(workload) if workload else None,
+        )
 
 
 class TicketOut(TicketSummary):
@@ -503,11 +668,25 @@ class TicketOut(TicketSummary):
     closed_at: datetime | None
     # Why the ticket is with its mentor, or waits in the queue (slice 3.4).
     routing_reason: str | None
+    # The conversation the ticket came from. Only for the employee who asked: mentors never get
+    # the conversation, not even its ID (D14).
+    conversation_id: uuid.UUID | None
     allowed_actions: list[str]
+    # Mentors' reviews of the shared AI answers, newest first, for everyone who may see the ticket.
+    answer_reviews: list[AnswerReviewOut] = []
 
     @classmethod
-    def of(cls, ticket: Ticket, actions: list[str]) -> "TicketOut":
+    def of(
+        cls,
+        ticket: Ticket,
+        actions: list[str],
+        viewer_id: uuid.UUID,
+        reviews: list[AIAnswerReview] | None = None,
+    ) -> "TicketOut":
+        """`reviews` are the ticket's reviews, newest first."""
         summary = TicketSummary.model_validate(ticket)
+        reviews = reviews or []
+        shared = SharedContext.stored(ticket.visibility_context_json)
         return cls(
             **summary.model_dump(),
             description=ticket.description,
@@ -519,18 +698,26 @@ class TicketOut(TicketSummary):
             if ticket.preferred_mentor
             else None,
             preferred_team=TeamOut.of(ticket.preferred_team) if ticket.preferred_team else None,
-            shared_context=SharedContext.stored(ticket.visibility_context_json),
+            shared_context=shared.labelled(answer_reviews.latest_by_message(reviews))
+            if shared
+            else None,
             resolution_summary=ticket.resolution_summary,
             resolved_at=ticket.resolved_at,
             closed_at=ticket.closed_at,
             routing_reason=ticket.routing_reason,
+            conversation_id=ticket.conversation_id
+            if ticket.created_by_user_id == viewer_id
+            else None,
             allowed_actions=actions,
+            answer_reviews=[AnswerReviewOut.of(review) for review in reviews],
         )
 
 
 class TicketMessageOut(Schema):
     id: uuid.UUID
     body: str
+    # "internal" only for mentors' private notes, which only mentors on the ticket ever receive.
+    visibility: Literal["public", "internal"]
     created_at: datetime
     sender: Person
 
@@ -570,7 +757,7 @@ class TicketEventOut(BaseModel):
     """One line of the activity timeline. `actor` is empty for changes made by the system."""
 
     id: uuid.UUID
-    kind: Literal["created", "status_changed", "assigned", "attachment_added"]
+    kind: Literal["created", "status_changed", "assigned", "attachment_added", "answer_reviewed"]
     actor: Person | None
     from_status: str | None
     to_status: str | None
@@ -579,6 +766,8 @@ class TicketEventOut(BaseModel):
     mentor: Person | None
     # For "attachment_added": the name of the file.
     file_name: str | None = None
+    # For "answer_reviewed": the mentor's verdict. The review itself is in the ticket.
+    verdict: Verdict | None = None
     created_at: datetime
 
     @classmethod
@@ -594,21 +783,102 @@ class TicketEventOut(BaseModel):
             reason=new.get("reason"),
             mentor=Person.model_validate(mentor) if mentor else None,
             file_name=new.get("file_name"),
+            verdict=new.get("verdict"),
             created_at=event.created_at,
         )
+
+
+# --- Notifications (slice 3.8) -----------------------------------------------------------------
+
+# The same list as NOTIFICATION_TYPES in the model. Each type is also the key of a preference.
+NotificationType = Literal[
+    "ticket_assigned",
+    "ticket_urgent",
+    "ticket_reply",
+    "ticket_information_requested",
+    "ticket_status_changed",
+    "ticket_resolved",
+    "ticket_reopened",
+]
+
+
+class NotificationOut(Schema):
+    id: uuid.UUID
+    type: NotificationType
+    title: str
+    body: str
+    # What opens on a click. Opening it checks access again.
+    target_type: Literal["ticket"]
+    target_id: uuid.UUID
+    read_at: datetime | None
+    created_at: datetime
+
+
+class NotificationPage(PageOf[NotificationOut]):
+    # Always every unread notification, also when the list is filtered.
+    unread: int
+
+
+class UnreadCount(BaseModel):
+    unread: int
+
+
+class MarkedRead(BaseModel):
+    updated: int
+
+
+class NotificationPreferenceOut(Schema):
+    key: NotificationType
+    label: str
+    description: str
+    enabled: bool
+
+
+class NotificationPreferencesIn(BaseModel):
+    """Only the types to change. An unknown type is refused."""
+
+    preferences: dict[NotificationType, StrictBool]
 
 
 # --- Dashboard and system ----------------------------------------------------------------------
 
 
+class MentorFeedbackOut(BaseModel):
+    """Something a mentor did on one of the user's own tickets. Never an internal note."""
+
+    kind: Literal["reply", "resolution", "review"]
+    ticket_id: uuid.UUID
+    ticket_number: str
+    ticket_title: str
+    mentor: Person
+    # The beginning of the text, without Markdown marks.
+    excerpt: str
+    # Only for a review.
+    verdict: Verdict | None = None
+    label: ReviewLabel | None = None
+    created_at: datetime
+
+
+class NotificationPanel(BaseModel):
+    unread: int
+    latest: list[NotificationOut]
+
+
 class JuniorPanel(BaseModel):
     recent_conversations: list[ConversationOut]
     open_tickets: PageOf[TicketSummary]
+    recent_mentor_feedback: list[MentorFeedbackOut]
+    notifications: NotificationPanel
 
 
 class MentorPanel(BaseModel):
     unassigned: PageOf[TicketSummary]
     assigned: PageOf[TicketSummary]
+    # Sent to this mentor, who has not accepted or declined yet.
+    awaiting_acceptance: PageOf[TicketSummary]
+    waiting_for_employee: int
+    queue_counts: TicketCounts
+    own_counts: TicketCounts
 
 
 class KnowledgePanel(BaseModel):

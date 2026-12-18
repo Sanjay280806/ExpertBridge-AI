@@ -1,19 +1,24 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, FileText, Inbox, MessageCircleQuestion, TicketCheck } from "lucide-react";
+import { Bell, FileText, MessageCircleQuestion, TicketCheck, UserCheck } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 import { EmptyState, ErrorState, LoadingRows, PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/features/auth/session";
+import { NotificationRows } from "@/features/notifications/notification-list";
+import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { TicketRows } from "@/features/tickets/ticket-list";
-
-import { ReportedAnswers } from "./reported-answers";
 import { api } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, roleNames } from "@/lib/format";
+import { pollEvery } from "@/lib/polling";
 import type { Conversation, Dashboard } from "@/types/api";
+
+import { MentorFeedbackRows } from "./mentor-feedback";
+import { MentorPart } from "./mentor-part";
+import { ReportedAnswers } from "./reported-answers";
+import { Columns, Section } from "./section";
 
 /** One home page built from parts. The API sends only the parts that the user's roles allow. */
 export function HomeView() {
@@ -21,6 +26,8 @@ export function HomeView() {
   const dashboard = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api<Dashboard>("/dashboard"),
+    // A notification refreshes it at once. Not all news has one, such as a review.
+    refetchInterval: pollEvery(() => 60_000),
   });
 
   return (
@@ -28,6 +35,7 @@ export function HomeView() {
       <PageHeader
         title={`Hello, ${user.name.split(" ")[0]}`}
         description={[
+          roleNames(user.roles),
           user.job_title,
           user.team && `${user.team.name} team, ${user.team.department}`,
         ]
@@ -36,16 +44,20 @@ export function HomeView() {
         action={
           <Button asChild size="lg">
             <Link href="/assistant">
-              <MessageCircleQuestion aria-hidden /> Ask the AI
+              <MessageCircleQuestion aria-hidden /> Ask ExpertBridge
             </Link>
           </Button>
         }
       />
-      {dashboard.isPending ? (
-        <LoadingRows rows={4} />
-      ) : dashboard.isError ? (
-        <ErrorState error={dashboard.error} onRetry={() => dashboard.refetch()} />
-      ) : (
+      <QuickLinks />
+      {dashboard.isPending && <LoadingRows rows={4} />}
+      {/* When only a refresh fails, the last data stays on the page below the message. */}
+      {dashboard.isError && (
+        <div className="mb-6">
+          <ErrorState error={dashboard.error} onRetry={() => dashboard.refetch()} />
+        </div>
+      )}
+      {dashboard.data && (
         <div className="space-y-10">
           {dashboard.data.mentor && <MentorPart mentor={dashboard.data.mentor} />}
           {dashboard.data.knowledge && <KnowledgePart knowledge={dashboard.data.knowledge} />}
@@ -57,63 +69,37 @@ export function HomeView() {
   );
 }
 
-function Section({
-  title,
-  count,
-  link,
-  children,
-}: {
-  title: string;
-  count?: number;
-  link: { href: string; label: string };
-  children: ReactNode;
-}) {
+/** These work without the dashboard data, so asking for help is possible even when it fails. */
+function QuickLinks() {
   return (
-    <section>
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4">
-        <h2 className="text-lg font-semibold">
-          {title}
-          {!!count && (
-            <span className="ml-2 text-base font-normal text-muted-foreground tabular-nums">
-              {count}
-            </span>
-          )}
-        </h2>
-        <Link
-          href={link.href}
-          className="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
-        >
-          {link.label} <ArrowRight aria-hidden className="size-3.5" />
-        </Link>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function MentorPart({ mentor }: { mentor: NonNullable<Dashboard["mentor"]> }) {
-  const queue = { href: "/queue", label: "Open the mentor queue" };
-  return (
-    <>
-      <Section title="Waiting for a mentor" count={mentor.unassigned.total} link={queue}>
-        {mentor.unassigned.total > 0 ? (
-          <TicketRows tickets={mentor.unassigned.items} showCreator />
-        ) : (
-          <EmptyState icon={Inbox} title="Nobody is waiting">
-            When an employee asks for a senior colleague, the ticket appears here for you to claim.
-          </EmptyState>
-        )}
-      </Section>
-      <Section title="Assigned to you" count={mentor.assigned.total} link={queue}>
-        {mentor.assigned.total > 0 ? (
-          <TicketRows tickets={mentor.assigned.items} showCreator />
-        ) : (
-          <EmptyState icon={TicketCheck} title="No tickets assigned to you">
-            Claim a waiting ticket to start helping.
-          </EmptyState>
-        )}
-      </Section>
-    </>
+    <nav aria-label="Quick links" className="mb-8">
+      <ul className="flex flex-wrap gap-2">
+        <li>
+          <Button asChild variant="outline">
+            <Link href="/assistant">
+              <MessageCircleQuestion aria-hidden /> Ask the AI
+            </Link>
+          </Button>
+        </li>
+        <li>
+          <EscalateDialog label="Ask a senior employee" variant="outline" />
+        </li>
+        <li>
+          <Button asChild variant="outline">
+            <Link href="/tickets">
+              <TicketCheck aria-hidden /> My tickets
+            </Link>
+          </Button>
+        </li>
+        <li>
+          <Button asChild variant="outline">
+            <Link href="/notifications">
+              <Bell aria-hidden /> Notifications
+            </Link>
+          </Button>
+        </li>
+      </ul>
+    </nav>
   );
 }
 
@@ -162,15 +148,17 @@ function KnowledgePart({ knowledge }: { knowledge: NonNullable<Dashboard["knowle
 }
 
 function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
+  const { open_tickets, recent_mentor_feedback, recent_conversations, notifications } = employee;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-2 lg:gap-6">
+    <Columns>
       <Section
         title="Your open tickets"
-        count={employee.open_tickets.total}
+        count={open_tickets.total}
+        description="Questions you sent to a senior colleague."
         link={{ href: "/tickets", label: "All my tickets" }}
       >
-        {employee.open_tickets.total > 0 ? (
-          <TicketRows tickets={employee.open_tickets.items} />
+        {open_tickets.total > 0 ? (
+          <TicketRows tickets={open_tickets.items} />
         ) : (
           <EmptyState icon={TicketCheck} title="No open tickets">
             When the AI cannot help, choose “Ask a senior employee” under its answer.
@@ -178,11 +166,24 @@ function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
         )}
       </Section>
       <Section
+        title="Recent mentor feedback"
+        description="Replies, solutions and reviews on your tickets."
+      >
+        {recent_mentor_feedback.length > 0 ? (
+          <MentorFeedbackRows feedback={recent_mentor_feedback} />
+        ) : (
+          <EmptyState icon={UserCheck} title="No feedback yet">
+            When a mentor replies to your ticket, solves it or reviews the AI answer you shared, you
+            see it here. Ask a senior employee to start.
+          </EmptyState>
+        )}
+      </Section>
+      <Section
         title="Recent conversations"
         link={{ href: "/assistant", label: "New conversation" }}
       >
-        {employee.recent_conversations.length > 0 ? (
-          <ConversationRows conversations={employee.recent_conversations} />
+        {recent_conversations.length > 0 ? (
+          <ConversationRows conversations={recent_conversations} />
         ) : (
           <EmptyState
             icon={MessageCircleQuestion}
@@ -197,7 +198,21 @@ function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
           </EmptyState>
         )}
       </Section>
-    </div>
+      <Section
+        title="Notifications"
+        count={notifications.unread > 0 ? `${notifications.unread} unread` : undefined}
+        link={{ href: "/notifications", label: "All notifications" }}
+      >
+        {notifications.latest.length > 0 ? (
+          <NotificationRows notifications={notifications.latest} />
+        ) : (
+          <EmptyState icon={Bell} title="No notifications yet">
+            You are told here when something changes on one of your tickets. Choose what you want to
+            hear about under “All notifications”.
+          </EmptyState>
+        )}
+      </Section>
+    </Columns>
   );
 }
 

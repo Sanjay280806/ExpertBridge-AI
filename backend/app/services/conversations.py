@@ -7,12 +7,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import get_settings
 from app.core.errors import AppError, conflict, not_found
 from app.core.rate_limit import check_rate_limit
 from app.models import Conversation, Message, MessageSource, Ticket, utcnow
+from app.schemas import ConversationOut
 from app.services import feedback, registry
 from app.services.ai import history
 from app.services.ai.answering import PROMPT_VERSION, Answer, Restart, stream_answer
@@ -83,6 +84,30 @@ def escalated_ids(db: Session, conversations: list[Conversation]) -> set[uuid.UU
     )
 
 
+def summaries(db: Session, conversations: list[Conversation]) -> list[ConversationOut]:
+    """As lists show them, with the mark for a question that was sent to a mentor."""
+    escalated = escalated_ids(db, conversations)
+    return [
+        ConversationOut.model_validate(item).model_copy(update={"escalated": item.id in escalated})
+        for item in conversations
+    ]
+
+
+def linked_tickets(db: Session, current: CurrentUser, conversation: Conversation) -> list[Ticket]:
+    """The owner's own tickets made from this conversation, oldest first (slice 3.6)."""
+    return list(
+        db.scalars(
+            select(Ticket)
+            .where(
+                Ticket.conversation_id == conversation.id,
+                Ticket.created_by_user_id == current.id,
+            )
+            .options(joinedload(Ticket.assigned_to))
+            .order_by(Ticket.created_at, Ticket.id)
+        )
+    )
+
+
 def update(
     db: Session,
     conversation: Conversation,
@@ -108,13 +133,16 @@ def create(db: Session, current: CurrentUser) -> Conversation:
 def list_messages(
     db: Session, conversation: Conversation, limit: int, offset: int
 ) -> tuple[list[Message], int]:
-    """Newest page first in paging, oldest first inside the page."""
+    """Newest page first in paging, oldest first inside the page.
+
+    Also holds the notices and the resolution from the owner's tickets (slice 3.6, D13).
+    """
     mine = Message.conversation_id == conversation.id
     total = db.scalar(select(func.count()).select_from(Message).where(mine)) or 0
     items = db.scalars(
         select(Message)
         .where(mine)
-        .options(selectinload(Message.sources))
+        .options(selectinload(Message.sources), selectinload(Message.sender))
         .order_by(Message.created_at.desc(), Message.id)
         .limit(limit)
         .offset(offset)

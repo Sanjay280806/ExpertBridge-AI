@@ -11,6 +11,8 @@ from app.models.knowledge import (
     KnowledgeChunk,
     KnowledgeSource,
 )
+from app.models.notification import Notification, NotificationPreference
+from app.models.review import AIAnswerReview
 from app.models.ticket import (
     MentorProfile,
     Tag,
@@ -23,6 +25,7 @@ from app.models.ticket import (
 )
 
 __all__ = [
+    "AIAnswerReview",
     "AnswerReport",
     "AuditLog",
     "Base",
@@ -37,6 +40,8 @@ __all__ = [
     "Message",
     "MessageFeedback",
     "MessageSource",
+    "Notification",
+    "NotificationPreference",
     "Role",
     "Tag",
     "Team",

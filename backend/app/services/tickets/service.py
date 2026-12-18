@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.errors import AppError, conflict, not_found, permission_denied
 from app.core.permissions import Permission, RoleName
 from app.models import (
+    AIAnswerReview,
     Category,
     Conversation,
     MentorProfile,
@@ -29,11 +30,13 @@ from app.models import (
     ticket_number_seq,
     utcnow,
 )
-from app.schemas import AnswerFacts, TicketIn
+from app.models.review import NEEDS_CORRECTION
+from app.models.ticket import TICKET_STATUSES
+from app.schemas import AnswerFacts, AnswerReviewIn, TicketIn
 from app.services import audit, registry
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile
-from app.services.tickets import routing
+from app.services.tickets import chat, notices, reviews, routing
 from app.services.tickets.state_machine import FINISHED, LABELS, move
 
 View = Literal["mine", "assigned", "unassigned"]
@@ -107,6 +110,25 @@ def _may_assign(current: CurrentUser, ticket: Ticket) -> bool:
     return in_queue or ticket.assigned_to_user_id == current.id
 
 
+def may_read_notes(current: CurrentUser, ticket: Ticket) -> bool:
+    """Internal notes are for mentors who may see the ticket (decision D-A, slice 3.6). A mentor's
+    own ticket hides them, as for any employee. Reviewers and team leads get no ticket access
+    before slice 6.3.
+
+    Visibility is checked again, as in `visible_to`, because `allowed_actions` is also built after a
+    change such as reject or assign, which can take the ticket away from this mentor.
+    """
+    if not current.can(Permission.WORK_TICKETS) or _is_creator(current, ticket):
+        return False
+    in_queue = ticket.status == "open" and ticket.assigned_to_user_id is None
+    return in_queue or ticket.assigned_to_user_id == current.id
+
+
+def _may_review(current: CurrentUser, ticket: Ticket) -> bool:
+    """The assigned mentor, when the employee shared at least one AI answer (slice 3.7)."""
+    return _is_assigned(current, ticket) and bool(reviews.shared_answer_ids(ticket))
+
+
 def _may_reject(current: CurrentUser, ticket: Ticket) -> bool:
     """A mentor, for a ticket in the queue or assigned to them, never for their own ticket."""
     return (
@@ -137,6 +159,13 @@ _RULES: dict[str, tuple[Callable[[CurrentUser, Ticket], bool], frozenset[str]]] 
         ),
     ),
     "reject": (_may_reject, frozenset({"submitted", "open", "assigned"})),
+    # From accepting the ticket, and still after resolving it, to compare with the resolution.
+    "review_answer": (
+        _may_review,
+        frozenset({"in_progress", "waiting_for_employee", "resolved", "closed"}),
+    ),
+    # Last, so that it follows the changes of status in `allowed_actions`.
+    "note": (may_read_notes, frozenset(TICKET_STATUSES) - {"draft"}),
 }
 
 _CREATOR_REPLIES = frozenset({"open", "assigned", "in_progress", "waiting_for_employee"})
@@ -294,11 +323,16 @@ def _workload(db: Session, current: CurrentUser) -> Workload:
 
 
 def list_messages(
-    db: Session, ticket: Ticket, limit: int, offset: int
+    db: Session, current: CurrentUser, ticket: Ticket, limit: int, offset: int
 ) -> tuple[list[TicketMessage], int]:
-    """Newest page first in paging, oldest first inside the page."""
-    # Internal notes arrive in slice 3.6. The filter is here now so that they can never leak.
-    rule = (TicketMessage.ticket_id == ticket.id) & (TicketMessage.visibility == "public")
+    """Newest page first in paging, oldest first inside the page.
+
+    Internal notes are left out in the query itself for everyone who may not read them, so that
+    neither the items nor the total show that a note exists.
+    """
+    rule = TicketMessage.ticket_id == ticket.id
+    if not may_read_notes(current, ticket):
+        rule &= TicketMessage.visibility == "public"
     total = db.scalar(select(func.count()).select_from(TicketMessage).where(rule)) or 0
     items = db.scalars(
         select(TicketMessage)
@@ -366,6 +400,44 @@ def _change_status(
     audit.record(db, "ticket.status_changed", "ticket", ticket.id, actor_id, old=old, new=target)
 
 
+def _after_change(
+    db: Session,
+    current: CurrentUser,
+    ticket: Ticket,
+    action: notices.Action | None,
+    *,
+    internal: bool = False,
+) -> None:
+    """Called at the end of every change to a ticket, just before it is saved, so that what follows
+    from a change is decided in one place: the notice in the employee's conversation (D13) and the
+    notifications (slice 3.8).
+
+    `action` says what happened, for the notifications. It is None for a change that nobody is
+    told about: saving a draft, adding a file, or a review, which the resolution follows.
+
+    `internal` is set for an internal note, which must leave no trace that the employee can see.
+    It posts nothing in the conversation, not even a notice that an older ticket never got, and
+    sends no notification.
+    """
+    if internal:
+        return
+    resolved_by = current.id if action == "resolved" else None
+    chat.post_updates(db, ticket, resolved_by=resolved_by)
+    if action is not None:
+        notices.send(
+            db, ticket, current.user, action, queue_mentors=_mentors_to_alert(db, ticket, action)
+        )
+
+
+def _mentors_to_alert(db: Session, ticket: Ticket, action: notices.Action) -> list[uuid.UUID]:
+    """When an urgent ticket enters the queue: every mentor who can take it, by the same rule as
+    routing. A reply on a ticket that already waits there alerts nobody again."""
+    entered_queue = action in ("submitted", "declined", "reopened") and ticket.status == "open"
+    if not entered_queue or ticket.priority != "urgent":
+        return []
+    return [mentor.id for mentor in _candidates(db, ticket) if mentor.can_take]
+
+
 def create(db: Session, current: CurrentUser, form: TicketIn) -> Ticket:
     """Does not use the AI service, so people can get help while the AI is unavailable."""
     number = db.scalar(select(ticket_number_seq.next_value()))
@@ -382,6 +454,7 @@ def create(db: Session, current: CurrentUser, form: TicketIn) -> Ticket:
     audit.record(db, "ticket.created", "ticket", ticket.id, current.id, priority=form.priority)
     if form.submit:
         _submit(db, current, ticket)
+    _after_change(db, current, ticket, "submitted" if form.submit else None)
     db.commit()
     return ticket
 
@@ -394,6 +467,7 @@ def update_draft(db: Session, current: CurrentUser, ticket_id: uuid.UUID, form: 
     ticket.updated_at = utcnow()
     if form.submit:
         _submit(db, current, ticket)
+    _after_change(db, current, ticket, "submitted" if form.submit else None)
     db.commit()
     return ticket
 
@@ -402,6 +476,7 @@ def submit(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     ticket = get_visible(db, current, ticket_id, lock=True)
     _require(current, ticket, "submit")
     _submit(db, current, ticket)
+    _after_change(db, current, ticket, "submitted")
     db.commit()
     return ticket
 
@@ -421,11 +496,10 @@ def _workloads(db: Session) -> dict[uuid.UUID, int]:
     return {mentor: count for mentor, count in rows}
 
 
-def _route(db: Session, ticket: Ticket) -> None:
-    """The system chooses the mentor by fixed rules (routing.py), or leaves the ticket in the
-    queue. The employee is never a candidate for their own ticket."""
+def _candidates(db: Session, ticket: Ticket) -> list[routing.Candidate]:
+    """Every mentor who could work on this ticket. Never the employee who asked."""
     workloads = _workloads(db)
-    candidates = [
+    return [
         routing.Candidate(
             id=user.id,
             name=user.name,
@@ -438,6 +512,11 @@ def _route(db: Session, ticket: Ticket) -> None:
         for user, profile in list_mentors(db)
         if user.id != ticket.created_by_user_id
     ]
+
+
+def _route(db: Session, ticket: Ticket) -> None:
+    """The system chooses the mentor by fixed rules (routing.py), or leaves the ticket in the
+    queue."""
     # Read by ID: an edited draft may still hold the category it had before.
     category = db.get(Category, ticket.category_id) if ticket.category_id else None
     team = db.get(Team, ticket.preferred_team_id) if ticket.preferred_team_id else None
@@ -448,7 +527,7 @@ def _route(db: Session, ticket: Ticket) -> None:
         preferred_team_id=ticket.preferred_team_id,
         preferred_team=team.name if team else None,
     )
-    route = routing.choose(request, candidates)
+    route = routing.choose(request, _candidates(db, ticket))
     ticket.routing_reason = route.reason
     if route.mentor_id is None:
         _change_status(db, ticket, None, "open")
@@ -649,12 +728,19 @@ def claim(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
         .with_for_update(of=Ticket)
         .execution_options(populate_existing=True)
     )
-    if ticket is None:
+    # Nobody but its author may learn that a draft exists.
+    if ticket is None or ticket.status in ("draft", "submitted"):
         raise not_found("ticket")
     if ticket.assigned_to_user_id == current.id:
         raise conflict("TICKET_ALREADY_CLAIMED", "You have already claimed this ticket.")
     if ticket.status != "open":
-        raise conflict("TICKET_ALREADY_CLAIMED", "Another mentor has already claimed this ticket.")
+        # Without a mentor it was cancelled or rejected while it waited.
+        message = (
+            "Another mentor has already claimed this ticket."
+            if ticket.assigned_to_user_id
+            else "This ticket no longer waits for a mentor."
+        )
+        raise conflict("TICKET_ALREADY_CLAIMED", message)
     if ticket.created_by_user_id == current.id:
         raise conflict("OWN_TICKET", "You cannot claim a ticket that you created yourself.")
 
@@ -663,6 +749,7 @@ def claim(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     # Claiming also means accepting. Both steps are recorded.
     _change_status(db, ticket, current.id, "in_progress")
     audit.record(db, "ticket.accepted", "ticket", ticket.id, current.id)
+    _after_change(db, current, ticket, "claimed")
     db.commit()
     return ticket
 
@@ -720,6 +807,7 @@ def reply(db: Session, current: CurrentUser, ticket_id: uuid.UUID, body: str) ->
     # The answer the mentor asked for: the ticket goes back to the mentor.
     if ticket.status == "waiting_for_employee" and _is_creator(current, ticket):
         _change_status(db, ticket, current.id, "in_progress")
+    _after_change(db, current, ticket, "replied")
     db.commit()
     return message
 
@@ -732,14 +820,130 @@ def request_information(
     _require(current, ticket, "request_information")
     _add_message(db, ticket, current.id, question)
     _change_status(db, ticket, current.id, "waiting_for_employee")
+    _after_change(db, current, ticket, "information_requested")
     db.commit()
     return ticket
+
+
+def add_note(db: Session, current: CurrentUser, ticket_id: uuid.UUID, body: str) -> TicketMessage:
+    """A private note between mentors (spec section 7.7, decision D-A). Text only.
+
+    It must leave no trace that the employee can see: no timeline event, no change to the ticket's
+    `updated_at` or first response time, and nothing in the employee's conversation. The audit
+    entry holds only IDs.
+    """
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "note")
+    note = TicketMessage(
+        ticket_id=ticket.id,
+        sender_user_id=current.id,
+        body=body,
+        visibility="internal",
+        created_at=utcnow(),
+    )
+    db.add(note)
+    db.flush()
+    audit.record(db, "ticket.note_added", "ticket", ticket.id, current.id, note=str(note.id))
+    _after_change(db, current, ticket, None, internal=True)
+    db.commit()
+    return note
+
+
+MAX_CORRECTION_CHARS = 8000
+MAX_EXPLANATION_CHARS = 4000
+
+
+def _checked_review(form: AnswerReviewIn) -> tuple[str | None, str]:
+    """The rules of the form, checked again so that no caller can save a review it would refuse."""
+    corrected = (form.corrected_answer or "").strip() or None
+    explanation = (form.explanation or "").strip()
+    if form.verdict == "correct":
+        corrected = None  # Nothing to correct, so the label stays "Human-reviewed".
+    elif form.verdict in NEEDS_CORRECTION and not corrected:
+        raise _invalid(
+            "corrected_answer",
+            "CORRECTION_REQUIRED",
+            "Write the corrected answer: the AI answer was not fully correct.",
+        )
+    if form.verdict != "correct" and not explanation:
+        raise _invalid(
+            "explanation", "EXPLANATION_REQUIRED", "Say what was missing or wrong in the AI answer."
+        )
+    if corrected and len(corrected) > MAX_CORRECTION_CHARS:
+        raise _invalid(
+            "corrected_answer",
+            "TOO_LONG",
+            f"Keep the corrected answer under {MAX_CORRECTION_CHARS} characters.",
+        )
+    if len(explanation) > MAX_EXPLANATION_CHARS:
+        raise _invalid(
+            "explanation",
+            "TOO_LONG",
+            f"Keep the explanation under {MAX_EXPLANATION_CHARS} characters.",
+        )
+    return corrected, explanation
+
+
+def review_answer(
+    db: Session, current: CurrentUser, message_id: uuid.UUID, form: AnswerReviewIn
+) -> AIAnswerReview:
+    """The assigned mentor's verdict on one AI answer that the employee shared (spec section 7.8).
+
+    Each review is a new record: the latest counts, and the history stays. The AI answer itself is
+    never changed. The timeline and the audit log get the verdict, never the text.
+    """
+    corrected, explanation = _checked_review(form)
+    ticket = get_visible(db, current, form.ticket_id, lock=True)
+    if not _is_assigned(current, ticket):
+        raise permission_denied()
+    # Only an answer from the ticket's own snapshot: mentors never reach the conversation (D14).
+    if message_id not in reviews.shared_answer_ids(ticket):
+        raise not_found("answer")
+    _require(current, ticket, "review_answer")
+    answer = db.get(Message, message_id)
+    if (
+        answer is None
+        or answer.sender_type != "assistant"
+        or answer.conversation_id != ticket.conversation_id
+    ):
+        raise not_found("answer")
+
+    review = AIAnswerReview(
+        message_id=answer.id,
+        ticket_id=ticket.id,
+        reviewer_user_id=current.id,
+        verdict=form.verdict,
+        corrected_answer=corrected,
+        explanation=explanation,
+        suitable_for_reuse=form.suitable_for_reuse,
+        created_at=utcnow(),
+    )
+    db.add(review)
+    db.flush()
+    _event(db, ticket, current.id, "answer_reviewed", None, {"verdict": form.verdict})
+    audit.record(
+        db,
+        "answer.reviewed",
+        "ai_answer_review",
+        review.id,
+        current.id,
+        ticket=str(ticket.id),
+        message=str(answer.id),
+        verdict=form.verdict,
+    )
+    # The employee sees the review on the ticket, so it counts as activity. The status stays.
+    ticket.updated_at = utcnow()
+    _after_change(db, current, ticket, None)
+    db.commit()
+    db.refresh(review, ["reviewer"])
+    return review
 
 
 def resume(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     ticket = get_visible(db, current, ticket_id, lock=True)
     _require(current, ticket, "resume")
     _change_status(db, ticket, current.id, "in_progress")
+    _after_change(db, current, ticket, "resumed")
     db.commit()
     return ticket
 
@@ -753,6 +957,8 @@ def resolve(db: Session, current: CurrentUser, ticket_id: uuid.UUID, summary: st
     # A resolution without any reply is the first response too.
     ticket.first_response_at = ticket.first_response_at or ticket.resolved_at
     audit.record(db, "ticket.resolved", "ticket", ticket.id, current.id)
+    # The employee also finds the resolution in the conversation the question came from (D13).
+    _after_change(db, current, ticket, "resolved")
     db.commit()
     return ticket
 
@@ -762,29 +968,27 @@ def close(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     _require(current, ticket, "close")
     _change_status(db, ticket, current.id, "closed")
     ticket.closed_at = utcnow()
+    _after_change(db, current, ticket, "closed")
     db.commit()
     return ticket
 
 
-def _mentor_available(db: Session, mentor_id: uuid.UUID | None) -> bool:
-    """Slice 3.4 adds availability. Until then a mentor whose account is active is available."""
-    mentor = db.get(User, mentor_id) if mentor_id else None
-    return mentor is not None and mentor.is_active
-
-
 def reopen(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str) -> Ticket:
-    """Back to the same mentor, or to the queue when that mentor is not available."""
+    """Back to the same mentor, who knows the ticket, or to the queue when that person's account is
+    off or they are no longer a mentor. Otherwise nobody could work on it."""
     ticket = get_visible(db, current, ticket_id, lock=True)
     _require(current, ticket, "reopen")
     _change_status(db, ticket, current.id, "reopened", reason=reason)
     ticket.resolved_at = None
     ticket.closed_at = None
-    if _mentor_available(db, ticket.assigned_to_user_id):
+    mentor = notices.assigned_mentor(db, ticket)
+    if mentor is not None and mentor.is_active:
         _change_status(db, ticket, None, "in_progress")
     else:
         _change_status(db, ticket, None, "open")
         if ticket.assigned_to_user_id is not None:
             _assign(db, ticket, None, None)
+    _after_change(db, current, ticket, "reopened")
     db.commit()
     return ticket
 
@@ -794,6 +998,7 @@ def accept(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     _require(current, ticket, "accept")
     _change_status(db, ticket, current.id, "in_progress")
     audit.record(db, "ticket.accepted", "ticket", ticket.id, current.id)
+    _after_change(db, current, ticket, "accepted")
     db.commit()
     return ticket
 
@@ -806,6 +1011,7 @@ def decline(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str
     _assign(db, ticket, current.id, None)
     ticket.routing_reason = f"{current.user.name} declined it, so it waits in the queue."
     audit.record(db, "ticket.declined", "ticket", ticket.id, current.id)
+    _after_change(db, current, ticket, "declined")
     db.commit()
     return ticket
 
@@ -828,6 +1034,7 @@ def assign(
         raise _invalid("mentor_id", "UNKNOWN_MENTOR", message)
     _assign(db, ticket, current.id, mentor_id, reason=reason)
     ticket.routing_reason = f"{current.user.name} assigned it to {target.name}."
+    _after_change(db, current, ticket, "assigned")
     db.commit()
     return ticket
 
@@ -836,6 +1043,7 @@ def cancel(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str 
     ticket = get_visible(db, current, ticket_id, lock=True)
     _require(current, ticket, "cancel")
     _change_status(db, ticket, current.id, "cancelled", reason=reason)
+    _after_change(db, current, ticket, "cancelled")
     db.commit()
     return ticket
 
@@ -844,6 +1052,7 @@ def reject(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str)
     ticket = get_visible(db, current, ticket_id, lock=True)
     _require(current, ticket, "reject")
     _change_status(db, ticket, current.id, "rejected", reason=reason)
+    _after_change(db, current, ticket, "rejected")
     db.commit()
     return ticket
 
@@ -925,6 +1134,7 @@ def attach(
             attachment=str(attachment.id),
         )
         ticket.updated_at = utcnow()
+        _after_change(db, current, ticket, None)
         db.commit()
     except Exception:
         storage.delete(key)

@@ -99,7 +99,7 @@ def test_a_database_question_reaches_the_database_mentor(sign_in, db):
     assert ticket["routing_reason"] == "Meera Iyer knows Databases and SQL."
 
     seen = meera.get(f"{URL}/{ticket['id']}").json()
-    assert seen["allowed_actions"] == ["accept", "decline", "assign", "reject"]
+    assert seen["allowed_actions"] == ["accept", "decline", "assign", "reject", "note"]
     # Not in the queue for other mentors.
     assert tomas.get(f"{URL}/{ticket['id']}").status_code == 404
     events = junior.get(f"{URL}/{ticket['id']}/events").json()

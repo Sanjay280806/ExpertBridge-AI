@@ -42,7 +42,7 @@ def test_mentor_asks_for_information_and_the_reply_resumes_the_ticket(sign_in):
         f"{URL}/{ticket}/request-information", json={"question": "Which error do you see?"}
     ).json()
     assert asked["status"] == "waiting_for_employee"
-    assert asked["allowed_actions"] == ["reply", "attach", "resume", "resolve"]
+    assert asked["allowed_actions"] == ["reply", "attach", "resume", "resolve", "note"]
     seen = junior.get(f"{URL}/{ticket}").json()
     assert seen["status"] == "waiting_for_employee"
     assert seen["allowed_actions"] == ["reply", "attach", "cancel"]
@@ -101,6 +101,7 @@ def test_resolved_ticket_is_closed_and_reopened_by_the_employee(sign_in):
         "assign",
         "request_information",
         "resolve",
+        "note",
     ]
 
     events = junior.get(f"{URL}/{ticket}/events").json()
@@ -166,7 +167,9 @@ def test_employee_cancels_their_ticket(sign_in):
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["allowed_actions"] == []
     assert mentor.get(URL, params={"view": "unassigned"}).json()["total"] == 0
-    assert mentor.post(f"{URL}/{ticket}/claim").status_code == 409
+    late = mentor.post(f"{URL}/{ticket}/claim")
+    assert late.status_code == 409
+    assert late.json()["error"]["message"] == "This ticket no longer waits for a mentor."
     assert junior.post(f"{URL}/{ticket}/messages", json={"body": "Hi"}).status_code == 409
 
 
@@ -181,7 +184,12 @@ def test_employee_can_cancel_while_a_mentor_works_on_it(sign_in):
 def test_mentor_rejects_a_ticket_with_a_reason(sign_in):
     junior, mentor = sign_in("junior1"), sign_in("mentor1")
     ticket = escalate(junior)["id"]
-    assert mentor.get(f"{URL}/{ticket}").json()["allowed_actions"] == ["claim", "assign", "reject"]
+    assert mentor.get(f"{URL}/{ticket}").json()["allowed_actions"] == [
+        "claim",
+        "assign",
+        "reject",
+        "note",
+    ]
     assert mentor.post(f"{URL}/{ticket}/reject", json={}).status_code == 422
 
     reason = "This is a facilities question. Please ask the office desk."

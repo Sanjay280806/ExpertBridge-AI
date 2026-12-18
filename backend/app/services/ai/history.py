@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from app.models import Message
 from app.services.ai.safety import UNRESOLVED as _UNRESOLVED
+from app.services.tickets.chat import is_ticket_message
 
 # Source marks of an old answer point to passages that are not in the new prompt.
 _SOURCE_MARK = re.compile(r"\s*\\?\[\s*S?\d+(?:\s*[,;]\s*S?\d+)*\s*\\?\]", re.IGNORECASE)
@@ -39,8 +40,10 @@ class Turn:
 def turns_of(messages: Sequence[Message], disliked: Collection[str] = ()) -> list[Turn]:
     """Pair each question with its reply, oldest first. Replaced questions are left out.
 
-    `disliked` holds the IDs of answers that the asker rated not helpful or reported.
+    `disliked` holds the IDs of answers that the asker rated not helpful or reported. Notices and
+    resolutions from a ticket (slice 3.6) are left out: they are for the employee, never AI context.
     """
+    messages = [m for m in messages if not is_ticket_message(m)]
     replies = {m.metadata_json.get("question_id"): m for m in messages if m.sender_type != "user"}
     turns = []
     for message in messages:

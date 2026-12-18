@@ -1,0 +1,189 @@
+"""In-app notifications: writing them, and reading your own (slice 3.8, spec section 7.12).
+
+What a notification says about a ticket is decided in `tickets/notices.py`. This module knows
+nothing about tickets, so later slices can use it for articles, learning and sessions.
+"""
+
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.core.errors import not_found
+from app.models import Notification, NotificationPreference, User, utcnow
+from app.services.auth import CurrentUser
+
+
+@dataclass(frozen=True)
+class Preference:
+    key: str
+    label: str
+    description: str
+    enabled: bool
+
+
+# The choices on the preferences page, in the order shown. One for every type in the model.
+CHOICES: dict[str, tuple[str, str]] = {
+    "ticket_assigned": (
+        "Tickets given to you",
+        "For mentors: a ticket is sent or passed on to you.",
+    ),
+    "ticket_urgent": (
+        "Urgent tickets in the queue",
+        "For mentors who take requests: an urgent ticket waits for any mentor.",
+    ),
+    "ticket_reply": ("Replies", "The other person on a ticket writes a reply."),
+    "ticket_information_requested": (
+        "Requests for information",
+        "Your mentor needs to know more before they can go on.",
+    ),
+    "ticket_status_changed": (
+        "Status changes",
+        "Someone claims, accepts, declines, passes on, closes, cancels or rejects a ticket.",
+    ),
+    "ticket_resolved": ("Resolutions", "A mentor resolves your ticket."),
+    "ticket_reopened": ("Reopened tickets", "A resolved or closed ticket is opened again."),
+}
+
+
+# --- Writing -----------------------------------------------------------------------------------
+
+
+def create(
+    db: Session,
+    *,
+    actor_id: uuid.UUID,
+    recipients: Iterable[uuid.UUID],
+    type_: str,
+    title: str,
+    body: str,
+    target_type: str,
+    target_id: uuid.UUID,
+) -> None:
+    """One notification for each recipient, saved together with the change it is about.
+
+    Left out: the person who made the change, people whose account is not active, and people who
+    switched this type off. Two mentions of the same person give one notification.
+    """
+    others = set(recipients) - {actor_id}
+    if not others:
+        return
+    switched_off = select(NotificationPreference.user_id).where(
+        NotificationPreference.preference_key == type_, NotificationPreference.enabled.is_(False)
+    )
+    wanted = db.scalars(
+        select(User.id).where(User.id.in_(others), User.is_active, User.id.not_in(switched_off))
+    )
+    now = utcnow()
+    db.add_all(
+        Notification(
+            recipient_user_id=user_id,
+            type=type_,
+            title=title,
+            body=body,
+            target_type=target_type,
+            target_id=target_id,
+            created_at=now,
+        )
+        for user_id in wanted.all()
+    )
+
+
+# --- Reading your own --------------------------------------------------------------------------
+
+
+def list_own(
+    db: Session, current: CurrentUser, limit: int, offset: int = 0, *, unread_only: bool = False
+) -> tuple[list[Notification], int]:
+    """Newest first, with the total for the same filter."""
+    rule = Notification.recipient_user_id == current.id
+    if unread_only:
+        rule &= Notification.read_at.is_(None)
+    total = db.scalar(select(func.count()).select_from(Notification).where(rule)) or 0
+    items = db.scalars(
+        select(Notification)
+        .where(rule)
+        .order_by(Notification.created_at.desc(), Notification.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(items), total
+
+
+def unread_count(db: Session, current: CurrentUser) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.recipient_user_id == current.id, Notification.read_at.is_(None))
+        )
+        or 0
+    )
+
+
+def mark_read(db: Session, current: CurrentUser, notification_id: uuid.UUID) -> Notification:
+    """Reading twice is fine and keeps the first time. Someone else's is "not found"."""
+    notification = db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id, Notification.recipient_user_id == current.id
+        )
+    )
+    if notification is None:
+        raise not_found("notification")
+    if notification.read_at is None:
+        notification.read_at = utcnow()
+        db.commit()
+    return notification
+
+
+def mark_all_read(db: Session, current: CurrentUser) -> int:
+    """Returns how many were unread."""
+    result = db.execute(
+        update(Notification)
+        .where(Notification.recipient_user_id == current.id, Notification.read_at.is_(None))
+        .values(read_at=utcnow())
+    )
+    db.commit()
+    return result.rowcount
+
+
+# --- Preferences -------------------------------------------------------------------------------
+
+
+def preferences(db: Session, current: CurrentUser) -> list[Preference]:
+    """Every type, on unless the person switched it off."""
+    rows = db.execute(
+        select(NotificationPreference.preference_key, NotificationPreference.enabled).where(
+            NotificationPreference.user_id == current.id
+        )
+    )
+    saved = {key: enabled for key, enabled in rows}
+    return [
+        Preference(key, label, description, saved.get(key, True))
+        for key, (label, description) in CHOICES.items()
+    ]
+
+
+def set_preferences(
+    db: Session, current: CurrentUser, changes: Mapping[str, bool]
+) -> list[Preference]:
+    """Only the types given change. Notifications that already exist stay."""
+    if changes:
+        # One statement, so that two open tabs saving at once cannot collide.
+        statement = insert(NotificationPreference).values(
+            [
+                {"user_id": current.id, "preference_key": key, "enabled": enabled}
+                for key, enabled in changes.items()
+            ]
+        )
+        db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["user_id", "preference_key"],
+                set_={"enabled": statement.excluded.enabled},
+            )
+        )
+        db.commit()
+    return preferences(db, current)

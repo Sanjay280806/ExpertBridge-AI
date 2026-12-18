@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created, one_of, short_text, updated, uuid_pk
+from app.models.identity import User
 
 
 class Conversation(Base):
@@ -49,6 +50,8 @@ class Message(Base):
     sources: Mapped[list["MessageSource"]] = relationship(
         order_by="MessageSource.citation_number", cascade="all, delete-orphan", passive_deletes=True
     )
+    # Read only for a mentor's resolution, whose name the chat shows (slice 3.6).
+    sender: Mapped[User | None] = relationship()
 
 
 class MessageSource(Base):

@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -652,7 +653,12 @@ test("reviewers see reported answers on their home page, and others do not", asy
     answer,
   };
   const dashboard = {
-    employee: { recent_conversations: [], open_tickets: { items: [], total: 0 } },
+    employee: {
+      recent_conversations: [],
+      open_tickets: { items: [], total: 0 },
+      recent_mentor_feedback: [],
+      notifications: { unread: 0, latest: [] },
+    },
     mentor: null,
     knowledge: null,
   };
@@ -1177,7 +1183,12 @@ test("when the session has ended, typed text stays and the user is told", async 
 test("the home page says how many open tickets there are", async () => {
   mockApi({
     "GET /dashboard": {
-      employee: { recent_conversations: [], open_tickets: { items: [ticket], total: 13 } },
+      employee: {
+        recent_conversations: [],
+        open_tickets: { items: [ticket], total: 13 },
+        recent_mentor_feedback: [],
+        notifications: { unread: 0, latest: [] },
+      },
       mentor: null,
       knowledge: null,
     },
@@ -2116,3 +2127,339 @@ test("a mentor finds the oldest urgent ticket and sees their workload", async ()
     expect(last("assigned").get("status")).toBe("in_progress");
   });
 }, 15_000);
+
+// --- Slice 3.6: discussion, internal notes and the ticket in the chat ----------------------------
+
+const mentorPerson = { id: mentor.id, name: mentor.name, job_title: null };
+const working = { status: "in_progress", assigned_to: mentorPerson };
+const mentorReply = {
+  id: "m1",
+  body: "Use revert, not reset.",
+  visibility: "public",
+  created_at: "2026-12-01T11:00:00Z",
+  sender: mentorPerson,
+};
+const internalNote = {
+  id: "n1",
+  body: "Arun may need a pairing session.",
+  visibility: "internal",
+  created_at: "2026-12-01T11:30:00Z",
+  sender: { id: "mentor-2", name: "Tomas Silva", job_title: null },
+};
+
+test("a mentor chooses between a reply and an internal note, and the note is sent apart", async () => {
+  const calls = ticketApi(
+    { ...working, allowed_actions: ["reply", "attach", "resolve", "note"] },
+    {
+      "POST /tickets/ticket-1/internal-notes": {
+        ...internalNote,
+        body: "Check the reflog first.",
+        sender: mentorPerson,
+      },
+    },
+  );
+  show(<TicketView id="ticket-1" />, mentor);
+  const replyOption = await screen.findByRole("radio", { name: "Reply to Arun Kumar" });
+  expect(replyOption).toBeChecked();
+  expect(screen.getByLabelText("Your reply")).toHaveAccessibleDescription(
+    /Markdown and code blocks supported/,
+  );
+
+  await userEvent.click(screen.getByRole("radio", { name: "Internal note" }));
+  const note = screen.getByLabelText("Your internal note");
+  expect(note).toBeVisible();
+  expect(note).toHaveAccessibleDescription(/Only mentors can see internal notes/);
+  expect(screen.getByLabelText("Your reply")).not.toBeVisible();
+  // Notes are text only.
+  expect(within(note.closest("form")!).queryByText(/Files/)).toBeNull();
+
+  await userEvent.type(note, "Check the reflog first.");
+  await userEvent.click(screen.getByRole("button", { name: "Add internal note" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.path.endsWith("/internal-notes"))?.body).toEqual({
+      body: "Check the reflog first.",
+    }),
+  );
+  expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/messages"))).toBe(
+    false,
+  );
+  await waitFor(() => expect(note).toHaveValue(""));
+});
+
+test("an internal note looks different from a reply and says who cannot see it", async () => {
+  ticketApi(
+    { ...working, allowed_actions: ["reply", "resolve", "note"] },
+    { "GET /tickets/ticket-1/messages": { items: [mentorReply, internalNote], total: 2 } },
+  );
+  show(<TicketView id="ticket-1" />, mentor);
+  const note = (await screen.findByText("Arun may need a pairing session.")).closest("li")!;
+  expect(note).toHaveTextContent("Internal note — not visible to Arun Kumar");
+  expect(note).toHaveTextContent("Tomas Silva");
+  const reply = screen.getByText("Use revert, not reset.").closest("li")!;
+  expect(reply).not.toHaveTextContent("Internal note");
+  expect(reply).toHaveTextContent("Senior mentor");
+  expect(note.className).not.toEqual(reply.className);
+  expect(screen.getByRole("heading", { name: "Replies and internal notes" })).toBeVisible();
+});
+
+test("the employee never sees the option to write an internal note", async () => {
+  ticketApi({ ...working, allowed_actions: ["reply", "attach", "cancel"] });
+  show(<TicketView id="ticket-1" />, junior);
+  expect(await screen.findByLabelText("Your reply")).toHaveAccessibleDescription(
+    /Markdown and code blocks supported/,
+  );
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByLabelText("Your internal note")).toBeNull();
+  expect(screen.queryByText(/internal note/i)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Replies" })).toBeVisible();
+});
+
+test("a mentor in the queue can add a note before claiming, but not reply", async () => {
+  ticketApi({ allowed_actions: ["claim", "assign", "reject", "note"] });
+  show(<TicketView id="ticket-1" />, mentor);
+  expect(await screen.findByLabelText("Your internal note")).toBeVisible();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByLabelText("Your reply")).toBeNull();
+});
+
+test("only the employee who asked gets a link back to the conversation", async () => {
+  ticketApi({ conversation_id: "c1" });
+  const { unmount } = show(<TicketView id="ticket-1" />, junior);
+  expect(
+    await screen.findByRole("link", { name: "Open the original conversation" }),
+  ).toHaveAttribute("href", "/assistant/c1");
+  unmount();
+
+  // The API never sends the conversation to a mentor.
+  ticketApi({ conversation_id: null, allowed_actions: ["claim", "note"] });
+  show(<TicketView id="ticket-1" />, mentor);
+  await screen.findByRole("button", { name: "Claim this ticket" });
+  expect(screen.queryByRole("link", { name: "Open the original conversation" })).toBeNull();
+});
+
+const ticketNotice: Message = {
+  ...answer,
+  id: "notice-1",
+  sender_type: "system",
+  content: "Ticket EB-000001 was resolved.",
+  content_format: "text",
+  created_at: "2026-12-01T12:00:00Z",
+  evidence_status: null,
+  model_asked: false,
+  kind: "ticket_update",
+  question_id: null,
+  sources: [],
+  ticket_id: "ticket-1",
+  ticket_number: "EB-000001",
+  ticket_status: "resolved",
+};
+
+const resolution: Message = {
+  ...ticketNotice,
+  id: "resolution-1",
+  sender_type: "mentor",
+  content: "Use `git revert`, then push.\n\n```bash\ngit revert HEAD\n```",
+  content_format: "markdown",
+  kind: "ticket_resolution",
+  ticket_status: null,
+  sender_name: "Meera Iyer",
+};
+
+test("the chat shows the ticket's status and the mentor's resolution apart from the AI", async () => {
+  conversationApi([question, answer, ticketNotice, resolution]);
+  show(<AssistantView conversationId="c1" />, junior);
+  const update = await screen.findByRole("region", { name: "Ticket update" });
+  expect(update).toHaveTextContent("Ticket EB-000001 was resolved.");
+  // The status badge has text, not only a colour.
+  expect(update).toHaveTextContent("Resolved");
+  expect(within(update).getByRole("link", { name: "Open ticket EB-000001" })).toHaveAttribute(
+    "href",
+    "/tickets/ticket-1",
+  );
+
+  const human = screen.getByRole("article", { name: "Answer from a senior employee" });
+  expect(human).toHaveTextContent("Senior employee · Meera Iyer");
+  expect(human).toHaveTextContent("Human answer");
+  expect(human).toHaveTextContent("git revert HEAD");
+  expect(within(human).getByRole("link", { name: "Open ticket EB-000001" })).toBeVisible();
+  // None of the AI's labels or controls.
+  expect(human).not.toHaveTextContent(/AI-generated|Supported by company documents|Sources/);
+  expect(
+    within(human).queryByRole("button", { name: /Helpful|Not helpful|Report|senior employee/ }),
+  ).toBeNull();
+  expect(screen.queryByText("No AI answer")).toBeNull();
+  // The AI answer itself is unchanged.
+  expect(screen.getByRole("article", { name: "AI answer" })).toHaveTextContent(
+    "AI-generated; verify important guidance.",
+  );
+});
+
+test("a ticket notice does not hide a question that has no answer yet", async () => {
+  conversationApi([
+    question,
+    {
+      ...ticketNotice,
+      content: "Ticket EB-000001 waits in the queue for a senior employee.",
+      ticket_status: "open",
+    },
+  ]);
+  show(<AssistantView conversationId="c1" />, junior);
+  expect(await screen.findByText(/There is no answer to this question yet/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Ask the AI again" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Ticket update" })).toHaveTextContent(
+    "Waiting for a mentor",
+  );
+});
+
+test("the conversation header shows its tickets with their current status", async () => {
+  conversationApi([question, answer], {
+    "GET /conversations/c1": {
+      id: "c1",
+      title: "Undo a commit",
+      status: "active",
+      escalated: true,
+      tickets: [
+        {
+          id: "ticket-1",
+          ticket_number: "EB-000001",
+          title: "Cannot undo a commit",
+          status: "in_progress",
+          assigned_to: mentorPerson,
+        },
+      ],
+    },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  const list = await screen.findByRole("list", { name: "Tickets from this conversation" });
+  const link = within(list).getByRole("link", { name: /EB-000001/ });
+  expect(link).toHaveAttribute("href", "/tickets/ticket-1");
+  // A free-text title wraps instead of widening the page on a phone.
+  expect(link).toHaveClass("min-w-0", "wrap-break-word");
+  expect(list).toHaveTextContent("Cannot undo a commit");
+  expect(list).toHaveTextContent("In progress");
+  // The mentor who has the ticket now, even after a hand-over that added no notice.
+  expect(list).toHaveTextContent("with Meera Iyer");
+});
+
+const noteActions = { ...working, allowed_actions: ["reply", "attach", "resolve", "note"] };
+
+test("an empty internal note is not sent", async () => {
+  const calls = ticketApi(noteActions);
+  show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.click(await screen.findByRole("radio", { name: "Internal note" }));
+  await userEvent.type(screen.getByLabelText("Your internal note"), "   ");
+  await userEvent.click(screen.getByRole("button", { name: "Add internal note" }));
+  expect(await screen.findByText("Write a note first")).toBeVisible();
+  expect(screen.getByLabelText("Your internal note")).toHaveAttribute("aria-invalid", "true");
+  expect(calls.some((call) => call.path.endsWith("/internal-notes"))).toBe(false);
+});
+
+test("a refused internal note keeps its text, says why and reads the ticket again", async () => {
+  const calls = ticketApi(noteActions, {
+    "POST /tickets/ticket-1/internal-notes": failure(503, "X", "Try again in a moment."),
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.click(await screen.findByRole("radio", { name: "Internal note" }));
+  const note = screen.getByLabelText("Your internal note");
+  await userEvent.type(note, "Check the reflog first.");
+  const reads = () => calls.filter((call) => call.path === "/tickets/ticket-1").length;
+  const before = reads();
+  await userEvent.click(screen.getByRole("button", { name: "Add internal note" }));
+
+  const form = note.closest("form")!;
+  expect(await within(form).findByRole("alert")).toHaveTextContent("Try again in a moment.");
+  expect(note).toHaveValue("Check the reflog first.");
+  expect(note).toBeVisible();
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+});
+
+test("a note refused because another mentor claimed the ticket shows that it is gone", async () => {
+  let claimedByOther = false;
+  ticketApi(
+    { allowed_actions: ["claim", "assign", "reject", "note"] },
+    {
+      "GET /tickets/ticket-1": () =>
+        claimedByOther
+          ? failure(404, "NOT_FOUND", "Ticket not found.")()
+          : { body: { ...ticket, allowed_actions: ["claim", "assign", "reject", "note"] } },
+      "POST /tickets/ticket-1/internal-notes": () => {
+        claimedByOther = true;
+        return failure(404, "NOT_FOUND", "Ticket not found.")();
+      },
+    },
+  );
+  show(<TicketView id="ticket-1" />, mentor);
+  await userEvent.type(await screen.findByLabelText("Your internal note"), "A first look.");
+  await userEvent.click(screen.getByRole("button", { name: "Add internal note" }));
+  expect(await screen.findByText("This ticket was not found")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Claim this ticket" })).toBeNull();
+});
+
+test.each([
+  ["a note that is being written stays in view", "Arun may need a pairing session.", "note"],
+  ["with no note started, the reply field is ready", "", "reply"],
+])("after claiming from the queue: %s", async (_, typed, focused) => {
+  let claimed = false;
+  const queue = { ...ticket, allowed_actions: ["claim", "assign", "reject", "note"] };
+  const mine = { ...ticket, ...noteActions };
+  ticketApi(
+    {},
+    {
+      "GET /tickets/ticket-1": () => ({ body: claimed ? mine : queue }),
+      "POST /tickets/ticket-1/claim": () => {
+        claimed = true;
+        return { body: mine };
+      },
+    },
+  );
+  show(<TicketView id="ticket-1" />, mentor);
+  const note = await screen.findByLabelText("Your internal note");
+  if (typed) await userEvent.type(note, typed);
+  await userEvent.click(screen.getByRole("button", { name: "Claim this ticket" }));
+  await screen.findByRole("radio", { name: "Reply to Arun Kumar" });
+
+  const reply = screen.getByLabelText("Your reply");
+  if (focused === "note") {
+    expect(screen.getByRole("radio", { name: "Internal note" })).toBeChecked();
+    expect(note).toBeVisible();
+    expect(note).toHaveValue(typed);
+    expect(reply).not.toBeVisible();
+    await waitFor(() => expect(note).toHaveFocus());
+  } else {
+    expect(screen.getByRole("radio", { name: "Reply to Arun Kumar" })).toBeChecked();
+    expect(reply).toBeVisible();
+    expect(note).not.toBeVisible();
+    await waitFor(() => expect(reply).toHaveFocus());
+  }
+});
+
+test("escalating from the chat reads the conversation again for its ticket status", async () => {
+  const calls = conversationApi([question, answer], {
+    "POST /tickets": () => ({ status: 201, body: ticket }),
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const reads = () => calls.filter((call) => call.path === "/conversations/c1").length;
+  const before = reads();
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tickets/ticket-1"));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(calls.some((call) => call.path.startsWith("/conversations/c1/messages?"))).toBe(true);
+});
+
+test("a change on the ticket page marks the employee's conversation as out of date", async () => {
+  ticketApi(
+    { ...working, allowed_actions: ["reply", "attach"] },
+    { "POST /tickets/ticket-1/messages": () => ({ status: 201, body: mentorReply }) },
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["conversations", "c1"], { id: "c1", tickets: [] });
+  show(<TicketView id="ticket-1" />, junior, client);
+  await userEvent.type(await screen.findByLabelText("Your reply"), "Here is the log.");
+  await userEvent.click(screen.getByRole("button", { name: "Send reply" }));
+  await waitFor(() =>
+    expect(client.getQueryState(["conversations", "c1"])?.isInvalidated).toBe(true),
+  );
+});
