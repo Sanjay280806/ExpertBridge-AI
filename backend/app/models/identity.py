@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
@@ -42,10 +42,15 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)  # always stored in lower case
     password_hash: Mapped[str] = mapped_column(String(255))
     avatar_url: Mapped[str | None] = mapped_column(String(500))
+    # The private storage key of the uploaded picture (slice 5.2). It is served by the API, never
+    # by address; `avatar_url` from the specification stays unused, so no outside address is loaded.
+    avatar_key: Mapped[str | None] = mapped_column(String(300))
     job_title: Mapped[str | None] = mapped_column(String(200))
     experience_level: Mapped[str | None] = mapped_column(String(50))
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")
     onboarding_completed: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # The day the person started, which they may correct (spec §7.1).
+    onboarding_date: Mapped[date | None]
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), index=True
     )
@@ -64,6 +69,7 @@ class User(Base):
         viewonly=True,
     )
     team: Mapped[Team | None] = relationship()
+    department: Mapped[Department | None] = relationship()
 
 
 class Role(Base):

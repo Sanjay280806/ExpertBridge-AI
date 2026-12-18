@@ -69,10 +69,13 @@ For local use only. The password for every account is `ExpertBridge-demo-1`.
 | `junior1@demo.expertbridge.example` | Arun Kumar | Junior, Payments team |
 | `junior2@demo.expertbridge.example` | Lena Fischer | Junior, Mobile apps team |
 | `junior3@demo.expertbridge.example` | Sam Carter | Junior (intern), no team |
+| `junior4@demo.expertbridge.example` | Nora Patel | Junior, Payments team. New: sees the welcome steps at the first sign-in |
 | `mentor1@demo.expertbridge.example` | Meera Iyer | Mentor, Payments team |
 | `mentor2@demo.expertbridge.example` | Tomas Silva | Mentor, Mobile apps team |
 | `reviewer@demo.expertbridge.example` | Daniel Okafor | Reviewer and team lead |
 | `admin@demo.expertbridge.example` | Priya Raman | Administrator |
+
+Mentors: Meera Iyer for Arun Kumar and Nora Patel, Tomas Silva for Lena Fischer. Sam Carter has no mentor. Meera Iyer has recommended SQL fundamentals to Arun Kumar. The welcome steps can be done once per account; to show them again, create the system anew.
 
 ## Try the whole workflow
 

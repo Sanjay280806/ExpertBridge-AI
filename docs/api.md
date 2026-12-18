@@ -30,7 +30,17 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /tickets` | Signed in | Creates a ticket (see the form below). With `submit: false` it stays a draft that only you can see |
 | `PATCH /tickets/{id}` | Creator, while a draft | Replaces the draft's fields. `message_ids` replaces the shared messages |
 | `POST /tickets/{id}/submit` | Creator, while a draft | Sends the draft to the mentors' queue |
-| `GET /mentors` | Signed in | Active mentors with their expertise, availability and whether they accept requests |
+| `GET /mentors?search=&skill_id=&category_id=&team_id=` | Signed in | The mentor directory (slice 5.8): active mentors with only what the organisation permits: `name`, `job_title`, `team`, `expertise_tags`, `availability_status`, `accepting_requests`, `bio` and `working_hours`. Never an email, workload or tickets. `search` looks in the name, job title, description and expertise; a skill matches an expertise tag that contains the skill's name or its category; a category matches a tag with its name. Every filter is optional |
+| `GET /mentors/filter-options` | Signed in | `skills`, `categories` and `teams` for the directory filters |
+| `GET /mentors/{id}` | Signed in | One mentor, as in the directory. Anyone who is not an active mentor gives `404` |
+| `GET /mentors/me/profile` | Mentor | Your own profile as the directory shows it. Made on first use: available and taking requests |
+| `PUT /mentors/me/profile` | Mentor | `{"bio", "expertise_tags", "availability_status", "working_hours", "accepting_requests"}`, every field each time. At most 15 tags of 50 characters (the same tag twice is kept once), a description of 1000 and working hours of 100 characters. Audited |
+| `POST /mentor-requests` | Junior | `{"mentor_id", "message"}` (`201`): ask a mentor to become yours. One open request at a time (`409 REQUEST_PENDING`). Your current mentor gives `409 ALREADY_YOUR_MENTOR`, a mentor who takes no requests `409 MENTOR_NOT_ACCEPTING`, anyone who is not a mentor `404`. The mentor gets a `mentor_request_received` notification |
+| `GET /mentor-requests/me` | Junior | The requests you sent, newest first: `junior`, `mentor`, `message`, `status` (`pending`, `accepted`, `declined`, `cancelled`), `decision_reason` (only when declined), `created_at`, `decided_at` |
+| `DELETE /mentor-requests/{id}` | Junior | Cancels your open request and returns it. Someone else's gives `404`; an answered one `409 REQUEST_DECIDED` |
+| `GET /mentor-requests/incoming` | Mentor | Requests to you: every open one, oldest first, then your 20 newest answers |
+| `POST /mentor-requests/{id}/accept` | Mentor | You become the junior's mentor: their active `mentor_assignments` row ends, a new one starts, and consent to share progress with an earlier mentor ends. The junior gets `mentor_request_accepted`. Only the asked mentor (else `404`), once (`409 REQUEST_DECIDED`). Audited |
+| `POST /mentor-requests/{id}/decline` | Mentor | `{"reason": "..."}`, required, at most 500 characters. The junior gets `mentor_request_declined`; the reason is shown only on their requests, never in the notification. Audited |
 | `GET /tickets/{id}` | Creator, assigned mentor, and any mentor while the ticket is open | One ticket with every form field, the shared messages, and `routing_reason`: why it is with its mentor or in the queue. `conversation_id` is the conversation it came from, only for the creator; for everyone else it is `null`. `answer_reviews` lists the mentors' reviews of the shared AI answers, newest first, and each shared AI answer has its `review_label` |
 | `POST /tickets/{id}/accept` | The mentor the ticket was routed or assigned to, while assigned | Takes the ticket on: in progress |
 | `POST /tickets/{id}/decline` | The same mentor, while assigned | Needs a `reason`. Back to the queue, unassigned. It is not routed again |
@@ -56,6 +66,55 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /notifications/read-all` | Signed in | Marks all your notifications as read: `{"updated": 2}` says how many were unread |
 | `GET /notification-preferences` | Signed in | Every type with its `key`, `label`, `description` and whether it is `enabled`. All are on until you switch one off |
 | `PATCH /notification-preferences` | Signed in | `{"preferences": {"ticket_reply": false}}`: changes only the types sent, and returns the full list. An unknown type gives `422` and changes nothing |
+| `PATCH /users/me` | Signed in | Changes your own `name`, `email`, `job_title`, `experience_level` or `onboarding_date`; only the fields sent change, and `""` or `null` clears an optional one. A new `email` needs `current_password`; demo accounts keep their email (`403 DEMO_EMAIL_FIXED`), and an address in use gives `409 EMAIL_TAKEN`. Roles, department, team and `is_active` are refused with `422` |
+| `PUT /users/me/avatar` | Signed in | Form data `file`: a PNG or JPEG of at most 1 MB and 4096 pixels a side. Saved as a new PNG of at most 512 pixels, without the file's metadata. Returns your profile with the new `avatar_url` |
+| `DELETE /users/me/avatar` | Signed in | Removes your picture |
+| `GET /users/me/avatar` | Signed in | Your own picture, or `404` |
+| `GET /skills` | Signed in | Every skill with `target_level` and your own `self_assessed_level`, `assessed_level` (from passed quizzes) and `current_level`. Levels are 1 to 5 |
+| `GET /users/me/onboarding` | Signed in | For the welcome steps: `completed`, your `mentor` (name, job title, team, expertise, availability and `bio`; `null` without one), the `categories` and `skills` to choose from, and your chosen `interests` and `learning_goals` (IDs) |
+| `POST /users/me/complete-onboarding` | Signed in | `{"job_title": "...", "experience_level": "...", "interests": [category IDs], "learning_goals": [skill IDs]}`, every field optional; job title and experience change only when sent, and at most 20 of each choice. Marks onboarding as done and returns your profile. A second time gives `409 ONBOARDING_DONE`; an unknown ID or another field gives `422` |
+| `GET /users/me/skills` | Signed in | Only the skills you rated or have a quiz result for, as in `GET /skills` |
+| `PUT /users/me/skills/{id}` | Signed in | `{"level": 2}`: your own rating, from 1 to 5. Can be changed at any time. Each rating is kept in your history |
+| `PUT /users/me/skills/{id}/goal` | Signed in | `{"is_learning_goal": true}`: choose a skill to develop, or stop. Returns the skill |
+| `GET /users/me/skill-history` | Signed in | Your own ratings as you gave them, newest first (`skill_id`, `skill_name`, `level`, `created_at`) |
+| `GET /users/me/interests` | Signed in | The active `categories` and the IDs you `selected` |
+| `PUT /users/me/interests` | Signed in | `{"category_ids": [...]}`, at most 20: exactly these become your interests. An unknown ID gives `422` |
+| `GET /learning/modules?search=&skill_id=&difficulty=` | Signed in | Published modules, each with your `enrollment` (`null` when you are not enrolled). `search` looks in the title, description and skill name; `difficulty` is `beginner`, `intermediate` or `advanced`. Every filter is optional |
+| `GET /learning/modules/{id}` | Signed in | One module with its `lessons`, quiz `questions` (never the correct option or explanation), your `attempts` and `pass_percent` |
+| `POST /learning/modules/{id}/enroll` | Signed in | Enrols you. Enrolling again returns the existing enrolment |
+| `POST /learning/lessons/{id}/complete` | Signed in | Marks a lesson as done. `409 NOT_ENROLLED` before you enrol |
+| `POST /learning/modules/{id}/quiz-attempts` | Signed in | `{"answers": {"<question id>": 1}}`, options counted from 0. Scored on the server; see "Learning" |
+| `GET /learning/quiz-attempts/{id}` | Owner | One of your own attempts: `attempt` and `results`, each question as it was when you answered it, with your choice, the correct option and the explanation. `results` is `null` for attempts made before slice 5.5. Anyone else's attempt gives `404` |
+| `GET /learning/progress/me` | Signed in | Your skills, your modules, counts, and your latest 20 quiz attempts |
+| `GET /learning/recommendations/me` | Signed in | Modules recommended to you, biggest gap first, each with its `reasons`. A mentor's recommendation comes first |
+| `GET /learning/assignments/me` | Signed in | Modules recommended or assigned to you: `module` (with your own `enrollment`), `kind` (`recommended` or `assigned`), `note`, `due_date` and `by` ("Your mentor Meera Iyer", or an administrator's name) |
+| `GET /learning/learners` | Mentor, admin | The people you may send learning to: for a mentor, the juniors they mentor; for an admin, every active person. Name, job title and team only |
+| `GET /learning/assignments` | Mentor, admin | Open recommendations and assignments you sent; an admin sees every open one. Never the learner's progress |
+| `POST /learning/assignments` | Mentor, admin | `{"user_id", "module_id", "kind", "note", "due_date"}`. A published module only (`404` otherwise). A mentor gets `403 NOT_YOUR_MENTEE` for anyone they do not mentor; yourself gives `422`; a second open one for the same person and module gives `409 ALREADY_ASSIGNED`. The learner gets a `learning_assigned` notification that opens the module |
+| `DELETE /learning/assignments/{id}` | Mentor, admin | Withdraws it (`204`); the record is kept. Only the person who sent it or an admin; anyone else gets `404` |
+| `GET /learning/progress/me/history` | Signed in | What you did, newest first, at most 60: `at`, `kind` (`enrolled`, `lesson`, `completed`, `quiz`, `rating`), `text` ("Enrolled in Git basics") and `module_id` |
+| `GET /learning/sharing` | Signed in | Your active `mentor` (`id`, `name`, `job_title`; `null` without one), whether you `shared` your progress with them, and `shared_since` |
+| `PUT /learning/sharing` | Signed in | `{"shared": true}` shares your progress with your active mentor; `false` stops every open share at once. Without a mentor, sharing gives `409 NO_MENTOR`. Both are audited |
+| `GET /learning/mentees` | Mentor, admin | The juniors you mentor now: `learner`, `shared` and `shared_since`. Never their progress |
+| `GET /learning/progress/{user_id}` | Mentor, while shared | The junior's `learner`, `shared_since`, `progress` (as `GET /learning/progress/me`) and `history`. Only while the junior shares it with you **and** you are still their active mentor; otherwise `404`, also for admins. Each view is audited (`learning.progress_viewed`). Confidence checks are never included |
+| `GET /learning/settings` | Signed in | `{"confidence_checks": false}`: whether the optional confidence checks are on |
+| `PUT /learning/settings` | Admin | `{"confidence_checks": true}` switches them on or off for everyone. Audited (`settings.changed`) |
+| `GET /confidence-checks/me` | Signed in | Your own answers, newest first: `subject_type` (`module` or `ticket`), `subject_id`, `subject_title`, `stage` (`before` or `after`), `rating` (1 to 5) |
+| `POST /confidence-checks` | Signed in | `{"subject_type", "subject_id", "stage", "rating"}` (`201`). `409 CONFIDENCE_CHECKS_OFF` while switched off. A module needs your enrolment (else `404`), and `after` needs it completed (`409 NOT_FINISHED`). A ticket must be your own (else `404`) and resolved or closed (`409 NOT_FINISHED`). Once per subject and stage (`409 ALREADY_ANSWERED`) |
+| `POST /skills` | Admin | `{"name": "...", "description": "", "category_id": null, "target_level": 3}`. A name in use gives `409 NAME_TAKEN` |
+| `PATCH /skills/{id}` | Admin | Changes `name`, `description`, `category_id`, `target_level` or `sort_order`; only the fields sent change |
+| `GET /learning/manage/modules` | Admin | Every module in any `status` (`draft`, `published`, `archived`) with lesson and question counts and `enrolled` and `completed` counts. Counts only, never who |
+| `GET /learning/manage/modules/{id}` | Admin | One module with its `lessons` and its `questions`, including `correct_option` and `explanation` |
+| `POST /learning/modules` | Admin | `{"title", "description", "skill_id", "difficulty", "estimated_minutes"}`. Always starts as `draft`. A title in use gives `409 NAME_TAKEN` |
+| `PATCH /learning/modules/{id}` | Admin | Changes the details or `status`. Publishing a module without lessons gives `409 MODULE_EMPTY`. A status change is audited |
+| `POST /learning/modules/{id}/lessons` | Admin | `{"title", "content_markdown"}`: added at the end |
+| `PATCH /learning/lessons/{id}` | Admin | Changes the title or text |
+| `DELETE /learning/lessons/{id}` | Admin | `409 LESSON_IN_USE` once someone has completed it; a published module keeps at least one lesson |
+| `PUT /learning/modules/{id}/lesson-order` | Admin | `{"ids": [...]}`: every lesson of the module once, in the new order |
+| `POST /learning/modules/{id}/questions` | Admin | `{"question", "options": [2 to 6 different answers], "correct_option": 0, "explanation"}` |
+| `PATCH /learning/questions/{id}` | Admin | Changes a question; earlier attempts keep their score |
+| `DELETE /learning/questions/{id}` | Admin | Removes a question; earlier attempts keep their score |
+| `PUT /learning/modules/{id}/question-order` | Admin | As for lessons |
 | `GET /knowledge/categories` | Reviewer, admin | The active document categories |
 | `GET /knowledge/access-options` | Reviewer, admin | The teams and roles a document can be shared with |
 | `GET /knowledge/sources?state=&category_id=&search=` | Reviewer, admin | Company documents. `state` is `in_use`, `needs_approval`, `rejected`, `processing`, `failed`, `expired` or `archived`. Without it, archived documents are left out |
@@ -202,11 +261,21 @@ A notification has `id`, `type`, `title`, `body`, `target_type` (`ticket`), `tar
 
 | Part | Fields |
 |---|---|
-| `employee` | `recent_conversations`, `open_tickets`, `recent_mentor_feedback` and `notifications` (`unread`, and `latest`: the newest five, read or not) |
+| `employee` | `recent_conversations`, `open_tickets`, `recent_mentor_feedback`, `notifications` (`unread`, and `latest`: the newest five, read or not) `learning_recommendations` (at most three, as in `GET /learning/recommendations/me`), `learning_assignments` (at most three unfinished, as in `GET /learning/assignments/me`) and `learning_counts` (`in_progress_modules`, `completed_modules`, `open_assignments`) |
 | `mentor` | `unassigned` (the queue), `assigned` (your unfinished tickets), `awaiting_acceptance` (sent to you, not yet accepted or declined), `waiting_for_employee` (a count), and `queue_counts` and `own_counts`: the same as `GET /tickets/summary` for `unassigned` and `assigned`, so `own_counts` has the `workload` |
 | `knowledge` | `in_use`, `awaiting_approval` and `failed` |
 
 `recent_mentor_feedback` holds the newest five things that mentors did on your own tickets. Each has `kind` (`reply`, `resolution` or `review`), `ticket_id`, `ticket_number`, `ticket_title`, `mentor`, `created_at` and `excerpt`: the beginning of the text in at most 200 characters, without Markdown marks. For a review, the text is the corrected answer, or else the explanation; it is empty for a correct answer without a comment. Only the latest review of each answer on a ticket is in it. Reviews also have `verdict` and `label`, which are `null` for the others. Internal notes are never in it. A resolution leaves the list when its ticket is reopened.
+
+## Learning
+
+Every learning route reads and writes only the signed-in person's own records (slice 5.1). Another person's enrolments, ratings and attempts are never returned, with one exception: a junior can share their progress with their active mentor (slice 5.7). The share is checked on every request, ends at once when the junior withdraws it, and does not pass to a new mentor. Confidence checks (D19) are off until an admin switches them on, and are only ever returned to the person who answered.
+
+Learning content is managed with the `learning.manage` permission, which only admins have (slice 5.4). Every management route answers with the whole module as `GET /learning/manage/modules/{id}` does. Learners see only `published` modules in the catalogue and recommendations; an `archived` module stays open to people already enrolled.
+
+A quiz result has the `attempt` (`number`, counted per quiz from 1, `score`, `total_questions`, `percent`, `passed`, and `can_review`), `results` with the `correct_option` and `explanation` of every question, the updated `module` and the updated `skill`. An unanswered question counts as wrong; an answer to a question of another quiz, or an option that does not exist, gives `422 INVALID_ANSWERS`. A quiz passes at 70% or more. A passed quiz sets `assessed_level` to the level the module teaches up to (beginner 3, intermediate 4, advanced 5) and never lowers it. A module is `completed` once every lesson is done and, when it has a quiz, the quiz has been passed.
+
+A recommendation has the `module`, `skill_id`, `skill_name` and `reasons`: one sentence per reason. The rules, in `services/learning/rules.py`: your level is the higher of your rating and your quiz result, and 0 when you have neither. A skill is used when that level is below the target, your latest quiz for it was not passed, you chose it as a skill to develop, or it is not rated and in a category you are interested in (slice 5.3). For such a skill, the easiest published module of that skill that you have not completed, and that teaches above your level, is recommended. The biggest gaps come first; a skill to develop counts as at least one, and an interest as none. A module that a mentor or administrator recommended (slice 5.6) is recommended too, unless completed, with "Your mentor Meera Iyer recommended this module." as its first reason, and comes before every gap. An assigned module is listed in `GET /learning/assignments/me` instead of here. Conversations with the AI are never used.
 
 ## Streamed answers
 

@@ -46,6 +46,22 @@ CHOICES: dict[str, tuple[str, str]] = {
     ),
     "ticket_resolved": ("Resolutions", "A mentor resolves your ticket."),
     "ticket_reopened": ("Reopened tickets", "A resolved or closed ticket is opened again."),
+    "learning_assigned": (
+        "Learning from your mentor",
+        "Your mentor or an administrator recommends or assigns a learning module to you.",
+    ),
+    "mentor_request_received": (
+        "Requests to mentor",
+        "For mentors: a junior asks you to become their mentor.",
+    ),
+    "mentor_request_accepted": (
+        "Accepted mentor requests",
+        "A mentor accepts your request and becomes your mentor.",
+    ),
+    "mentor_request_declined": (
+        "Declined mentor requests",
+        "A mentor declines your request. The reason is on the Find a mentor page.",
+    ),
 }
 
 

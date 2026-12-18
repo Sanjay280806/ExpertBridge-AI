@@ -29,16 +29,32 @@ class Permission(StrEnum):
     VIEW_SYSTEM = "system.view"
     # Reported AI answers: only the reported question and answer, never the conversation (D15).
     REVIEW_ANSWERS = "answers.review"
+    # Skills, modules, lessons and quizzes (slice 5.4). Never anyone's progress or results.
+    MANAGE_LEARNING = "learning.manage"
+    # Recommend or assign modules (slice 5.6): mentors only to juniors they mentor, admins to
+    # anyone. Never shows the learner's progress.
+    ASSIGN_LEARNING = "learning.assign"
+    # Find a mentor and ask them to become yours (slice 5.8).
+    REQUEST_MENTOR = "mentors.request"
+    # Keep your own mentor profile, and accept or decline requests to mentor (slice 5.8).
+    PROVIDE_MENTORING = "mentoring.provide"
 
 
 _EVERYONE = {Permission.USE_ASSISTANT, Permission.CREATE_TICKET}
 
 ROLE_PERMISSIONS: dict[str, set[Permission]] = {
-    RoleName.JUNIOR: _EVERYONE,
-    RoleName.MENTOR: _EVERYONE | {Permission.WORK_TICKETS},
+    RoleName.JUNIOR: _EVERYONE | {Permission.REQUEST_MENTOR},
+    RoleName.MENTOR: _EVERYONE
+    | {Permission.WORK_TICKETS, Permission.ASSIGN_LEARNING, Permission.PROVIDE_MENTORING},
     RoleName.REVIEWER: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.REVIEW_ANSWERS},
     # Administrators cannot open tickets or conversations that are not their own (decision D17).
-    RoleName.ADMIN: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.VIEW_SYSTEM},
+    RoleName.ADMIN: _EVERYONE
+    | {
+        Permission.MANAGE_KNOWLEDGE,
+        Permission.VIEW_SYSTEM,
+        Permission.MANAGE_LEARNING,
+        Permission.ASSIGN_LEARNING,
+    },
 }
 
 

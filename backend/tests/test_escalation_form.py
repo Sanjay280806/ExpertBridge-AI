@@ -123,7 +123,8 @@ def test_the_two_demo_mentors_have_different_expertise(sign_in):
     assert "Frontend development" in mentors["Tomas Silva"]["expertise_tags"]
     assert mentors["Meera Iyer"]["team"] == "Payments"
     assert mentors["Meera Iyer"]["availability_status"] == "available"
-    # Only what is needed to choose: no email, no workload.
+    # Only what is needed to choose: no email, no workload. The directory (slice 5.8) adds the
+    # mentor's own description and working hours.
     assert set(mentors["Meera Iyer"]) == {
         "id",
         "name",
@@ -132,6 +133,8 @@ def test_the_two_demo_mentors_have_different_expertise(sign_in):
         "expertise_tags",
         "availability_status",
         "accepting_requests",
+        "bio",
+        "working_hours",
     }
 
 

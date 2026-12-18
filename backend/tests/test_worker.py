@@ -109,7 +109,7 @@ def _state() -> tuple[int, list[tuple[str, str]]]:
 def test_demo_data_can_be_loaded_twice(documents):
     assert seed.main() == 0
     assert seed.main() == 0
-    assert _state() == (7, [("indexed", "approved")] * 2)
+    assert _state() == (len(seed.DEMO_USERS), [("indexed", "approved")] * 2)
 
 
 def test_demo_data_recovers_after_a_failed_first_run(documents, monkeypatch):

@@ -22,9 +22,10 @@ from app.schemas import (
     TicketCounts,
     TicketSummary,
 )
-from app.services import conversations, notifications
+from app.services import conversations, mentoring, notifications, onboarding
 from app.services.auth import CurrentUser
 from app.services.excerpts import plain_excerpt
+from app.services.learning import present as learning
 from app.services.rag.retrieval import usable_sources
 from app.services.tickets import reviews
 from app.services.tickets import service as tickets
@@ -47,10 +48,37 @@ def build(db: Session, current: CurrentUser) -> DashboardOut:
                 unread=notifications.unread_count(db, current),
                 latest=[NotificationOut.model_validate(item) for item in latest],
             ),
+            learning_recommendations=learning.recommendations(db, current)[:3],
+            **_learning(db, current),
+            **_mentor_of(db, current),
         ),
         mentor=_mentor(db, current) if current.can(Permission.WORK_TICKETS) else None,
         knowledge=_knowledge(db) if current.can(Permission.MANAGE_KNOWLEDGE) else None,
     )
+
+
+def _learning(db: Session, current: CurrentUser) -> dict:
+    """Modules assigned to the user (unfinished first), and their own counts (slice 5.6)."""
+    assigned = learning.mine(db, current)
+    unfinished = [
+        item
+        for item in assigned
+        if not (item.module.enrollment and item.module.enrollment.status == "completed")
+    ]
+    return {
+        "learning_assignments": unfinished[:3],
+        "learning_counts": learning.counts(db, current, len(unfinished)),
+    }
+
+
+def _mentor_of(db: Session, current: CurrentUser) -> dict:
+    """Your mentor and your open request to become someone's mentee (slice 5.8)."""
+    found = onboarding.mentor_of(db, current.id)
+    pending = mentoring.pending_of(db, current)
+    return {
+        "my_mentor": mentoring.profile_out(*found) if found else None,
+        "mentor_request": mentoring.request_out(pending) if pending else None,
+    }
 
 
 def _mentor_feedback(db: Session, current: CurrentUser) -> list[MentorFeedbackOut]:

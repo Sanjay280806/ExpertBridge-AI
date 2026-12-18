@@ -17,6 +17,12 @@ NOTIFICATION_TYPES = (
     "ticket_status_changed",
     "ticket_resolved",
     "ticket_reopened",
+    # A mentor or administrator recommends or assigns a learning module (slice 5.6).
+    "learning_assigned",
+    # Asking a mentor to become yours, and their answer (slice 5.8).
+    "mentor_request_received",
+    "mentor_request_accepted",
+    "mentor_request_declined",
 )
 
 

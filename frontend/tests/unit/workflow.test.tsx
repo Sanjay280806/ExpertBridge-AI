@@ -59,16 +59,45 @@ test("a refused login is explained", async () => {
 const admin: Me = {
   ...junior,
   roles: ["admin"],
-  permissions: ["assistant.use", "tickets.create", "knowledge.manage", "system.view"],
+  permissions: [
+    "assistant.use",
+    "tickets.create",
+    "knowledge.manage",
+    "learning.manage",
+    "learning.assign",
+    "system.view",
+  ],
 };
 
 test.each([
-  ["a junior", junior, ["Home", "AI assistant", "My tickets"]],
-  ["a mentor", mentor, ["Home", "AI assistant", "My tickets", "Mentor queue"]],
+  ["a junior", junior, ["Home", "AI assistant", "My tickets", "Learning", "Find a mentor"]],
+  [
+    "a mentor",
+    mentor,
+    [
+      "Home",
+      "AI assistant",
+      "My tickets",
+      "Learning",
+      "Mentor queue",
+      "Mentoring",
+      "Assign learning",
+    ],
+  ],
   [
     "an admin",
     admin,
-    ["Home", "AI assistant", "My tickets", "Company documents", "AI health", "System status"],
+    [
+      "Home",
+      "AI assistant",
+      "My tickets",
+      "Learning",
+      "Assign learning",
+      "Company documents",
+      "Learning content",
+      "AI health",
+      "System status",
+    ],
   ],
 ])("the menu shows %s only their pages", (_, user, expected) => {
   mockApi({ "GET /ai/status": { mode: "live" } });
@@ -657,6 +686,11 @@ test("reviewers see reported answers on their home page, and others do not", asy
       recent_conversations: [],
       open_tickets: { items: [], total: 0 },
       recent_mentor_feedback: [],
+      learning_recommendations: [],
+      learning_assignments: [],
+      learning_counts: { in_progress_modules: 0, completed_modules: 0, open_assignments: 0 },
+      my_mentor: null,
+      mentor_request: null,
       notifications: { unread: 0, latest: [] },
     },
     mentor: null,
@@ -1187,6 +1221,11 @@ test("the home page says how many open tickets there are", async () => {
         recent_conversations: [],
         open_tickets: { items: [ticket], total: 13 },
         recent_mentor_feedback: [],
+        learning_recommendations: [],
+        learning_assignments: [],
+        learning_counts: { in_progress_modules: 0, completed_modules: 0, open_assignments: 0 },
+        my_mentor: null,
+        mentor_request: null,
         notifications: { unread: 0, latest: [] },
       },
       mentor: null,

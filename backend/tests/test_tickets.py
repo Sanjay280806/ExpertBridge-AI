@@ -323,11 +323,20 @@ def test_dashboard_shows_only_permitted_parts(sign_in, add_document):
 
     other = sign_in("junior2").get("/api/v1/dashboard").json()
     nothing = {"items": [], "total": 0}
+    assert other["employee"].pop("my_mentor")["name"] == "Tomas Silva"
     assert other["employee"] == {
         "recent_conversations": [],
         "open_tickets": nothing,
         "recent_mentor_feedback": [],
         "notifications": {"unread": 0, "latest": []},
+        "learning_recommendations": [],
+        "learning_assignments": [],
+        "learning_counts": {
+            "in_progress_modules": 0,
+            "completed_modules": 0,
+            "open_assignments": 0,
+        },
+        "mentor_request": None,
     }
 
     mentor = sign_in("mentor1").get("/api/v1/dashboard").json()

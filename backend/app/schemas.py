@@ -1,8 +1,8 @@
 """Request and response shapes. These lists decide which fields ever leave the backend."""
 
 import uuid
-from datetime import datetime
-from typing import Annotated, Any, Literal
+from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AliasChoices,
@@ -30,6 +30,7 @@ from app.models import (
 )
 from app.models.review import NEEDS_CORRECTION
 from app.services.auth import CurrentUser, is_demo_account
+from app.services.profile import EMAIL, valid_onboarding_date
 from app.services.tickets import chat as ticket_chat
 from app.services.tickets import reviews as answer_reviews
 
@@ -88,25 +89,111 @@ class Me(BaseModel):
     email: str
     job_title: str | None
     experience_level: str | None
+    onboarding_date: date | None
+    # Served by `GET /users/me/avatar`; the `v` part changes with each new picture.
+    avatar_url: str | None
     roles: list[str]
     permissions: list[str]
     is_demo: bool
     team: TeamOut | None
+    # The team's department, or the person's own when they have no team.
+    department: str | None
+    # False until the welcome steps are done (slice 5.3).
+    onboarding_completed: bool
 
     @classmethod
-    def of(cls, current: CurrentUser) -> "Me":
-        user: User = current.user
+    def of(cls, current: CurrentUser, user: User | None = None) -> "Me":
+        user = user or current.user
+        department = user.team.department.name if user.team else None
+        if department is None and user.department_id:
+            department = user.department.name if user.department else None
         return cls(
             id=user.id,
             name=user.name,
             email=user.email,
             job_title=user.job_title,
             experience_level=user.experience_level,
+            onboarding_date=user.onboarding_date,
+            avatar_url=_avatar_url(user),
             roles=current.roles,
             permissions=sorted(current.permissions),
             is_demo=is_demo_account(user.email),
             team=TeamOut.of(user.team) if user.team else None,
+            department=department,
+            onboarding_completed=user.onboarding_completed,
         )
+
+
+def _avatar_url(user: User) -> str | None:
+    if not user.avatar_key:
+        return None
+    version = user.avatar_key.rsplit("/", 1)[-1].split(".", 1)[0]
+    return f"/api/v1/users/me/avatar?v={version}"
+
+
+# Set by an administrator only. Named here so that sending one gives a clear message.
+_MANAGED_FIELDS = (
+    "roles",
+    "role",
+    "permissions",
+    "team_id",
+    "team",
+    "department_id",
+    "department",
+    "is_active",
+    "onboarding_completed",
+    "password_hash",
+)
+
+
+class ProfileIn(BaseModel):
+    """Only the fields sent change. Anything else is refused, with a reason for managed fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(200, 1) | None = None
+    email: _text(320, 3) | None = None
+    # Needed only to change the email.
+    current_password: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    job_title: _text(200, 0) | None = None
+    experience_level: _text(50, 0) | None = None
+    onboarding_date: date | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _not_managed(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for name in _MANAGED_FIELDS:
+                if name in data:
+                    raise ValueError(
+                        f"`{name}` cannot be changed here. Your role, department and team are "
+                        "set by an administrator."
+                    )
+        return data
+
+    @field_validator("name", "email")
+    @classmethod
+    def _required(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        if not EMAIL.match(value):
+            raise ValueError("Enter a valid email address.")
+        return value
+
+    @field_validator("job_title", "experience_level")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+    @field_validator("onboarding_date")
+    @classmethod
+    def _onboarding(cls, value: date | None) -> date | None:
+        return valid_onboarding_date(value)
 
 
 # --- Knowledge ---------------------------------------------------------------------------------
@@ -747,6 +834,64 @@ class MentorOut(Person):
     accepting_requests: bool
 
 
+# --- Mentor directory and requests (slice 5.8) ---------------------------------------------------
+
+
+class MentorProfileOut(MentorOut):
+    """A directory entry. Only what the organisation permits: no email, no workload, no tickets."""
+
+    bio: str
+    working_hours: str | None
+
+
+class SkillRef(Schema):
+    id: uuid.UUID
+    name: str
+
+
+class MentorFilterOptions(BaseModel):
+    skills: list[SkillRef]
+    categories: list[CategoryOut]
+    teams: list[TeamOut]
+
+
+class MentorProfileIn(BaseModel):
+    """Your own profile as a mentor. Every field is sent each time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bio: _text(1000, 0)
+    expertise_tags: Annotated[list[_text(50)], Field(max_length=15)]
+    availability_status: Literal["available", "busy", "away"]
+    working_hours: _text(100, 0) | None = None
+    accepting_requests: bool
+
+
+class MentorRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mentor_id: uuid.UUID
+    message: _text(1000, 0) = ""
+
+
+class MentorDeclineIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: _text(500)
+
+
+class MentorRequestOut(BaseModel):
+    id: uuid.UUID
+    junior: Person
+    mentor: Person
+    message: str
+    status: Literal["pending", "accepted", "declined", "cancelled"]
+    # Only for a declined request.
+    decision_reason: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
 class TicketFormOptions(BaseModel):
     categories: list[CategoryOut]
     teams: list[TeamOut]
@@ -799,6 +944,10 @@ NotificationType = Literal[
     "ticket_status_changed",
     "ticket_resolved",
     "ticket_reopened",
+    "learning_assigned",
+    "mentor_request_received",
+    "mentor_request_accepted",
+    "mentor_request_declined",
 ]
 
 
@@ -808,7 +957,7 @@ class NotificationOut(Schema):
     title: str
     body: str
     # What opens on a click. Opening it checks access again.
-    target_type: Literal["ticket"]
+    target_type: Literal["ticket", "learning_module", "mentor_request"]
     target_id: uuid.UUID
     read_at: datetime | None
     created_at: datetime
@@ -859,6 +1008,465 @@ class MentorFeedbackOut(BaseModel):
     created_at: datetime
 
 
+# --- Learning (slice 5.1) ----------------------------------------------------------------------
+
+LearningLevel = Annotated[int, Field(ge=1, le=5)]
+
+
+class SkillOut(BaseModel):
+    """A skill with the signed-in person's own levels. Nobody else's levels are ever sent."""
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    category: str | None
+    target_level: int
+    self_assessed_level: int | None
+    # From passed quizzes only.
+    assessed_level: int | None
+    current_level: int | None
+    # Chosen by you as a skill to develop (slice 5.3).
+    is_learning_goal: bool = False
+
+
+class SkillAssessmentIn(BaseModel):
+    level: LearningLevel
+
+
+class EnrollmentOut(BaseModel):
+    status: Literal["enrolled", "completed"]
+    enrolled_at: datetime
+    completed_at: datetime | None
+    completed_lessons: int
+
+
+class LearningModuleSummary(BaseModel):
+    id: uuid.UUID
+    title: str
+    description: str | None
+    skill_id: uuid.UUID
+    skill_name: str
+    difficulty: Literal["beginner", "intermediate", "advanced"]
+    estimated_minutes: int
+    lesson_count: int
+    question_count: int
+    enrollment: EnrollmentOut | None
+
+
+class LessonOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    content_markdown: str
+    sort_order: int
+    completed: bool
+
+
+class QuizQuestionOut(BaseModel):
+    """Never the correct option or the explanation: those come only with a result."""
+
+    id: uuid.UUID
+    question: str
+    options: list[str]
+
+
+class QuizAttemptOut(BaseModel):
+    id: uuid.UUID
+    module_id: uuid.UUID
+    module_title: str
+    # 1 for your first attempt at this quiz, 2 for the second, and so on.
+    number: int
+    score: int
+    total_questions: int
+    percent: int
+    passed: bool
+    attempted_at: datetime
+    # False for attempts made before answers were kept (slice 5.5).
+    can_review: bool
+
+
+class LearningModuleDetail(LearningModuleSummary):
+    lessons: list[LessonOut]
+    questions: list[QuizQuestionOut]
+    attempts: list[QuizAttemptOut]
+    pass_percent: int
+
+
+class QuizAttemptIn(BaseModel):
+    """Question ID to the chosen option, counted from 0. Unanswered questions count as wrong."""
+
+    answers: dict[uuid.UUID, Annotated[int, Field(ge=0, le=20)]] = Field(max_length=100)
+
+
+class QuizQuestionResult(BaseModel):
+    question_id: uuid.UUID
+    question: str
+    options: list[str]
+    chosen: int | None
+    correct_option: int
+    correct: bool
+    explanation: str | None
+
+
+class QuizReviewOut(BaseModel):
+    """One of your own past attempts, as it was answered."""
+
+    attempt: QuizAttemptOut
+    # `null` for attempts made before answers were kept.
+    results: list[QuizQuestionResult] | None
+
+
+class QuizResultOut(BaseModel):
+    attempt: QuizAttemptOut
+    results: list[QuizQuestionResult]
+    module: LearningModuleDetail
+    skill: SkillOut
+
+
+class RecommendationOut(BaseModel):
+    module: LearningModuleSummary
+    skill_id: uuid.UUID
+    skill_name: str
+    reasons: list[str]
+
+
+class LearningProgressOut(BaseModel):
+    skills: list[SkillOut]
+    modules: list[LearningModuleSummary]
+    completed_modules: int
+    in_progress_modules: int
+    completed_lessons: int
+    attempts: list[QuizAttemptOut]
+
+
+# --- Learning content management (slice 5.4) ---------------------------------------------------
+
+Difficulty = Literal["beginner", "intermediate", "advanced"]
+
+
+class _Partial(BaseModel):
+    """Only the fields sent change. A required field cannot be cleared with `null`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _no_null_for_required(self) -> "_Partial":
+        for name in self.model_fields_set:
+            if getattr(self, name) is None and name not in self.nullable:
+                raise ValueError(f"`{name}` cannot be empty.")
+        return self
+
+    nullable: ClassVar[frozenset[str]] = frozenset()
+
+
+class SkillIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100, 1)
+    description: _text(2000, 0) = ""
+    category_id: uuid.UUID | None = None
+    target_level: LearningLevel = 3
+    sort_order: Annotated[int, Field(ge=0, le=1000)] = 0
+
+
+class SkillPatch(_Partial):
+    name: _text(100, 1) | None = None
+    description: _text(2000, 0) | None = None
+    category_id: uuid.UUID | None = None
+    target_level: LearningLevel | None = None
+    sort_order: Annotated[int, Field(ge=0, le=1000)] | None = None
+
+    nullable: ClassVar[frozenset[str]] = frozenset({"category_id"})
+
+
+class ModuleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: _text(200, 3)
+    description: _text(2000, 0) = ""
+    skill_id: uuid.UUID
+    difficulty: Difficulty = "beginner"
+    estimated_minutes: Annotated[int, Field(ge=1, le=600)] = 30
+
+
+class ModulePatch(_Partial):
+    title: _text(200, 3) | None = None
+    description: _text(2000, 0) | None = None
+    skill_id: uuid.UUID | None = None
+    difficulty: Difficulty | None = None
+    estimated_minutes: Annotated[int, Field(ge=1, le=600)] | None = None
+    status: Literal["draft", "published", "archived"] | None = None
+
+
+class LessonIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: _text(200, 1)
+    content_markdown: _text(50_000, 1)
+
+
+class LessonPatch(_Partial):
+    title: _text(200, 1) | None = None
+    content_markdown: _text(50_000, 1) | None = None
+
+
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: _text(1000, 3)
+    options: list[_text(300, 1)] = Field(min_length=2, max_length=6)
+    correct_option: Annotated[int, Field(ge=0, le=5)]
+    explanation: _text(2000, 0) = ""
+
+
+class QuestionPatch(_Partial):
+    question: _text(1000, 3) | None = None
+    options: list[_text(300, 1)] | None = Field(default=None, min_length=2, max_length=6)
+    correct_option: Annotated[int, Field(ge=0, le=5)] | None = None
+    explanation: _text(2000, 0) | None = None
+
+
+class OrderIn(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=200)
+
+
+class ManagedLessonOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    content_markdown: str
+    sort_order: int
+
+
+class ManagedQuestionOut(BaseModel):
+    """With the answer: only learning managers receive this."""
+
+    id: uuid.UUID
+    question: str
+    options: list[str]
+    correct_option: int
+    explanation: str
+    sort_order: int
+
+
+class ManagedModuleSummary(BaseModel):
+    id: uuid.UUID
+    title: str
+    description: str
+    skill_id: uuid.UUID
+    skill_name: str
+    difficulty: Difficulty
+    estimated_minutes: int
+    status: Literal["draft", "published", "archived"]
+    lesson_count: int
+    question_count: int
+    # Counts only, never who.
+    enrolled: int
+    completed: int
+    updated_at: datetime
+
+
+class ManagedModuleOut(ManagedModuleSummary):
+    lessons: list[ManagedLessonOut]
+    questions: list[ManagedQuestionOut]
+
+
+# --- Goals, interests, rating history and assignments (slice 5.6) ----------------------------
+
+
+class GoalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_learning_goal: bool
+
+
+class InterestsIn(BaseModel):
+    """Exactly these categories become your interests. An empty list removes them all."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_ids: list[uuid.UUID] = Field(max_length=20)
+
+
+class InterestsOut(BaseModel):
+    categories: list[CategoryOut]
+    selected: list[uuid.UUID]
+
+
+class SkillAssessmentOut(BaseModel):
+    skill_id: uuid.UUID
+    skill_name: str
+    level: LearningLevel
+    created_at: datetime
+
+
+class LearnerOut(BaseModel):
+    """Only what is needed to choose the person. Never their progress."""
+
+    id: uuid.UUID
+    name: str
+    job_title: str | None
+    team: str | None
+
+
+AssignmentKind = Literal["recommended", "assigned"]
+
+
+class AssignmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+    module_id: uuid.UUID
+    kind: AssignmentKind
+    note: _text(500, 0) = ""
+    due_date: date | None = None
+
+
+class AssignmentGivenOut(BaseModel):
+    """For the person who made it: what was sent to whom. Never the learner's progress."""
+
+    id: uuid.UUID
+    learner: LearnerOut
+    module_id: uuid.UUID
+    module_title: str
+    skill_name: str
+    difficulty: Difficulty
+    kind: AssignmentKind
+    note: str
+    due_date: date | None
+    assigned_by: str | None
+    created_at: datetime
+
+
+class AssignmentMineOut(BaseModel):
+    """For the learner: the module with their own progress, and who sent it."""
+
+    id: uuid.UUID
+    module: LearningModuleSummary
+    kind: AssignmentKind
+    note: str
+    due_date: date | None
+    # "Your mentor Meera Iyer", or the name of the administrator.
+    by: str
+    created_at: datetime
+
+
+class LearningCounts(BaseModel):
+    in_progress_modules: int
+    completed_modules: int
+    open_assignments: int
+
+
+# --- Progress over time, sharing and confidence checks (slice 5.7) ------------------------------
+
+
+class ProgressEventOut(BaseModel):
+    at: datetime
+    kind: Literal["enrolled", "lesson", "completed", "quiz", "rating"]
+    text: str
+    module_id: uuid.UUID | None
+
+
+class MentorRef(BaseModel):
+    id: uuid.UUID
+    name: str
+    job_title: str | None
+
+
+class SharingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shared: bool
+
+
+class SharingOut(BaseModel):
+    # `null` without a mentor: there is nobody to share with.
+    mentor: MentorRef | None
+    shared: bool
+    shared_since: datetime | None
+
+
+class MenteeOut(BaseModel):
+    learner: LearnerOut
+    # Whether this junior shares their progress with you now.
+    shared: bool
+    shared_since: datetime | None
+
+
+class SharedProgressOut(BaseModel):
+    """A junior's progress, for their mentor, only while they share it. No confidence checks."""
+
+    learner: LearnerOut
+    shared_since: datetime
+    progress: LearningProgressOut
+    history: list[ProgressEventOut]
+
+
+class LearningSettingsOut(BaseModel):
+    confidence_checks: bool
+
+
+class LearningSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confidence_checks: bool
+
+
+ConfidenceSubject = Literal["module", "ticket"]
+ConfidenceStage = Literal["before", "after"]
+
+
+class ConfidenceCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_type: ConfidenceSubject
+    subject_id: uuid.UUID
+    stage: ConfidenceStage
+    rating: LearningLevel
+
+
+class ConfidenceCheckOut(BaseModel):
+    id: uuid.UUID
+    subject_type: ConfidenceSubject
+    subject_id: uuid.UUID
+    # The module's title, or the ticket's number and title.
+    subject_title: str
+    stage: ConfidenceStage
+    rating: int
+    created_at: datetime
+
+
+# --- Onboarding (slice 5.3) --------------------------------------------------------------------
+
+
+class AssignedMentor(MentorOut):
+    bio: str
+
+
+class OnboardingOut(BaseModel):
+    completed: bool
+    # `null` when no mentor has been assigned yet.
+    mentor: AssignedMentor | None
+    categories: list[CategoryOut]
+    skills: list[SkillOut]
+    interests: list[uuid.UUID]
+    learning_goals: list[uuid.UUID]
+
+
+class OnboardingIn(BaseModel):
+    """Every field is optional. Job title and experience change only when sent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_title: _text(200, 0) | None = None
+    experience_level: _text(50, 0) | None = None
+    interests: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+    learning_goals: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+
+    @field_validator("job_title", "experience_level")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
 class NotificationPanel(BaseModel):
     unread: int
     latest: list[NotificationOut]
@@ -869,6 +1477,13 @@ class JuniorPanel(BaseModel):
     open_tickets: PageOf[TicketSummary]
     recent_mentor_feedback: list[MentorFeedbackOut]
     notifications: NotificationPanel
+    learning_recommendations: list[RecommendationOut]
+    # Slice 5.6: modules a mentor or administrator assigned, and your own counts.
+    learning_assignments: list[AssignmentMineOut]
+    learning_counts: LearningCounts
+    # Slice 5.8: your active mentor (`null` without one) and your open request, if any.
+    my_mentor: MentorProfileOut | None
+    mentor_request: MentorRequestOut | None
 
 
 class MentorPanel(BaseModel):

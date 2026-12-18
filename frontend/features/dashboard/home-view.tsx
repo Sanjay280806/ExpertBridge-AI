@@ -1,12 +1,24 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Bell, FileText, MessageCircleQuestion, TicketCheck, UserCheck } from "lucide-react";
+import {
+  ClipboardList,
+  Bell,
+  FileText,
+  GraduationCap,
+  MessageCircleQuestion,
+  TicketCheck,
+  UserCheck,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState, ErrorState, LoadingRows, PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/features/auth/session";
+import { AssignmentRows } from "@/features/learning/choices";
+import { RecommendationRows } from "@/features/learning/parts";
+import { ExpertiseTags, MentorFacts } from "@/features/mentors/parts";
 import { NotificationRows } from "@/features/notifications/notification-list";
 import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { TicketRows } from "@/features/tickets/ticket-list";
@@ -71,6 +83,7 @@ export function HomeView() {
 
 /** These work without the dashboard data, so asking for help is possible even when it fails. */
 function QuickLinks() {
+  const { permissions } = useCurrentUser();
   return (
     <nav aria-label="Quick links" className="mb-8">
       <ul className="flex flex-wrap gap-2">
@@ -98,6 +111,15 @@ function QuickLinks() {
             </Link>
           </Button>
         </li>
+        {permissions.includes("mentors.request") && (
+          <li>
+            <Button asChild variant="outline">
+              <Link href="/mentors">
+                <Users aria-hidden /> Find a mentor
+              </Link>
+            </Button>
+          </li>
+        )}
       </ul>
     </nav>
   );
@@ -148,9 +170,18 @@ function KnowledgePart({ knowledge }: { knowledge: NonNullable<Dashboard["knowle
 }
 
 function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
-  const { open_tickets, recent_mentor_feedback, recent_conversations, notifications } = employee;
+  const {
+    open_tickets,
+    recent_mentor_feedback,
+    recent_conversations,
+    notifications,
+    learning_recommendations,
+    learning_assignments,
+    learning_counts,
+  } = employee;
   return (
     <Columns>
+      <YourMentor employee={employee} />
       <Section
         title="Your open tickets"
         count={open_tickets.total}
@@ -212,7 +243,85 @@ function EmployeePart({ employee }: { employee: Dashboard["employee"] }) {
           </EmptyState>
         )}
       </Section>
+      <Section
+        title="Recommended learning"
+        description="From your ratings, quiz results, the skills and areas you chose, and your mentor."
+        link={{ href: "/learning", label: "Learning" }}
+      >
+        {learning_recommendations.length > 0 ? (
+          <RecommendationRows recommendations={learning_recommendations} />
+        ) : (
+          <EmptyState
+            icon={GraduationCap}
+            title="No recommendations yet"
+            action={
+              <Button asChild variant="outline">
+                <Link href="/learning">Rate your skills</Link>
+              </Button>
+            }
+          >
+            Rate your skills, and modules that close a gap appear here with the reason.
+          </EmptyState>
+        )}
+      </Section>
+      <Section
+        title="Your learning"
+        count={learning_counts.open_assignments}
+        description={`${learning_counts.in_progress_modules} in progress, ${learning_counts.completed_modules} completed. Only you see your progress.`}
+        link={{ href: "/learning/progress", label: "My progress" }}
+      >
+        {learning_assignments.length > 0 ? (
+          <AssignmentRows assignments={learning_assignments} />
+        ) : (
+          <EmptyState icon={ClipboardList} title="Nothing assigned to you">
+            When your mentor recommends or assigns a module, it appears here with their reason.
+          </EmptyState>
+        )}
+      </Section>
     </Columns>
+  );
+}
+
+/** Your mentor (slice 5.8), or how to find one. Left out for people who neither have nor seek one. */
+function YourMentor({ employee }: { employee: Dashboard["employee"] }) {
+  const { permissions } = useCurrentUser();
+  const { my_mentor: mentor, mentor_request: request } = employee;
+  if (!mentor && !permissions.includes("mentors.request")) return null;
+  return (
+    <Section title="Your mentor" link={{ href: "/mentors", label: "Find a mentor" }}>
+      {mentor ? (
+        <Link
+          href={`/mentors/${mentor.id}`}
+          className="block rounded-xl border bg-card px-4 py-3 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <span className="block font-medium">{mentor.name}</span>
+          {mentor.job_title && (
+            <span className="block text-sm text-muted-foreground">{mentor.job_title}</span>
+          )}
+          <MentorFacts mentor={mentor} />
+          <ExpertiseTags tags={mentor.expertise_tags} />
+          {request && (
+            <span className="mt-2 block text-sm text-muted-foreground">
+              You asked {request.mentor.name} to become your mentor. Waiting for an answer.
+            </span>
+          )}
+        </Link>
+      ) : (
+        <EmptyState
+          icon={Users}
+          title={request ? `Waiting for ${request.mentor.name}` : "No mentor yet"}
+          action={
+            <Button asChild variant="outline">
+              <Link href="/mentors">Find a mentor</Link>
+            </Button>
+          }
+        >
+          {request
+            ? "You are told when they accept or decline your request."
+            : "Find a senior colleague by skill, area or team, and ask them to become your mentor."}
+        </EmptyState>
+      )}
+    </Section>
   );
 }
 

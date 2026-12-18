@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, ForeignKey, Index, Sequence, String, Table, Text, true
+from sqlalchemy import Column, ForeignKey, Index, Sequence, String, Table, Text, text, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +68,34 @@ class MentorProfile(Base):
     updated_at: Mapped[updated]
 
     user: Mapped[User] = relationship()
+
+
+class MentorAssignment(Base):
+    """A junior's own mentor (spec §11.1). At most one is active per junior; ended ones are kept."""
+
+    __tablename__ = "mentor_assignments"
+    __table_args__ = (
+        Index(
+            "uq_mentor_assignments_active_junior",
+            "junior_user_id",
+            unique=True,
+            postgresql_where=text("active"),
+        ),
+    )
+
+    id: Mapped[uuid_pk]
+    junior_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    mentor_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    assigned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    start_at: Mapped[created]
+    end_at: Mapped[datetime | None]
+    active: Mapped[bool] = mapped_column(default=True, server_default=true())
+
+    mentor: Mapped[User] = relationship(foreign_keys=[mentor_user_id])
 
 
 class Ticket(Base):

@@ -63,7 +63,12 @@ export async function expectNotReloaded(page: Page) {
 }
 
 /** Calls the API as the person who is signed in on this page, with the same cookies. */
-export async function api(page: Page, method: "GET" | "POST", path: string, data?: unknown) {
+export async function api(
+  page: Page,
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  data?: unknown,
+) {
   const cookies = await page.context().cookies();
   const token = cookies.find((cookie) => cookie.name === "eb_csrf")?.value ?? "";
   return page.request.fetch(`/api/v1${path}`, {
