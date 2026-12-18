@@ -1,12 +1,19 @@
 "use client";
 
 import {
+  Archive,
+  Ban,
   CircleCheck,
   CircleDot,
+  CircleQuestionMark,
   ChevronsUp,
   Clock,
+  FilePen,
   type LucideIcon,
+  RotateCcw,
+  Send,
   UserCheck,
+  CircleX,
 } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
@@ -15,12 +22,18 @@ import { ErrorState, LoadingRows, Pager } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { TicketPriority, TicketSummary } from "@/types/api";
+import type { TicketPriority, TicketStatus as Status, TicketSummary } from "@/types/api";
 
-import { TICKETS_PER_PAGE, type TicketView, useTickets } from "./queries";
+import { type TicketFilters, TICKETS_PER_PAGE, type TicketView, useTickets } from "./queries";
 
-// Slice 3.1 adds the other statuses from the plan.
-const STATUS: Record<string, { label: string; icon: LucideIcon; className: string }> = {
+// Every status has a label and an icon, so it never depends on colour alone.
+export const STATUS: Record<Status, { label: string; icon: LucideIcon; className: string }> = {
+  draft: { label: "Draft", icon: FilePen, className: "bg-secondary text-secondary-foreground" },
+  submitted: {
+    label: "Submitted",
+    icon: Send,
+    className: "bg-secondary text-secondary-foreground",
+  },
   open: {
     label: "Waiting for a mentor",
     icon: CircleDot,
@@ -32,10 +45,19 @@ const STATUS: Record<string, { label: string; icon: LucideIcon; className: strin
     className: "bg-secondary text-secondary-foreground",
   },
   in_progress: { label: "In progress", icon: Clock, className: "bg-ai-soft text-ai" },
+  waiting_for_employee: {
+    label: "Waiting for the employee",
+    icon: CircleQuestionMark,
+    className: "bg-warning-soft text-warning",
+  },
   resolved: { label: "Resolved", icon: CircleCheck, className: "bg-success-soft text-success" },
+  closed: { label: "Closed", icon: Archive, className: "bg-secondary text-secondary-foreground" },
+  reopened: { label: "Reopened", icon: RotateCcw, className: "bg-warning-soft text-warning" },
+  cancelled: { label: "Cancelled", icon: CircleX, className: "bg-secondary text-muted-foreground" },
+  rejected: { label: "Rejected", icon: Ban, className: "bg-destructive/10 text-destructive" },
 };
 
-export function TicketStatus({ status }: { status: string }) {
+export function TicketStatus({ status }: { status: Status }) {
   const {
     label,
     icon: Icon,
@@ -52,7 +74,7 @@ export function TicketStatus({ status }: { status: string }) {
   );
 }
 
-const PRIORITY_LABEL: Record<TicketPriority, string> = {
+export const PRIORITY_LABEL: Record<TicketPriority, string> = {
   low: "Low priority",
   normal: "Normal priority",
   high: "High priority",
@@ -101,6 +123,7 @@ export function TicketRows({
                 <span className="text-xs text-muted-foreground">
                   <span className="font-mono">{ticket.ticket_number}</span>
                   {person && ` · ${person}`}
+                  {ticket.category && ` · ${ticket.category.name}`}
                   {` · ${formatDateTime(showCreator ? ticket.created_at : ticket.updated_at)}`}
                 </span>
               </span>
@@ -114,16 +137,31 @@ export function TicketRows({
   );
 }
 
-export function TicketList({ view, empty }: { view: TicketView; empty: ReactNode }) {
+type ListProps = {
+  view: TicketView;
+  empty: ReactNode;
+  filters?: TicketFilters;
+  /** Shown instead of `empty` when filters are set and nothing matches. */
+  noMatch?: ReactNode;
+};
+
+export function TicketList({ view, empty, filters = {}, noMatch }: ListProps) {
   const [offset, setOffset] = useState(0);
-  const tickets = useTickets(view, offset);
+  // A change of filters starts again on the first page.
+  const key = JSON.stringify(filters);
+  const [shownKey, setShownKey] = useState(key);
+  if (key !== shownKey) {
+    setShownKey(key);
+    setOffset(0);
+  }
+  const tickets = useTickets(view, key === shownKey ? offset : 0, filters);
 
   if (tickets.isPending) return <LoadingRows />;
   if (tickets.isError) {
     return <ErrorState error={tickets.error} onRetry={() => tickets.refetch()} />;
   }
   const { items, total } = tickets.data;
-  if (total === 0) return empty;
+  if (total === 0) return noMatch ?? empty;
   return (
     <>
       <TicketRows tickets={items} showCreator={view !== "mine"} />

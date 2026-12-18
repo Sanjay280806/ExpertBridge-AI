@@ -17,7 +17,16 @@ from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.db import session_scope
 from app.core.permissions import ROLE_DESCRIPTIONS, RoleName
 from app.core.security import hash_password
-from app.models import Category, Department, KnowledgeSource, Role, Team, User, UserRole
+from app.models import (
+    Category,
+    Department,
+    KnowledgeSource,
+    MentorProfile,
+    Role,
+    Team,
+    User,
+    UserRole,
+)
 from app.models.knowledge import DEFAULT_CATEGORIES
 from app.services import audit, knowledge
 from app.services.files import check_upload
@@ -104,6 +113,32 @@ def seed_teams(db: Session) -> dict[str, Team]:
     return teams
 
 
+# Two mentors with different expertise (spec §16: demo data), so that choosing and routing differ.
+MENTOR_PROFILES = {
+    "mentor1": (
+        "Backend and database work: SQL, migrations, APIs and the services behind them.",
+        ["Databases and SQL", "Backend development", "APIs and integrations", "PostgreSQL"],
+    ),
+    "mentor2": (
+        "Frontend and delivery: React, the release pipeline and Git workflows.",
+        [
+            "Frontend development",
+            "Git and version control",
+            "CI/CD and deployment concepts",
+            "React",
+        ],
+    ),
+}
+
+
+def seed_mentor_profiles(db: Session, users: dict[str, User]) -> None:
+    """Only creates missing profiles, so a profile changed by hand is kept."""
+    for key, (bio, expertise) in MENTOR_PROFILES.items():
+        user = users.get(key)
+        if user is not None and db.get(MentorProfile, user.id) is None:
+            db.add(MentorProfile(user_id=user.id, bio=bio, expertise_tags=expertise))
+
+
 def seed_users(db: Session) -> dict[str, User]:
     roles = seed_roles(db)
     teams = seed_teams(db)
@@ -131,6 +166,8 @@ def seed_users(db: Session) -> dict[str, User]:
             team = teams[DEMO_MEMBERS[key]]
             user.team_id, user.department_id = team.id, team.department_id
         users[key] = user
+    db.flush()
+    seed_mentor_profiles(db, users)
     db.commit()
     return users
 

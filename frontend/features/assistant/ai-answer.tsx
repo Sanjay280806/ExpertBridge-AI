@@ -27,9 +27,9 @@ import { formatDateTime } from "@/lib/format";
 import { markTerms, termsOf } from "@/lib/terms";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import type { EvidenceStatus, SharedContext, Source } from "@/types/api";
+import type { EvidenceStatus, SharedAnswer, Source } from "@/types/api";
 
-type Answer = NonNullable<SharedContext["answer"]>;
+type Answer = SharedAnswer;
 
 const EVIDENCE: Record<EvidenceStatus, { label: string; className: string }> = {
   supported: { label: "Supported by company documents", className: "bg-success-soft text-success" },

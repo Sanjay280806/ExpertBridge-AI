@@ -1,20 +1,76 @@
 """Escalation: an employee asks for help, and a mentor answers and resolves it."""
 
+import re
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.core.errors import conflict, not_found, permission_denied
-from app.core.permissions import Permission
-from app.models import Conversation, Message, Ticket, TicketMessage, ticket_number_seq, utcnow
-from app.schemas import AnswerFacts
-from app.services import audit
+from app.core.errors import AppError, conflict, not_found, permission_denied
+from app.core.permissions import Permission, RoleName
+from app.models import (
+    Category,
+    Conversation,
+    MentorProfile,
+    Message,
+    Role,
+    Tag,
+    Team,
+    Ticket,
+    TicketAttachment,
+    TicketEvent,
+    TicketMessage,
+    User,
+    UserRole,
+    ticket_number_seq,
+    utcnow,
+)
+from app.schemas import AnswerFacts, TicketIn
+from app.services import audit, registry
 from app.services.auth import CurrentUser
-from app.services.tickets.state_machine import move
+from app.services.files import CheckedFile
+from app.services.tickets import routing
+from app.services.tickets.state_machine import FINISHED, LABELS, move
 
 View = Literal["mine", "assigned", "unassigned"]
+Sort = Literal["priority", "oldest", "newest", "updated"]
+
+
+@dataclass(frozen=True)
+class Filters:
+    """Narrows a list of tickets. Every filter works inside what the user may see (slice 3.5)."""
+
+    statuses: tuple[str, ...] = ()
+    priorities: tuple[str, ...] = ()
+    category_id: uuid.UUID | None = None
+    min_age_days: int | None = None
+    search: str = ""
+
+    def rule(self) -> ColumnElement[bool]:
+        parts: list[ColumnElement[bool]] = []
+        if self.statuses:
+            parts.append(Ticket.status.in_(self.statuses))
+        if self.priorities:
+            parts.append(Ticket.priority.in_(self.priorities))
+        if self.category_id:
+            parts.append(Ticket.category_id == self.category_id)
+        if self.min_age_days:
+            parts.append(Ticket.created_at <= utcnow() - timedelta(days=self.min_age_days))
+        if text := self.search.strip():
+            pattern = "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
+            parts.append(
+                or_(
+                    Ticket.ticket_number.ilike(pattern, escape="\\"),
+                    Ticket.title.ilike(pattern, escape="\\"),
+                    Ticket.description.ilike(pattern, escape="\\"),
+                )
+            )
+        return and_(true(), *parts)
+
 
 _PRIORITY_ORDER = case({"urgent": 0, "high": 1, "normal": 2, "low": 3}, value=Ticket.priority)
 
@@ -31,20 +87,91 @@ def visible_to(current: CurrentUser) -> ColumnElement[bool]:
     return or_(*rules)
 
 
+def _is_creator(current: CurrentUser, ticket: Ticket) -> bool:
+    return ticket.created_by_user_id == current.id
+
+
+def _is_assigned(current: CurrentUser, ticket: Ticket) -> bool:
+    return current.can(Permission.WORK_TICKETS) and ticket.assigned_to_user_id == current.id
+
+
+def _is_participant(current: CurrentUser, ticket: Ticket) -> bool:
+    return _is_creator(current, ticket) or _is_assigned(current, ticket)
+
+
+def _may_assign(current: CurrentUser, ticket: Ticket) -> bool:
+    """Your own ticket can be passed on; a ticket in the queue can be given to any mentor."""
+    if not current.can(Permission.WORK_TICKETS) or _is_creator(current, ticket):
+        return False
+    in_queue = ticket.status == "open" and ticket.assigned_to_user_id is None
+    return in_queue or ticket.assigned_to_user_id == current.id
+
+
+def _may_reject(current: CurrentUser, ticket: Ticket) -> bool:
+    """A mentor, for a ticket in the queue or assigned to them, never for their own ticket."""
+    return (
+        current.can(Permission.WORK_TICKETS)
+        and not _is_creator(current, ticket)
+        and ticket.assigned_to_user_id in (None, current.id)
+    )
+
+
+# Who may make each change, and from which statuses (spec section 7.6, slice 3.1).
+_RULES: dict[str, tuple[Callable[[CurrentUser, Ticket], bool], frozenset[str]]] = {
+    # A draft is seen and changed only by its author (slice 3.2).
+    "edit": (_is_creator, frozenset({"draft"})),
+    "submit": (_is_creator, frozenset({"draft"})),
+    # A routed ticket waits for its mentor to accept or decline it (slice 3.4).
+    "accept": (_is_assigned, frozenset({"assigned"})),
+    "decline": (_is_assigned, frozenset({"assigned"})),
+    "assign": (_may_assign, frozenset({"open", "assigned", "in_progress"})),
+    "request_information": (_is_assigned, frozenset({"in_progress"})),
+    "resume": (_is_assigned, frozenset({"waiting_for_employee"})),
+    "resolve": (_is_assigned, frozenset({"in_progress", "waiting_for_employee"})),
+    "close": (_is_participant, frozenset({"resolved"})),
+    "reopen": (_is_participant, frozenset({"resolved", "closed"})),
+    "cancel": (
+        _is_creator,
+        frozenset(
+            {"draft", "submitted", "open", "assigned", "in_progress", "waiting_for_employee"}
+        ),
+    ),
+    "reject": (_may_reject, frozenset({"submitted", "open", "assigned"})),
+}
+
+_CREATOR_REPLIES = frozenset({"open", "assigned", "in_progress", "waiting_for_employee"})
+_MENTOR_REPLIES = frozenset({"in_progress", "waiting_for_employee"})
+
+
 def allowed_actions(current: CurrentUser, ticket: Ticket) -> list[str]:
-    is_creator = ticket.created_by_user_id == current.id
-    is_mentor = current.can(Permission.WORK_TICKETS)
-    is_assigned = is_mentor and ticket.assigned_to_user_id == current.id
+    """What the user may do now. The interface shows exactly these buttons."""
     actions = []
-    if is_mentor and not is_creator and ticket.status == "open":
+    in_queue = ticket.status == "open" and ticket.assigned_to_user_id is None
+    if in_queue and current.can(Permission.WORK_TICKETS) and not _is_creator(current, ticket):
         actions.append("claim")
-    if (is_creator and ticket.status in ("open", "in_progress")) or (
-        is_assigned and ticket.status == "in_progress"
+    if (_is_creator(current, ticket) and ticket.status in _CREATOR_REPLIES) or (
+        _is_assigned(current, ticket) and ticket.status in _MENTOR_REPLIES
     ):
         actions.append("reply")
-    if is_assigned and ticket.status == "in_progress":
-        actions.append("resolve")
+    # Files go with replies, and the author may add them to a draft before sending it.
+    if "reply" in actions or (_is_creator(current, ticket) and ticket.status == "draft"):
+        actions.append("attach")
+    actions += [
+        action
+        for action, (who, statuses) in _RULES.items()
+        if ticket.status in statuses and who(current, ticket)
+    ]
     return actions
+
+
+def _require(current: CurrentUser, ticket: Ticket, action: str) -> None:
+    """Not allowed for this person: 403. Allowed, but not in this status: a clear conflict."""
+    who, statuses = _RULES[action]
+    if not who(current, ticket):
+        raise permission_denied()
+    if ticket.status not in statuses:
+        label = LABELS.get(ticket.status, ticket.status)
+        raise conflict("INVALID_TICKET_STATUS", f"This ticket is {label}, so that is not possible.")
 
 
 def get_visible(
@@ -63,6 +190,31 @@ def get_visible(
 # --- Reading -----------------------------------------------------------------------------------
 
 
+def _view_rule(current: CurrentUser, view: View) -> ColumnElement[bool]:
+    """The tickets of one list. Each is a subset of what the user may see (`visible_to`)."""
+    if view == "mine":
+        return Ticket.created_by_user_id == current.id
+    if not current.can(Permission.WORK_TICKETS):
+        raise permission_denied()
+    if view == "assigned":
+        return Ticket.assigned_to_user_id == current.id
+    return (Ticket.status == "open") & Ticket.assigned_to_user_id.is_(None)
+
+
+def _order(view: View, sort: Sort | None) -> list[Any]:
+    if sort is None:
+        sort = "updated" if view == "mine" else "priority"
+    if sort == "oldest":
+        return [Ticket.created_at, Ticket.id]
+    if sort == "newest":
+        return [Ticket.created_at.desc(), Ticket.id]
+    if sort == "updated":
+        return [Ticket.updated_at.desc(), Ticket.id]
+    # Most important first, then the one waiting longest. Finished tickets last.
+    done_last = case((Ticket.status.in_(FINISHED), 1), else_=0)
+    return [done_last, _PRIORITY_ORDER, Ticket.created_at, Ticket.id]
+
+
 def list_tickets(
     db: Session,
     current: CurrentUser,
@@ -71,32 +223,74 @@ def list_tickets(
     offset: int,
     *,
     unfinished: bool = False,
+    filters: Filters | None = None,
+    sort: Sort | None = None,
 ) -> tuple[list[Ticket], int]:
-    if view == "mine":
-        rule = Ticket.created_by_user_id == current.id
-        order = [Ticket.updated_at.desc(), Ticket.id]
-    elif not current.can(Permission.WORK_TICKETS):
-        raise permission_denied()
-    elif view == "assigned":
-        rule = Ticket.assigned_to_user_id == current.id
-        done_last = case((Ticket.status == "resolved", 1), else_=0)
-        order = [done_last, _PRIORITY_ORDER, Ticket.created_at, Ticket.id]
-    else:
-        rule = (Ticket.status == "open") & Ticket.assigned_to_user_id.is_(None)
-        order = [_PRIORITY_ORDER, Ticket.created_at, Ticket.id]
+    rule = _view_rule(current, view) & visible_to(current)
     if unfinished:
-        rule &= Ticket.status != "resolved"
+        rule &= Ticket.status.not_in(FINISHED)
+    if filters:
+        rule &= filters.rule()
 
     total = db.scalar(select(func.count()).select_from(Ticket).where(rule)) or 0
     items = db.scalars(
         select(Ticket)
         .where(rule)
-        .options(joinedload(Ticket.created_by), joinedload(Ticket.assigned_to))
-        .order_by(*order)
+        .options(
+            joinedload(Ticket.created_by),
+            joinedload(Ticket.assigned_to),
+            joinedload(Ticket.category),
+        )
+        .order_by(*_order(view, sort))
         .limit(limit)
         .offset(offset)
     )
     return list(items), total
+
+
+@dataclass(frozen=True)
+class Workload:
+    active: int
+    resolved_last_30_days: int
+    # Over the tickets this mentor answered first in the last 30 days. Empty without any.
+    average_first_response_minutes: int | None
+
+
+def counts(
+    db: Session, current: CurrentUser, view: View
+) -> tuple[int, dict[str, int], dict[str, int], Workload | None]:
+    """Counts for one list. They use the same rule as the list, so hidden tickets never count."""
+    rule = _view_rule(current, view) & visible_to(current)
+
+    def by(column: Any) -> dict[str, int]:
+        rows = db.execute(select(column, func.count()).where(rule).group_by(column))
+        return {key: count for key, count in rows}
+
+    by_status, by_priority = by(Ticket.status), by(Ticket.priority)
+    workload = _workload(db, current) if view == "assigned" else None
+    return sum(by_status.values()), by_status, by_priority, workload
+
+
+def _workload(db: Session, current: CurrentUser) -> Workload:
+    mine = Ticket.assigned_to_user_id == current.id
+    since = utcnow() - timedelta(days=30)
+    active = db.scalar(
+        select(func.count()).where(
+            mine, Ticket.status.in_(("assigned", "in_progress", "waiting_for_employee"))
+        )
+    )
+    resolved = db.scalar(
+        select(func.count()).where(
+            mine, Ticket.resolved_at.is_not(None), Ticket.resolved_at >= since
+        )
+    )
+    seconds = db.scalar(
+        select(func.avg(func.extract("epoch", Ticket.first_response_at - Ticket.created_at))).where(
+            mine, Ticket.first_response_at.is_not(None), Ticket.first_response_at >= since
+        )
+    )
+    minutes = round(float(seconds) / 60) if seconds is not None else None
+    return Workload(active or 0, resolved or 0, minutes)
 
 
 def list_messages(
@@ -117,37 +311,277 @@ def list_messages(
     return list(reversed(list(items))), total
 
 
+def list_events(db: Session, ticket: Ticket) -> list[TicketEvent]:
+    """The whole timeline, oldest first. A ticket has a few dozen events at most."""
+    return list(
+        db.scalars(
+            select(TicketEvent)
+            .where(TicketEvent.ticket_id == ticket.id)
+            .options(joinedload(TicketEvent.actor))
+            .order_by(TicketEvent.created_at, TicketEvent.id)
+        )
+    )
+
+
 # --- Changing ----------------------------------------------------------------------------------
 
 
-def create(
+def _event(
     db: Session,
-    current: CurrentUser,
+    ticket: Ticket,
+    actor_id: uuid.UUID | None,
+    event_type: str,
+    old: dict[str, Any] | None,
+    new: dict[str, Any] | None,
+) -> None:
+    db.add(
+        TicketEvent(
+            ticket_id=ticket.id,
+            actor_user_id=actor_id,
+            event_type=event_type,
+            old_value_json=old,
+            new_value_json=new,
+            created_at=utcnow(),
+        )
+    )
+
+
+def _change_status(
+    db: Session,
+    ticket: Ticket,
+    actor_id: uuid.UUID | None,
+    target: str,
     *,
-    title: str,
-    description: str,
-    priority: str,
-    message_id: uuid.UUID | None,
-) -> Ticket:
+    reason: str | None = None,
+) -> None:
+    """Every status change goes through here: the state machine, a timeline event and an audit
+    entry. The audit entry holds only the statuses, never the reason text."""
+    old = ticket.status
+    move(ticket, target)
+    ticket.updated_at = utcnow()
+    new: dict[str, Any] = {"status": target}
+    if reason:
+        new["reason"] = reason
+    _event(db, ticket, actor_id, "status_changed", {"status": old}, new)
+    audit.record(db, "ticket.status_changed", "ticket", ticket.id, actor_id, old=old, new=target)
+
+
+def create(db: Session, current: CurrentUser, form: TicketIn) -> Ticket:
     """Does not use the AI service, so people can get help while the AI is unavailable."""
-    message = own_message(db, current, message_id) if message_id else None
     number = db.scalar(select(ticket_number_seq.next_value()))
     ticket = Ticket(
         ticket_number=f"EB-{number:06d}",
         created_by_user_id=current.id,
-        conversation_id=message.conversation_id if message else None,
-        related_message_id=message.id if message else None,
-        title=title,
-        description=description,
-        priority=priority,
-        status="open",
-        visibility_context_json=shared_pair(db, message) if message else None,
+        status="draft",
+        created_at=utcnow(),
     )
+    _fill(db, current, ticket, form)
     db.add(ticket)
     db.flush()
-    audit.record(db, "ticket.created", "ticket", ticket.id, current.id, priority=priority)
+    _event(db, ticket, current.id, "created", None, {"status": "draft", "priority": form.priority})
+    audit.record(db, "ticket.created", "ticket", ticket.id, current.id, priority=form.priority)
+    if form.submit:
+        _submit(db, current, ticket)
     db.commit()
     return ticket
+
+
+def update_draft(db: Session, current: CurrentUser, ticket_id: uuid.UUID, form: TicketIn) -> Ticket:
+    """Saves the whole form again. With `submit`, the draft is also sent."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "edit")
+    _fill(db, current, ticket, form)
+    ticket.updated_at = utcnow()
+    if form.submit:
+        _submit(db, current, ticket)
+    db.commit()
+    return ticket
+
+
+def submit(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "submit")
+    _submit(db, current, ticket)
+    db.commit()
+    return ticket
+
+
+def _submit(db: Session, current: CurrentUser, ticket: Ticket) -> None:
+    _change_status(db, ticket, current.id, "submitted")
+    _route(db, ticket)
+
+
+def _workloads(db: Session) -> dict[uuid.UUID, int]:
+    active = ("assigned", "in_progress", "waiting_for_employee")
+    rows = db.execute(
+        select(Ticket.assigned_to_user_id, func.count())
+        .where(Ticket.status.in_(active), Ticket.assigned_to_user_id.is_not(None))
+        .group_by(Ticket.assigned_to_user_id)
+    )
+    return {mentor: count for mentor, count in rows}
+
+
+def _route(db: Session, ticket: Ticket) -> None:
+    """The system chooses the mentor by fixed rules (routing.py), or leaves the ticket in the
+    queue. The employee is never a candidate for their own ticket."""
+    workloads = _workloads(db)
+    candidates = [
+        routing.Candidate(
+            id=user.id,
+            name=user.name,
+            team_id=user.team_id,
+            expertise=tuple(profile.expertise_tags if profile else ()),
+            availability=profile.availability_status if profile else "available",
+            accepting=profile.accepting_requests if profile else True,
+            workload=workloads.get(user.id, 0),
+        )
+        for user, profile in list_mentors(db)
+        if user.id != ticket.created_by_user_id
+    ]
+    # Read by ID: an edited draft may still hold the category it had before.
+    category = db.get(Category, ticket.category_id) if ticket.category_id else None
+    team = db.get(Team, ticket.preferred_team_id) if ticket.preferred_team_id else None
+    request = routing.Request(
+        category=category.name if category else None,
+        tags=tuple(tag.name for tag in ticket.tags),
+        preferred_mentor_id=ticket.preferred_mentor_id,
+        preferred_team_id=ticket.preferred_team_id,
+        preferred_team=team.name if team else None,
+    )
+    route = routing.choose(request, candidates)
+    ticket.routing_reason = route.reason
+    if route.mentor_id is None:
+        _change_status(db, ticket, None, "open")
+    else:
+        _assign(db, ticket, None, route.mentor_id, reason=route.reason)
+
+
+def _invalid(field: str, code: str, message: str) -> AppError:
+    return AppError(422, code, message, [{"field": field, "message": message}])
+
+
+def _fill(db: Session, current: CurrentUser, ticket: Ticket, form: TicketIn) -> None:
+    """Checks every reference in the form and copies the form into the ticket."""
+    if form.category_id is not None:
+        category = db.get(Category, form.category_id)
+        if category is None or not category.active:
+            raise _invalid(
+                "category_id", "UNKNOWN_CATEGORY", "Choose one of the listed categories."
+            )
+    if form.preferred_team_id is not None and db.get(Team, form.preferred_team_id) is None:
+        raise _invalid("preferred_team_id", "UNKNOWN_TEAM", "Choose one of the listed teams.")
+    if form.preferred_mentor_id is not None and form.preferred_mentor_id not in {
+        mentor.id for mentor, _ in list_mentors(db) if mentor.id != current.id
+    }:
+        raise _invalid(
+            "preferred_mentor_id", "UNKNOWN_MENTOR", "Choose one of the listed senior mentors."
+        )
+
+    ticket.title = form.title
+    ticket.description = form.description
+    ticket.priority = form.priority
+    ticket.urgent_reason = form.urgent_reason
+    ticket.category_id = form.category_id
+    ticket.attempted_steps = form.attempted_steps
+    ticket.expected_outcome = form.expected_outcome
+    ticket.preferred_mentor_id = form.preferred_mentor_id
+    ticket.preferred_team_id = form.preferred_team_id
+    ticket.tags = _tags(db, form.tags)
+
+    if form.message_id is not None:
+        ids = _with_question(db, own_message(db, current, form.message_id))
+    else:
+        ids = form.message_ids
+    messages = _own_messages(db, current, ids)
+    ticket.conversation_id = messages[0].conversation_id if messages else None
+    answers = [message for message in messages if message.sender_type == "assistant"]
+    ticket.related_message_id = (answers or messages)[-1].id if messages else None
+    ticket.visibility_context_json = (
+        {"messages": [_copy(message) for message in messages]} if messages else None
+    )
+
+
+def _tags(db: Session, names: list[str]) -> list[Tag]:
+    """Existing tags are reused. New ones are added; slice 6.4 lets admins tidy them."""
+    if not names:
+        return []
+    found = {tag.name: tag for tag in db.scalars(select(Tag).where(Tag.name.in_(names)))}
+    for name in names:
+        if name not in found:
+            found[name] = Tag(name=name)
+            db.add(found[name])
+    return [found[name] for name in names]
+
+
+def _with_question(db: Session, message: Message) -> list[uuid.UUID]:
+    """An AI answer is shared together with the question it answers. For a notice such as "the AI
+    is not available", only the question is shared."""
+    own = [message.id] if message.sender_type in ("user", "assistant") else []
+    question_id = message.metadata_json.get("question_id")
+    question = db.get(Message, uuid.UUID(question_id)) if question_id else None
+    if question is not None and question.conversation_id == message.conversation_id:
+        return [question.id, *own]
+    return own
+
+
+def _own_messages(db: Session, current: CurrentUser, ids: list[uuid.UUID]) -> list[Message]:
+    """Questions and answers from one of the user's own conversations, oldest first."""
+    if not ids:
+        return []
+    messages = list(
+        db.scalars(
+            select(Message)
+            .join(Conversation)
+            .where(Message.id.in_(ids), Conversation.owner_user_id == current.id)
+            .options(selectinload(Message.sources))
+            .order_by(Message.created_at, Message.id)
+        )
+    )
+    if len(messages) != len(set(ids)):
+        raise not_found("message")
+    if len({message.conversation_id for message in messages}) > 1:
+        raise _invalid(
+            "message_ids", "SHARE_ONE_CONVERSATION", "Choose messages from one conversation."
+        )
+    if any(message.sender_type not in ("user", "assistant") for message in messages):
+        raise _invalid(
+            "message_ids", "NOT_SHAREABLE", "Only your questions and AI answers can be shared."
+        )
+    return messages
+
+
+def _copy(message: Message) -> dict[str, Any]:
+    # The ID lets the author keep or remove the message while the ticket is a draft. It gives no
+    # access to the conversation.
+    if message.sender_type == "user":
+        return {
+            "id": str(message.id),
+            "sender_type": "user",
+            "content": message.content,
+            "created_at": message.created_at.isoformat(),
+        }
+    answer = _answer_copy(message)
+    return {
+        "id": str(message.id),
+        "sender_type": "assistant",
+        "content": message.content,
+        "created_at": answer["created_at"],
+        "answer": answer,
+    }
+
+
+def list_mentors(db: Session) -> list[tuple[User, MentorProfile | None]]:
+    """Active users with the mentor role, with their profile if they have one."""
+    rows = db.execute(
+        select(User, MentorProfile)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .outerjoin(MentorProfile, MentorProfile.user_id == User.id)
+        .where(Role.name == RoleName.MENTOR, User.is_active)
+        .options(joinedload(User.team))
+        .order_by(User.name, User.id)
+    )
+    return [(user, profile) for user, profile in rows.unique()]
 
 
 def own_message(db: Session, current: CurrentUser, message_id: uuid.UUID) -> Message:
@@ -180,28 +614,30 @@ def shared_pair(db: Session, message: Message) -> dict[str, Any]:
     )
     if message.sender_type != "assistant":
         return {"question": shared_question, "answer": None}
+    return {"question": shared_question, "answer": _answer_copy(message)}
+
+
+def _answer_copy(message: Message) -> dict[str, Any]:
+    """An AI answer with its sources and facts, as tickets and reports keep it."""
     return {
-        "question": shared_question,
-        "answer": {
-            "content": message.content,
-            "evidence_status": message.metadata_json.get("evidence_status"),
-            "model_asked": message.metadata_json.get("model") is not None,
-            "simulated": message.metadata_json.get("simulated", False),
-            **AnswerFacts.stored(message.metadata_json),
-            "created_at": message.created_at.isoformat(),
-            "sources": [
-                {
-                    "citation_number": source.citation_number,
-                    "source_id": str(source.knowledge_source_id)
-                    if source.knowledge_source_id
-                    else None,
-                    "source_title": source.source_title,
-                    "page_or_section": source.page_or_section,
-                    "excerpt": source.excerpt,
-                }
-                for source in message.sources
-            ],
-        },
+        "content": message.content,
+        "evidence_status": message.metadata_json.get("evidence_status"),
+        "model_asked": message.metadata_json.get("model") is not None,
+        "simulated": message.metadata_json.get("simulated", False),
+        **AnswerFacts.stored(message.metadata_json),
+        "created_at": message.created_at.isoformat(),
+        "sources": [
+            {
+                "citation_number": source.citation_number,
+                "source_id": str(source.knowledge_source_id)
+                if source.knowledge_source_id
+                else None,
+                "source_title": source.source_title,
+                "page_or_section": source.page_or_section,
+                "excerpt": source.excerpt,
+            }
+            for source in message.sources
+        ],
     }
 
 
@@ -222,38 +658,303 @@ def claim(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
     if ticket.created_by_user_id == current.id:
         raise conflict("OWN_TICKET", "You cannot claim a ticket that you created yourself.")
 
-    move(ticket, "assigned")
-    ticket.assigned_to_user_id = current.id
-    audit.record(db, "ticket.assigned", "ticket", ticket.id, current.id, mentor_id=str(current.id))
+    _assign(db, ticket, current.id, current.id)
+    ticket.routing_reason = f"{current.user.name} claimed it from the queue."
     # Claiming also means accepting. Both steps are recorded.
-    move(ticket, "in_progress")
+    _change_status(db, ticket, current.id, "in_progress")
     audit.record(db, "ticket.accepted", "ticket", ticket.id, current.id)
     db.commit()
     return ticket
 
 
-def reply(db: Session, current: CurrentUser, ticket_id: uuid.UUID, body: str) -> TicketMessage:
-    ticket = get_visible(db, current, ticket_id, lock=True)
-    if "reply" not in allowed_actions(current, ticket):
-        if ticket.status == "open":
-            raise conflict("CLAIM_FIRST", "Claim this ticket before replying.")
-        raise conflict("TICKET_FINISHED", "This ticket is resolved, so replies are closed.")
+def _assign(
+    db: Session,
+    ticket: Ticket,
+    actor_id: uuid.UUID | None,
+    mentor_id: uuid.UUID | None,
+    *,
+    reason: str | None = None,
+) -> None:
+    old = ticket.assigned_to_user_id
+    if mentor_id is not None:
+        _change_status(db, ticket, actor_id, "assigned")
+    ticket.assigned_to_user_id = mentor_id
+    _event(
+        db,
+        ticket,
+        actor_id,
+        "assigned",
+        {"mentor_id": str(old) if old else None},
+        {"mentor_id": str(mentor_id) if mentor_id else None}
+        | ({"reason": reason} if reason else {}),
+    )
+    audit.record(
+        db, "ticket.assigned", "ticket", ticket.id, actor_id, mentor_id=str(mentor_id or "")
+    )
+
+
+def _add_message(db: Session, ticket: Ticket, sender_id: uuid.UUID, body: str) -> TicketMessage:
     message = TicketMessage(
-        ticket_id=ticket.id, sender_user_id=current.id, body=body, created_at=utcnow()
+        ticket_id=ticket.id, sender_user_id=sender_id, body=body, created_at=utcnow()
     )
     db.add(message)
     ticket.updated_at = utcnow()
+    if sender_id != ticket.created_by_user_id and ticket.first_response_at is None:
+        ticket.first_response_at = message.created_at
+    return message
+
+
+def reply(db: Session, current: CurrentUser, ticket_id: uuid.UUID, body: str) -> TicketMessage:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    if "reply" not in allowed_actions(current, ticket):
+        if ticket.status == "open" and not _is_creator(current, ticket):
+            raise conflict("CLAIM_FIRST", "Claim this ticket before replying.")
+        if ticket.status in ("resolved", "closed"):
+            raise conflict(
+                "TICKET_FINISHED", f"This ticket is {LABELS[ticket.status]}. Reopen it to reply."
+            )
+        raise conflict(
+            "TICKET_FINISHED", f"This ticket is {LABELS[ticket.status]}, so replies are closed."
+        )
+    message = _add_message(db, ticket, current.id, body)
+    # The answer the mentor asked for: the ticket goes back to the mentor.
+    if ticket.status == "waiting_for_employee" and _is_creator(current, ticket):
+        _change_status(db, ticket, current.id, "in_progress")
     db.commit()
     return message
 
 
+def request_information(
+    db: Session, current: CurrentUser, ticket_id: uuid.UUID, question: str
+) -> Ticket:
+    """The mentor's question is posted as a reply, and the ticket waits for the employee."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "request_information")
+    _add_message(db, ticket, current.id, question)
+    _change_status(db, ticket, current.id, "waiting_for_employee")
+    db.commit()
+    return ticket
+
+
+def resume(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "resume")
+    _change_status(db, ticket, current.id, "in_progress")
+    db.commit()
+    return ticket
+
+
 def resolve(db: Session, current: CurrentUser, ticket_id: uuid.UUID, summary: str) -> Ticket:
     ticket = get_visible(db, current, ticket_id, lock=True)
-    if ticket.assigned_to_user_id != current.id:
-        raise permission_denied()
-    move(ticket, "resolved")
+    _require(current, ticket, "resolve")
+    _change_status(db, ticket, current.id, "resolved")
     ticket.resolution_summary = summary
     ticket.resolved_at = utcnow()
+    # A resolution without any reply is the first response too.
+    ticket.first_response_at = ticket.first_response_at or ticket.resolved_at
     audit.record(db, "ticket.resolved", "ticket", ticket.id, current.id)
     db.commit()
     return ticket
+
+
+def close(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "close")
+    _change_status(db, ticket, current.id, "closed")
+    ticket.closed_at = utcnow()
+    db.commit()
+    return ticket
+
+
+def _mentor_available(db: Session, mentor_id: uuid.UUID | None) -> bool:
+    """Slice 3.4 adds availability. Until then a mentor whose account is active is available."""
+    mentor = db.get(User, mentor_id) if mentor_id else None
+    return mentor is not None and mentor.is_active
+
+
+def reopen(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str) -> Ticket:
+    """Back to the same mentor, or to the queue when that mentor is not available."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "reopen")
+    _change_status(db, ticket, current.id, "reopened", reason=reason)
+    ticket.resolved_at = None
+    ticket.closed_at = None
+    if _mentor_available(db, ticket.assigned_to_user_id):
+        _change_status(db, ticket, None, "in_progress")
+    else:
+        _change_status(db, ticket, None, "open")
+        if ticket.assigned_to_user_id is not None:
+            _assign(db, ticket, None, None)
+    db.commit()
+    return ticket
+
+
+def accept(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "accept")
+    _change_status(db, ticket, current.id, "in_progress")
+    audit.record(db, "ticket.accepted", "ticket", ticket.id, current.id)
+    db.commit()
+    return ticket
+
+
+def decline(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str) -> Ticket:
+    """Back to the queue, where any other mentor can claim it. It is not routed again."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "decline")
+    _change_status(db, ticket, current.id, "open", reason=reason)
+    _assign(db, ticket, current.id, None)
+    ticket.routing_reason = f"{current.user.name} declined it, so it waits in the queue."
+    audit.record(db, "ticket.declined", "ticket", ticket.id, current.id)
+    db.commit()
+    return ticket
+
+
+def assign(
+    db: Session,
+    current: CurrentUser,
+    ticket_id: uuid.UUID,
+    mentor_id: uuid.UUID,
+    reason: str | None,
+) -> Ticket:
+    """Gives a ticket from the queue to a mentor, or passes your own ticket on. The new mentor
+    accepts or declines it, as with routing."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "assign")
+    mentors = {user.id: user for user, _ in list_mentors(db)}
+    target = mentors.get(mentor_id)
+    if target is None or mentor_id in (ticket.created_by_user_id, current.id):
+        message = "Choose another senior mentor from the list."
+        raise _invalid("mentor_id", "UNKNOWN_MENTOR", message)
+    _assign(db, ticket, current.id, mentor_id, reason=reason)
+    ticket.routing_reason = f"{current.user.name} assigned it to {target.name}."
+    db.commit()
+    return ticket
+
+
+def cancel(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str | None) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "cancel")
+    _change_status(db, ticket, current.id, "cancelled", reason=reason)
+    db.commit()
+    return ticket
+
+
+def reject(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str) -> Ticket:
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "reject")
+    _change_status(db, ticket, current.id, "rejected", reason=reason)
+    db.commit()
+    return ticket
+
+
+# --- Attachments (slice 3.3) -------------------------------------------------------------------
+
+MAX_ATTACHMENTS = 10
+
+
+def list_attachments(db: Session, ticket: Ticket) -> list[TicketAttachment]:
+    """Every file on the ticket and its public replies, oldest first. The caller has already
+    checked that the user may see the ticket."""
+    public = select(TicketMessage.id).where(TicketMessage.visibility == "public")
+    return list(
+        db.scalars(
+            select(TicketAttachment)
+            .where(
+                TicketAttachment.ticket_id == ticket.id,
+                TicketAttachment.message_id.is_(None) | TicketAttachment.message_id.in_(public),
+            )
+            .options(joinedload(TicketAttachment.uploaded_by))
+            .order_by(TicketAttachment.created_at, TicketAttachment.id)
+        )
+    )
+
+
+def attach(
+    db: Session,
+    current: CurrentUser,
+    ticket_id: uuid.UUID,
+    file: CheckedFile,
+    message_id: uuid.UUID | None = None,
+) -> TicketAttachment:
+    """Adds a checked file to the ticket, or to one of the user's own replies on it."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    if "attach" not in allowed_actions(current, ticket):
+        if not _is_participant(current, ticket):
+            raise permission_denied()
+        label = LABELS.get(ticket.status, ticket.status)
+        raise conflict("TICKET_FINISHED", f"This ticket is {label}, so files cannot be added.")
+    if message_id is not None:
+        message = db.get(TicketMessage, message_id)
+        own = message and message.ticket_id == ticket.id and message.sender_user_id == current.id
+        if not own or message.visibility != "public":
+            raise not_found("reply")
+    count = db.scalar(
+        select(func.count())
+        .select_from(TicketAttachment)
+        .where(TicketAttachment.ticket_id == ticket.id)
+    )
+    if (count or 0) >= MAX_ATTACHMENTS:
+        raise conflict(
+            "TOO_MANY_ATTACHMENTS", f"A ticket can have at most {MAX_ATTACHMENTS} files."
+        )
+
+    storage = registry.storage()
+    key = storage.save("tickets", file.extension, file.data)
+    attachment = TicketAttachment(
+        ticket_id=ticket.id,
+        message_id=message_id,
+        uploaded_by_user_id=current.id,
+        storage_key=key,
+        original_filename=file.name,
+        mime_type=file.mime_type,
+        file_size=len(file.data),
+        checksum=file.checksum,
+        created_at=utcnow(),
+    )
+    try:
+        db.add(attachment)
+        db.flush()
+        _event(db, ticket, current.id, "attachment_added", None, {"file_name": file.name})
+        audit.record(
+            db,
+            "ticket.attachment_added",
+            "ticket",
+            ticket.id,
+            current.id,
+            attachment=str(attachment.id),
+        )
+        ticket.updated_at = utcnow()
+        db.commit()
+    except Exception:
+        storage.delete(key)
+        raise
+    db.refresh(attachment, ["uploaded_by"])
+    return attachment
+
+
+def open_attachment(
+    db: Session, current: CurrentUser, ticket_id: uuid.UUID, attachment_id: uuid.UUID
+) -> tuple[TicketAttachment, bytes]:
+    """Checked on every download: only people who may see the ticket get its files. Anyone else
+    gets 'not found', so the file's existence is not revealed either."""
+    ticket = get_visible(db, current, ticket_id)
+    attachment = next(
+        (item for item in list_attachments(db, ticket) if item.id == attachment_id), None
+    )
+    if attachment is None:
+        raise not_found("file")
+    try:
+        data = registry.storage().read(attachment.storage_key)
+    except OSError as exc:
+        raise not_found("file") from exc
+    audit.record(
+        db,
+        "ticket.attachment_opened",
+        "ticket",
+        ticket.id,
+        current.id,
+        attachment=str(attachment.id),
+    )
+    db.commit()
+    return attachment, data

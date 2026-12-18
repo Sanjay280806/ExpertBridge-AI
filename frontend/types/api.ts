@@ -116,7 +116,9 @@ export type AnswerReport = {
   details: string | null;
   status: "open" | "closed";
   created_at: string;
-} & SharedContext;
+  question: string | null;
+  answer: SharedAnswer | null;
+};
 
 export type EvidenceStatus =
   "supported" | "partially_supported" | "insufficient" | "conflicting" | "general_knowledge_only";
@@ -143,35 +145,139 @@ export type AskResult = { question: Message; reply: Message };
 
 export type TicketPriority = "low" | "normal" | "high" | "urgent";
 
+export type TicketStatus =
+  | "draft"
+  | "submitted"
+  | "open"
+  | "assigned"
+  | "in_progress"
+  | "waiting_for_employee"
+  | "resolved"
+  | "closed"
+  | "reopened"
+  | "cancelled"
+  | "rejected";
+
+export type TicketAction =
+  | "edit"
+  | "submit"
+  | "claim"
+  | "accept"
+  | "decline"
+  | "assign"
+  | "reply"
+  | "attach"
+  | "request_information"
+  | "resume"
+  | "resolve"
+  | "close"
+  | "reopen"
+  | "cancel"
+  | "reject";
+
 export type TicketSummary = {
   id: string;
   ticket_number: string;
   title: string;
   priority: TicketPriority;
-  status: string;
+  status: TicketStatus;
   created_by: Person;
   assigned_to: Person | null;
+  category: Category | null;
   created_at: string;
   updated_at: string;
+  /** The first reply or resolution from a mentor. */
+  first_response_at: string | null;
 };
 
-export type SharedContext = {
-  question: string | null;
-  answer:
-    | (Pick<Message, "content" | "evidence_status" | "simulated" | "created_at" | "sources"> &
-        AnswerFacts & {
-          /** null for tickets from before this was saved. */
-          model_asked: boolean | null;
-        })
-    | null;
+/** Counts for one list, only of tickets the user may see. */
+export type TicketCounts = {
+  total: number;
+  by_status: Partial<Record<TicketStatus, number>>;
+  by_priority: Partial<Record<TicketPriority, number>>;
+  workload: {
+    active: number;
+    resolved_last_30_days: number;
+    average_first_response_minutes: number | null;
+  } | null;
+};
+
+export type SharedAnswer = Pick<
+  Message,
+  "content" | "evidence_status" | "simulated" | "created_at" | "sources"
+> &
+  AnswerFacts & {
+    /** null for tickets from before this was saved. */
+    model_asked: boolean | null;
+  };
+
+/** One message copied into a ticket. `id` is null for tickets from before slice 3.2. */
+export type SharedMessage = {
+  id: string | null;
+  sender_type: "user" | "assistant";
+  content: string;
+  created_at: string | null;
+  answer: SharedAnswer | null;
+};
+
+/** Exactly the messages the employee chose to share (D14). */
+export type SharedContext = { messages: SharedMessage[] };
+
+export type Mentor = Person & {
+  team: string | null;
+  expertise_tags: string[];
+  availability_status: "available" | "busy" | "away";
+  accepting_requests: boolean;
+};
+
+export type TicketFormOptions = {
+  categories: Category[];
+  teams: Team[];
+  mentors: Mentor[];
 };
 
 export type Ticket = TicketSummary & {
   description: string;
+  category: Category | null;
+  tags: string[];
+  attempted_steps: string | null;
+  expected_outcome: string | null;
+  urgent_reason: string | null;
+  preferred_mentor: Person | null;
+  preferred_team: Team | null;
   shared_context: SharedContext | null;
   resolution_summary: string | null;
   resolved_at: string | null;
-  allowed_actions: ("claim" | "reply" | "resolve")[];
+  closed_at: string | null;
+  /** Why the ticket is with its mentor, or waits in the queue. */
+  routing_reason: string | null;
+  allowed_actions: TicketAction[];
+};
+
+/** One line of the activity timeline. `actor` is null for changes made by the system. */
+export type TicketEvent = {
+  id: string;
+  kind: "created" | "status_changed" | "assigned" | "attachment_added";
+  actor: Person | null;
+  from_status: TicketStatus | null;
+  to_status: TicketStatus | null;
+  reason: string | null;
+  /** For "assigned": the new mentor, or null when the ticket went back to the queue. */
+  mentor: Person | null;
+  /** For "attachment_added": the name of the file. */
+  file_name?: string | null;
+  created_at: string;
+};
+
+/** A file on a ticket, or on one reply when `message_id` is set. */
+export type TicketAttachment = {
+  id: string;
+  message_id: string | null;
+  file_name: string;
+  mime_type: string;
+  size: number;
+  uploaded_by: Person;
+  created_at: string;
 };
 
 export type TicketMessage = { id: string; body: string; created_at: string; sender: Person };

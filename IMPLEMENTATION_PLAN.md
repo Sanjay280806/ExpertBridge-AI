@@ -426,35 +426,35 @@ All transitions go through the one state machine started in slice 1.6. Anything 
 
 Draft transitions are built in slice 3.2. Routing, assign, accept, decline and reassign are built in slice 3.4. All others are built here.
 
-- [ ] **Interface:** buttons shown only for allowed actions: request information, resume, close, reopen, cancel and reject. Status badges use text as well as colour. Activity timeline on the ticket page
-- [ ] **Backend:** the transitions built in this slice, with permission, reason and locking rules, and an event for each change with actor, old value and new value. Until slice 3.4 adds routing, submitted tickets go to the open queue
-- [ ] **Done when:** a ticket can be sent back for information, answered, resolved, closed, reopened, cancelled and rejected in the browser, any other change is refused, and two simultaneous claims give one success and one clear conflict message
+- [x] **Interface:** buttons shown only for allowed actions: request information, resume, close, reopen, cancel and reject. Status badges use text as well as colour. Activity timeline on the ticket page
+- [x] **Backend:** the transitions built in this slice, with permission, reason and locking rules, and an event for each change with actor, old value and new value. Until slice 3.4 adds routing, submitted tickets go to the open queue
+- [x] **Done when:** a ticket can be sent back for information, answered, resolved, closed, reopened, cancelled and rejected in the browser, any other change is refused, and two simultaneous claims give one success and one clear conflict message
 
 ### Slice 3.2: Full escalation form `P0` (§7.6, §10.2)
 
-- [ ] **Interface:** all §7.6 fields except attachments, which follow in slice 3.3: title, description, category, priority, tags, related conversation, selected messages, steps tried, expected outcome, and preferred mentor or team. Preview of exactly what will be shared. Save as draft, edit, submit and cancel. Available from any answer, any conversation or directly, whatever the AI's confidence
-- [ ] **Backend:** snapshot of only the chosen messages (D14). Mentor profiles for the two demo mentors, each with different expertise. Urgent priority needs a reason, sorts first and shows "Not a guaranteed immediate response" (D18)
-- [ ] **AI:** the category found in slice 2.6 is suggested, and the junior can change it
-- [ ] **Done when:** the mentor sees exactly the previewed messages and nothing else from the conversation
+- [x] **Interface:** all §7.6 fields except attachments, which follow in slice 3.3: title, description, category, priority, tags, related conversation, selected messages, steps tried, expected outcome, and preferred mentor or team. Preview of exactly what will be shared. Save as draft, edit, submit and cancel. Available from any answer, any conversation or directly, whatever the AI's confidence
+- [x] **Backend:** snapshot of only the chosen messages (D14). Mentor profiles for the two demo mentors, each with different expertise. Urgent priority needs a reason, sorts first and shows "Not a guaranteed immediate response" (D18)
+- [x] **AI:** the category found in slice 2.6 is suggested, and the junior can change it
+- [x] **Done when:** the mentor sees exactly the previewed messages and nothing else from the conversation
 
 ### Slice 3.3: Attachments `P0` (§7.6, §14)
 
-- [ ] **Interface:** add files to a ticket or reply, and download them
-- [ ] **Backend:** the same file checks as documents (D19), private storage, and access checks on every download
-- [ ] **Done when:** both people on the ticket can open the file, and anyone else is refused
+- [x] **Interface:** add files to a ticket or reply, and download them
+- [x] **Backend:** the same file checks as documents (D19), private storage, and access checks on every download
+- [x] **Done when:** both people on the ticket can open the file, and anyone else is refused
 
 ### Slice 3.4: The right mentor gets the ticket `P0` (§7.6, §7.7, §10.2)
 
-- [ ] **Interface:** accept, or decline with a reason. Assign and reassign for authorised users. The ticket shows why it was routed to this mentor
-- [ ] **Backend:** routing by preferred mentor, category, team, expertise and availability. No match leaves the ticket in the authorised queue
-- [ ] **AI:** the category suggested by the AI and confirmed by the junior is used for routing. Routing itself is rule-based, never decided by the model
-- [ ] **Done when:** a database question reaches the database mentor, a declined ticket returns to the queue, and a question with no match waits in the queue
+- [x] **Interface:** accept, or decline with a reason. Assign and reassign for authorised users. The ticket shows why it was routed to this mentor
+- [x] **Backend:** routing by preferred mentor, category, team, expertise and availability. No match leaves the ticket in the authorised queue
+- [x] **AI:** the category suggested by the AI and confirmed by the junior is used for routing. Routing itself is rule-based, never decided by the model
+- [x] **Done when:** a database question reaches the database mentor, a declined ticket returns to the queue, and a question with no match waits in the queue
 
 ### Slice 3.5: Mentor queue `P0` (§7.7, §7.13)
 
-- [ ] **Interface:** counts by status and priority, with filters for category, priority, age and status, and sorting. Juniors get the same filters on their own tickets. `P1` Ticket search by number, title and description. `P1` Own workload and response-time summary
-- [ ] **Backend:** lists, counts and search limited to tickets the user may see. First response time recorded
-- [ ] **Done when:** a mentor can find the oldest urgent ticket using the filters, and counts never include hidden tickets
+- [x] **Interface:** counts by status and priority, with filters for category, priority, age and status, and sorting. Juniors get the same filters on their own tickets. `P1` Ticket search by number, title and description. `P1` Own workload and response-time summary
+- [x] **Backend:** lists, counts and search limited to tickets the user may see. First response time recorded
+- [x] **Done when:** a mentor can find the oldest urgent ticket using the filters, and counts never include hidden tickets
 
 ### Slice 3.6: Ticket discussion and private notes `P0` (§7.6, §7.7)
 

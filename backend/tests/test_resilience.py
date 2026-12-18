@@ -230,7 +230,8 @@ def test_during_an_outage_questions_are_kept_and_answered_at_once(add_document, 
         },
     )
     assert ticket.status_code == 201
-    assert ticket.json()["shared_context"]["question"] == "How do I name a branch?"
+    shared = ticket.json()["shared_context"]["messages"]
+    assert [m["content"] for m in shared] == ["How do I name a branch?"]
 
 
 def test_the_pause_ends_and_the_model_is_asked_again(add_document, sign_in, monkeypatch):

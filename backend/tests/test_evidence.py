@@ -237,7 +237,7 @@ def test_answer_fields_are_saved_shown_and_shared_with_a_ticket(add_document, si
 
     ticket = escalate(junior, reply["id"])
     shared = sign_in("mentor1").get(f"/api/v1/tickets/{ticket['id']}").json()
-    answer = shared["shared_context"]["answer"]
+    answer = shared["shared_context"]["messages"][-1]["answer"]
     assert answer["summary"] == reply["summary"]
     assert answer["suggested_next_steps"] == ["Run git status"]
 
