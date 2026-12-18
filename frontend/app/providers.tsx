@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 
 import { ApiError, errorMessage, isSignedOut } from "@/lib/api";
+import { pausePollingWhenIdle } from "@/lib/polling";
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -71,7 +72,11 @@ let browserClient: QueryClient | undefined;
 function getQueryClient(): QueryClient {
   // On the server each request needs its own client, so that users never share data.
   if (typeof window === "undefined") return createQueryClient();
-  return (browserClient ??= createQueryClient());
+  if (!browserClient) {
+    browserClient = createQueryClient();
+    pausePollingWhenIdle();
+  }
+  return browserClient;
 }
 
 export function Providers({ children }: { children: ReactNode }) {

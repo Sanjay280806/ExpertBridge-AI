@@ -38,6 +38,9 @@ RESTRICTED = {
     ("POST", "/api/v1/tickets/{ticket_id}/accept"): {"mentor1"},
     ("POST", "/api/v1/tickets/{ticket_id}/decline"): {"mentor1"},
     ("POST", "/api/v1/tickets/{ticket_id}/assign"): {"mentor1"},
+    ("POST", "/api/v1/tickets/{ticket_id}/internal-notes"): {"mentor1"},
+    # Only the ticket's assigned mentor reviews a shared AI answer (slice 3.7).
+    ("POST", "/api/v1/messages/{message_id}/review"): {"mentor1"},
     # Everyone who may create a ticket: all four roles today.
     ("GET", "/api/v1/tickets/form-options"): {"junior1", "mentor1", "reviewer", "admin"},
     ("PATCH", "/api/v1/tickets/{ticket_id}"): {"junior1", "mentor1", "reviewer", "admin"},
@@ -50,7 +53,7 @@ RESTRICTED = {
 }
 
 # Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
-# which the tests for conversations and tickets check.
+# which the tests for conversations, tickets and notifications check.
 SIGNED_IN = {
     ("POST", "/api/v1/auth/logout"),
     ("GET", "/api/v1/users/me"),
@@ -80,6 +83,12 @@ SIGNED_IN = {
     ("POST", "/api/v1/tickets/{ticket_id}/reopen"),
     ("POST", "/api/v1/tickets/{ticket_id}/cancel"),
     ("GET", "/api/v1/mentors"),
+    ("GET", "/api/v1/notifications"),
+    ("GET", "/api/v1/notifications/unread-count"),
+    ("POST", "/api/v1/notifications/read-all"),
+    ("POST", "/api/v1/notifications/{notification_id}/read"),
+    ("GET", "/api/v1/notification-preferences"),
+    ("PATCH", "/api/v1/notification-preferences"),
 }
 
 

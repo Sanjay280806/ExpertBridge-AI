@@ -1,6 +1,7 @@
 "use client";
 
-import { Archive, ArchiveRestore, MessagesSquare, Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, LifeBuoy, MessagesSquare, Pencil } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -8,8 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EscalateDialog } from "@/features/tickets/escalate-dialog";
+import { TicketStatus } from "@/features/tickets/ticket-list";
 import { errorMessage } from "@/lib/api";
-import type { Conversation } from "@/types/api";
+import type { ConversationDetail, LinkedTicket } from "@/types/api";
 
 import { useUpdateConversation } from "./queries";
 
@@ -19,7 +21,7 @@ export function ConversationHeader({
   conversation,
 }: {
   id: string;
-  conversation?: Conversation;
+  conversation?: ConversationDetail;
 }) {
   const update = useUpdateConversation(id);
   const [renaming, setRenaming] = useState(false);
@@ -93,7 +95,36 @@ export function ConversationHeader({
           )}
         </div>
       )}
+      <LinkedTickets tickets={conversation?.tickets ?? []} />
     </div>
+  );
+}
+
+/**
+ * The tickets made from this conversation, with their status and mentor now. The notices in the
+ * chat only follow changes of status, so this is where a hand-over to another mentor shows.
+ */
+function LinkedTickets({ tickets }: { tickets: LinkedTicket[] }) {
+  if (tickets.length === 0) return null;
+  return (
+    <ul aria-label="Tickets from this conversation" className="flex w-full flex-col gap-1.5">
+      {tickets.map((ticket) => (
+        <li key={ticket.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <LifeBuoy aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          {/* Titles are free text, so a long word must wrap rather than widen the page. */}
+          <Link
+            href={`/tickets/${ticket.id}`}
+            className="min-w-0 font-medium wrap-break-word text-primary underline-offset-3 hover:underline"
+          >
+            <span className="font-mono">{ticket.ticket_number}</span> {ticket.title}
+          </Link>
+          <TicketStatus status={ticket.status} />
+          {ticket.assigned_to && (
+            <span className="text-muted-foreground">with {ticket.assigned_to.name}</span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -35,7 +35,18 @@ import { AnswerFeedback } from "./answer-feedback";
 import { Composer } from "./composer";
 import { ConversationHeader } from "./conversation-header";
 import { ConversationList } from "./conversation-list";
-import { useAnswerPreview, useAsk, useConversation, useLatestAsk, useMessages } from "./queries";
+import { HumanReviewCard } from "./human-review";
+import { isFromTicket } from "./message-kinds";
+import {
+  ticketNewsInterval,
+  useAnswerPreview,
+  useAsk,
+  useConversation,
+  useFollowTickets,
+  useLatestAsk,
+  useMessages,
+} from "./queries";
+import { MentorAnswer, TicketNotice } from "./ticket-messages";
 
 export function AssistantView({ conversationId }: { conversationId?: string }) {
   return (
@@ -123,19 +134,24 @@ function NewConversation() {
 
 function ExistingConversation({ id }: { id: string }) {
   const conversation = useConversation(id);
-  const messages = useMessages(id);
   const latest = useLatestAsk(id);
+  const isAsking = latest?.status === "pending";
+  const messages = useMessages(id, {
+    // Not while an answer is being written: the stream brings its own news.
+    newsEvery: !isAsking && ticketNewsInterval(conversation.data),
+  });
+  useFollowTickets(id, conversation.data, isAsking);
   const preview = useAnswerPreview(id);
   const { send } = useAsk(id);
   // Questions about which the user has started to write to a senior employee.
   const [writingAbout, setWritingAbout] = useState<Message[]>([]);
   const end = useRef<HTMLDivElement>(null);
   const newest = useRef<HTMLDivElement>(null);
-  const shownId = useRef<string | null>(null);
+  /** The newest question or answer on the page, and whether it still waited for an answer. */
+  const shown = useRef<{ id?: string; isQuestion: boolean } | null>(null);
+  const asked = useRef(false);
 
   const items = messages.data ?? [];
-  const last = items.at(-1);
-  const isAsking = latest?.status === "pending";
   const sentText = latest?.question?.content;
   const isSent = (item: Message) => item.sender_type === "user" && item.content === sentText;
   // The question is saved before the AI starts, so a refresh can already include it, also when
@@ -143,7 +159,9 @@ function ExistingConversation({ id }: { id: string }) {
   const before = items.findIndex(({ id }) => id === latest?.question?.lastMessageId);
   const questionIsSaved = items.slice(before + 1).some(isSent);
 
-  const unanswered = !isAsking && last?.sender_type === "user" ? last : null;
+  // Notices and resolutions from a ticket are not replies to a question, so they are skipped.
+  const lastOfChat = items.findLast((item) => !isFromTicket(item));
+  const unanswered = !isAsking && lastOfChat?.sender_type === "user" ? lastOfChat : null;
   const archived = conversation.data?.status === "archived";
   // Only the latest question can be edited or asked again, and only when nothing is on its way.
   const latestQuestion = items.findLast((item) => item.sender_type === "user" && !item.superseded);
@@ -155,20 +173,28 @@ function ExistingConversation({ id }: { id: string }) {
       : writingAbout;
 
   useEffect(() => {
-    if (isAsking) end.current?.scrollIntoView({ block: "end" });
+    if (!isAsking) return;
+    asked.current = true;
+    end.current?.scrollIntoView({ block: "end" });
   }, [isAsking]);
 
   const isLoaded = messages.data !== undefined;
-  const lastId = last?.id ?? "";
-  const lastIsAnswer = last !== undefined && last.sender_type !== "user";
+  const lastId = lastOfChat?.id;
+  const lastIsQuestion = lastOfChat?.sender_type === "user";
   useEffect(() => {
     if (!isLoaded) return;
+    const before = shown.current;
+    if (before && before.id === lastId) return;
+    shown.current = { id: lastId, isQuestion: lastIsQuestion };
+    // Only what the user waits for moves the page. News from a ticket, or from another tab, must
+    // not take the reader away from where they are.
+    const isExpected = !before || before.isQuestion || asked.current;
+    if (!isExpected) return;
+    if (!lastIsQuestion) asked.current = false;
     // A new answer is shown from its beginning, everything else from the end.
-    const isNewAnswer = shownId.current !== null && lastIsAnswer;
-    shownId.current = lastId;
-    if (isNewAnswer) newest.current?.scrollIntoView({ block: "start" });
+    if (before && !lastIsQuestion) newest.current?.scrollIntoView({ block: "start" });
     else end.current?.scrollIntoView({ block: "end" });
-  }, [isLoaded, lastId, lastIsAnswer]);
+  }, [isLoaded, lastId, lastIsQuestion]);
 
   const error = conversation.error ?? messages.error;
   if (isNotFound(error)) {
@@ -200,7 +226,7 @@ function ExistingConversation({ id }: { id: string }) {
         {items.map((message) => (
           <div
             key={message.id}
-            ref={message === last ? newest : undefined}
+            ref={message === lastOfChat ? newest : undefined}
             className="flex scroll-mt-20 flex-col"
           >
             {message.sender_type === "user" ? (
@@ -269,6 +295,9 @@ function MessageItem({
   if (message.sender_type === "user") {
     return <QuestionText text={message.content} time={message.created_at} />;
   }
+  // From a ticket: shown apart from the AI, and without the AI's controls (slice 3.6).
+  if (message.kind === "ticket_update") return <TicketNotice message={message} />;
+  if (isFromTicket(message)) return <MentorAnswer message={message} />;
   const escalate = (primary: boolean) => (
     <EscalateDialog
       label="Ask a senior employee"
@@ -294,22 +323,37 @@ function MessageItem({
           escalation_reasons: [disliked, ...(message.escalation_reasons ?? [])],
         }
       : message;
+    const review = message.human_review;
     return (
-      // A junior can always ask a mentor. When one is recommended, the button sits beside the
-      // reasons instead of in the footer.
-      <AIAnswer
-        answer={shown}
-        question={question?.content}
-        escalate={recommended ? escalate(true) : undefined}
-        actions={recommended ? undefined : escalate(message.evidence_status !== "supported")}
-        feedback={
-          <AnswerFeedback
-            conversationId={conversationId}
-            message={message}
-            onEscalate={() => setEscalating(true)}
+      <>
+        {/* A junior can always ask a mentor. When one is recommended, the button sits beside the
+            reasons instead of in the footer. */}
+        <AIAnswer
+          answer={shown}
+          question={question?.content}
+          reviewLabel={message.review_label}
+          escalate={recommended ? escalate(true) : undefined}
+          actions={recommended ? undefined : escalate(message.evidence_status !== "supported")}
+          feedback={
+            <AnswerFeedback
+              conversationId={conversationId}
+              message={message}
+              onEscalate={() => setEscalating(true)}
+            />
+          }
+        />
+        {/* A mentor's review from one of the employee's tickets, under the unchanged original. */}
+        {review && (
+          <HumanReviewCard
+            className="mt-2 ml-4 sm:ml-8"
+            review={{
+              ...review,
+              reviewer: review.reviewer_name,
+              ticket: { id: review.ticket_id, number: review.ticket_number },
+            }}
           />
-        }
-      />
+        )}
+      </>
     );
   }
   return (

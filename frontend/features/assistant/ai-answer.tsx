@@ -27,7 +27,9 @@ import { formatDateTime } from "@/lib/format";
 import { markTerms, termsOf } from "@/lib/terms";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import type { EvidenceStatus, SharedAnswer, Source } from "@/types/api";
+import type { EvidenceStatus, ReviewLabel, SharedAnswer, Source } from "@/types/api";
+
+import { ReviewLabelBadge } from "./human-review";
 
 type Answer = SharedAnswer;
 
@@ -64,8 +66,11 @@ export function AIAnswer({
   escalate,
   feedback,
   question,
+  reviewLabel,
 }: {
   answer: Answer;
+  /** Calculated by the backend from mentors' reviews (slice 3.7). Never changes the answer. */
+  reviewLabel?: ReviewLabel | null;
   /** The question, so that its terms can be marked in the sources. */
   question?: string | null;
   actions?: ReactNode;
@@ -85,6 +90,9 @@ export function AIAnswer({
   const general = status === "general_knowledge_only";
   const label = status === "insufficient" ? "AI assistant" : "AI answer";
   const steps = answer.suggested_next_steps ?? [];
+  // "Not enough evidence" is a standard text, so it is not called AI-generated until reviewed.
+  const shownLabel =
+    reviewLabel === "ai_generated" && status === "insufficient" ? null : reviewLabel;
 
   return (
     <article aria-label={label} className="rounded-xl border border-ai/20 bg-ai-soft">
@@ -92,6 +100,7 @@ export function AIAnswer({
         <span className="flex items-center gap-1.5 font-semibold text-ai">
           <Bot aria-hidden className="size-4" /> {label}
         </span>
+        {shownLabel && <ReviewLabelBadge label={shownLabel} />}
         {answer.simulated && <Badge variant="outline">Simulated</Badge>}
         <Badge variant="outline" className={evidence.className}>
           {evidence.label}

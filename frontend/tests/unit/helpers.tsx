@@ -54,6 +54,12 @@ export const answer: Message = {
   question_id: "question-1",
   replaces: null,
   superseded: false,
+  ticket_id: null,
+  ticket_number: null,
+  ticket_status: null,
+  sender_name: null,
+  review_label: "ai_generated",
+  human_review: null,
   sources: [
     {
       citation_number: 1,
@@ -72,6 +78,7 @@ export const question: Message = {
   evidence_status: null,
   question_id: null,
   sources: [],
+  review_label: null,
 };
 
 export const ticket: Ticket = {
@@ -100,6 +107,7 @@ export const ticket: Ticket = {
         content: question.content,
         created_at: question.created_at,
         answer: null,
+        review_label: null,
       },
       {
         id: answer.id,
@@ -107,6 +115,7 @@ export const ticket: Ticket = {
         content: answer.content,
         created_at: answer.created_at,
         answer,
+        review_label: "ai_generated",
       },
     ],
   },
@@ -114,8 +123,10 @@ export const ticket: Ticket = {
   resolved_at: null,
   closed_at: null,
   routing_reason: null,
+  conversation_id: null,
   first_response_at: null,
   allowed_actions: ["reply"],
+  answer_reviews: [],
 };
 
 /** An error as the API sends it. */
@@ -137,6 +148,9 @@ export class Sse {
 export const sse = (...events: [string, unknown][]) => new Sse(events);
 type Call = { method: string; path: string; body: unknown; headers: Headers };
 
+/** The bell in the app shell asks this on every page, so a test only names it when it matters. */
+const ALWAYS: Record<string, unknown> = { "GET /notifications/unread-count": { unread: 0 } };
+
 /** Answers API calls from a list such as { "GET /tickets/1": ticket }. Returns the calls made. */
 export function mockApi(
   routes: Record<string, unknown | ((call: Call) => Reply | Promise<Reply>)>,
@@ -150,7 +164,8 @@ export function mockApi(
       headers: new Headers(init.headers),
     };
     calls.push(call);
-    const route = routes[`${call.method} ${call.path.split("?")[0]}`];
+    const name = `${call.method} ${call.path.split("?")[0]}`;
+    const route = routes[name] ?? ALWAYS[name];
     if (route === undefined) throw new Error(`No test answer for ${call.method} ${call.path}`);
     const { status = 200, body } =
       typeof route === "function"

@@ -7,7 +7,17 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import admin, answers, auth, conversations, knowledge, mentors, system, tickets
+from app.api.v1 import (
+    admin,
+    answers,
+    auth,
+    conversations,
+    knowledge,
+    mentors,
+    notifications,
+    system,
+    tickets,
+)
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
@@ -42,7 +52,17 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
 
     api = APIRouter(prefix="/api/v1")
-    for module in (system, auth, knowledge, conversations, answers, tickets, mentors, admin):
+    for module in (
+        system,
+        auth,
+        knowledge,
+        conversations,
+        answers,
+        tickets,
+        mentors,
+        notifications,
+        admin,
+    ):
         api.include_router(module.router)
     app.include_router(api)
 

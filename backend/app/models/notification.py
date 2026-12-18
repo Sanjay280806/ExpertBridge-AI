@@ -1,0 +1,56 @@
+"""In-app notifications and which types each person wants (slice 3.8, spec section 11.6)."""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, created, one_of, short_text, uuid_pk
+
+# Each type can be switched off, so a type is also the key of a preference.
+NOTIFICATION_TYPES = (
+    "ticket_assigned",
+    "ticket_urgent",
+    "ticket_reply",
+    "ticket_information_requested",
+    "ticket_status_changed",
+    "ticket_resolved",
+    "ticket_reopened",
+)
+
+
+class Notification(Base):
+    """Something that happened, for one person. Never holds the text of a reply, note, reason or
+    resolution: the page it opens checks access again before it shows any of that."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        one_of("type", NOTIFICATION_TYPES),
+        Index(None, "recipient_user_id", "read_at"),
+        Index(None, "recipient_user_id", "created_at"),
+    )
+
+    id: Mapped[uuid_pk]
+    recipient_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(40))
+    title: Mapped[short_text]
+    body: Mapped[str] = mapped_column(Text)
+    # What opens on a click. No foreign key, because later types open other things than tickets.
+    target_type: Mapped[str] = mapped_column(String(30))
+    target_id: Mapped[uuid.UUID]
+    read_at: Mapped[datetime | None]
+    created_at: Mapped[created]
+
+
+class NotificationPreference(Base):
+    """Only choices that a person made. Without a row, the type is on."""
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (one_of("preference_key", NOTIFICATION_TYPES),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    preference_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    enabled: Mapped[bool]

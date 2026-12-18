@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useMutationState,
@@ -10,10 +11,15 @@ import { useRouter } from "next/navigation";
 import { useRef } from "react";
 
 import { api, ApiError, nextOffset, oldestFirst, streamEvents } from "@/lib/api";
+import { newsInterval } from "@/features/tickets/queries";
+import { pollEvery, useOnChange } from "@/lib/polling";
 import { useMounted } from "@/lib/use-mounted";
+
+import { isFromTicket } from "./message-kinds";
 import type {
   AskResult,
   Conversation,
+  ConversationDetail,
   Feedback,
   Message,
   OwnReport,
@@ -43,6 +49,11 @@ export function useAnswerPreview(conversationId: string): string {
 }
 const ANSWER_LIMIT_MS = 5 * 60_000;
 
+/** Is an answer on its way in this browser tab? */
+export function isAnswering(queryClient: QueryClient): boolean {
+  return queryClient.isMutating({ mutationKey: ASK }) > 0;
+}
+
 export type ConversationFilter = { status: Conversation["status"]; search: string };
 
 export function useConversations({ status, search }: ConversationFilter = DEFAULT_FILTER) {
@@ -65,7 +76,7 @@ export function useUpdateConversation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (changes: { title?: string; status?: Conversation["status"] }) =>
-      api<Conversation>(`/conversations/${id}`, { method: "PATCH", body: changes }),
+      api<ConversationDetail>(`/conversations/${id}`, { method: "PATCH", body: changes }),
     onSuccess: (conversation) => {
       queryClient.setQueryData(["conversations", id], conversation);
       return queryClient.invalidateQueries({ queryKey: [...CONVERSATIONS, "list"] });
@@ -110,17 +121,41 @@ export function useReportAnswer(conversationId: string, messageId: string) {
   });
 }
 
+/** One conversation, with the current status of the tickets made from it. */
 export function useConversation(id: string) {
   return useQuery({
     queryKey: ["conversations", id],
-    queryFn: () => api<Conversation>(`/conversations/${id}`),
+    queryFn: () => api<ConversationDetail>(`/conversations/${id}`),
+    refetchInterval: pollEvery<ConversationDetail>(ticketNewsInterval),
   });
 }
 
+/** A mentor's work on a ticket from this conversation shows in the chat, so the chat asks too. */
+export function ticketNewsInterval(conversation: ConversationDetail | undefined): number | false {
+  const intervals = (conversation?.tickets ?? [])
+    .map(({ status }) => newsInterval(status, 30_000))
+    .filter((interval) => interval !== false);
+  return intervals.length > 0 ? Math.min(...intervals) : false;
+}
+
+function isWaitingForAnswer(data: InfiniteData<Page<Message>> | undefined): boolean {
+  const last = data?.pages[0]?.items.findLast((item) => !isFromTicket(item));
+  return last?.sender_type === "user" && Date.now() - Date.parse(last.created_at) < ANSWER_LIMIT_MS;
+}
+
+type MessagesOptions = {
+  /** For a form that lists the messages already on the page: they are not loaded again. */
+  reuse?: boolean;
+  /** How often to look for news from the tickets of this conversation, in milliseconds. */
+  newsEvery?: number | false;
+};
+
 /** The newest messages first load; older ones are added on request. Returned oldest first. */
-export function useMessages(conversationId: string, { reuse = false } = {}) {
+export function useMessages(
+  conversationId: string,
+  { reuse = false, newsEvery = false }: MessagesOptions = {},
+) {
   return useInfiniteQuery({
-    // A form that lists the messages already on the page does not load them again.
     ...(reuse && { refetchOnMount: false }),
     queryKey: messagesKey(conversationId),
     queryFn: ({ pageParam }) =>
@@ -129,12 +164,26 @@ export function useMessages(conversationId: string, { reuse = false } = {}) {
     getNextPageParam: nextOffset,
     select: oldestFirst,
     // After a page reload the answer may still be on its way, so look for it for a while.
-    refetchInterval: ({ state }) => {
-      const last = state.data?.pages[0]?.items.at(-1);
-      const waiting =
-        last?.sender_type === "user" && Date.now() - Date.parse(last.created_at) < ANSWER_LIMIT_MS;
-      return waiting ? 4_000 : false;
-    },
+    refetchInterval: pollEvery<InfiniteData<Page<Message>>>((data) => {
+      return isWaitingForAnswer(data) ? 4_000 : newsEvery;
+    }),
+  });
+}
+
+/** Reads the chat again when one of its tickets has another status. */
+export function useFollowTickets(
+  conversationId: string,
+  conversation: ConversationDetail | undefined,
+  isAsking: boolean,
+) {
+  const queryClient = useQueryClient();
+  const statuses =
+    conversation && (conversation.tickets ?? []).map(({ id, status }) => `${id} ${status}`).join();
+  useOnChange(statuses, () => {
+    // While an answer is being written the chat is left alone. It is read again when that ends.
+    if (!isAsking) {
+      void queryClient.invalidateQueries({ queryKey: messagesKey(conversationId) });
+    }
   });
 }
 
@@ -211,7 +260,8 @@ export function useAsk(conversationId?: string) {
         const messages = queryClient.getQueryData<InfiniteData<Page<Message>>>(
           messagesKey(conversationId),
         );
-        const items = messages?.pages[0]?.items ?? [];
+        // Notices from a ticket are not part of the questions and answers.
+        const items = (messages?.pages[0]?.items ?? []).filter((item) => !isFromTicket(item));
         const last = items.at(-1);
         // "Ask the AI again" repeats a question that is already saved.
         const isRepeat = !replaces && last?.sender_type === "user" && last.content === content;

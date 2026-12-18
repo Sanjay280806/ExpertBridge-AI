@@ -13,23 +13,25 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import Db, Paging, require
 from app.core.db import session_scope
 from app.core.permissions import Permission
-from app.schemas import AskIn, AskOut, ConversationOut, ConversationUpdate, MessageOut, PageOf
+from app.schemas import (
+    AskIn,
+    AskOut,
+    ConversationDetail,
+    ConversationOut,
+    ConversationUpdate,
+    LinkedTicket,
+    MessageOut,
+    PageOf,
+)
 from app.services import conversations, feedback
 from app.services.auth import CurrentUser
+from app.services.tickets import reviews
 
 logger = logging.getLogger("app.conversations")
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 # While the model reasons, a comment line keeps proxies from closing the quiet connection.
 _KEEP_ALIVE_SECONDS = 15
 User = Annotated[CurrentUser, Depends(require(Permission.USE_ASSISTANT))]
-
-
-def _out(db, items) -> list[ConversationOut]:
-    escalated = conversations.escalated_ids(db, items)
-    return [
-        ConversationOut.model_validate(item).model_copy(update={"escalated": item.id in escalated})
-        for item in items
-    ]
 
 
 @router.get("")
@@ -43,7 +45,7 @@ def list_conversations(
     items, total = conversations.list_owned(
         db, current, page.limit, page.offset, status=status, search=(search or "").strip() or None
     )
-    return PageOf(items=_out(db, items), total=total)
+    return PageOf(items=conversations.summaries(db, items), total=total)
 
 
 @router.post("", status_code=201)
@@ -51,19 +53,28 @@ def create_conversation(db: Db, current: User) -> ConversationOut:
     return ConversationOut.model_validate(conversations.create(db, current))
 
 
+def _detail(db, current: CurrentUser, conversation) -> ConversationDetail:
+    """With the owner's tickets from it, so the chat can show their current status."""
+    linked = conversations.linked_tickets(db, current, conversation)
+    return ConversationDetail(
+        **conversations.summaries(db, [conversation])[0].model_dump(),
+        tickets=[LinkedTicket.model_validate(ticket) for ticket in linked],
+    )
+
+
 @router.get("/{conversation_id}")
-def get_conversation(conversation_id: uuid.UUID, db: Db, current: User) -> ConversationOut:
-    return _out(db, [conversations.get_owned(db, current, conversation_id)])[0]
+def get_conversation(conversation_id: uuid.UUID, db: Db, current: User) -> ConversationDetail:
+    return _detail(db, current, conversations.get_owned(db, current, conversation_id))
 
 
 @router.patch("/{conversation_id}")
 def update_conversation(
     conversation_id: uuid.UUID, body: ConversationUpdate, db: Db, current: User
-) -> ConversationOut:
+) -> ConversationDetail:
     """Rename, archive or restore. Only the owner can, like every other conversation action."""
     conversation = conversations.get_owned(db, current, conversation_id)
     conversations.update(db, conversation, title=body.title, status=body.status)
-    return _out(db, [conversation])[0]
+    return _detail(db, current, conversation)
 
 
 @router.get("/{conversation_id}/messages")
@@ -72,11 +83,15 @@ def list_messages(
 ) -> PageOf[MessageOut]:
     conversation = conversations.get_owned(db, current, conversation_id)
     items, total = conversations.list_messages(db, conversation, page.limit, page.offset)
-    ratings, reports = feedback.mine(
-        db, current, [item.id for item in items if item.sender_type == "assistant"]
-    )
+    answers = [item.id for item in items if item.sender_type == "assistant"]
+    ratings, reports = feedback.mine(db, current, answers)
+    # Mentors' reviews from the owner's own tickets, for the whole page at once (slice 3.7).
+    reviewed = reviews.latest_for_owner(db, current.id, answers)
     return PageOf(
-        items=[MessageOut.of(item, ratings.get(item.id), reports.get(item.id)) for item in items],
+        items=[
+            MessageOut.of(item, ratings.get(item.id), reports.get(item.id), reviewed.get(item.id))
+            for item in items
+        ],
         total=total,
     )
 

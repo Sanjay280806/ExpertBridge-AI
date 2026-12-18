@@ -157,7 +157,8 @@ export function TicketList({ view, empty, filters = {}, noMatch }: ListProps) {
   const tickets = useTickets(view, key === shownKey ? offset : 0, filters);
 
   if (tickets.isPending) return <LoadingRows />;
-  if (tickets.isError) {
+  // When only a refresh fails, the last list stays.
+  if (!tickets.data) {
     return <ErrorState error={tickets.error} onRetry={() => tickets.refetch()} />;
   }
   const { items, total } = tickets.data;

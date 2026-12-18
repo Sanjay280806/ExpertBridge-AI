@@ -107,7 +107,7 @@ export function MentorQueueView() {
             noMatch={hasFilters(waitingFilters) ? noMatch : undefined}
             empty={
               <EmptyState icon={Inbox} title="Nobody is waiting">
-                New tickets appear here. Refresh the page to see the latest.
+                New tickets appear here by themselves.
               </EmptyState>
             }
           />

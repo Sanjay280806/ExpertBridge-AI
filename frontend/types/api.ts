@@ -73,6 +73,18 @@ export type Conversation = {
   escalated: boolean;
 };
 
+/** A ticket made from a conversation, with its current status and mentor. */
+export type LinkedTicket = {
+  id: string;
+  ticket_number: string;
+  title: string;
+  status: TicketStatus;
+  assigned_to: Person | null;
+};
+
+/** One conversation, with the owner's own tickets from it, oldest first. */
+export type ConversationDetail = Conversation & { tickets: LinkedTicket[] };
+
 export type Source = {
   citation_number: number;
   /** Opens the document, if the reader may still use it. */
@@ -92,7 +104,11 @@ export type Message = {
   /** False for older replies where the search found nothing, so the model was not asked. */
   model_asked: boolean;
   simulated: boolean;
-  kind: "ai_unavailable" | "ai_not_configured" | null;
+  /**
+   * For system and mentor messages. "ticket_update" is a notice about the status of a ticket from
+   * this conversation; "ticket_resolution" is the mentor's resolution, written by a person.
+   */
+  kind: "ai_unavailable" | "ai_not_configured" | "ticket_update" | "ticket_resolution" | null;
   question_id: string | null;
   sources: Source[];
   /** For a question: the earlier version that it edits or asks again. */
@@ -102,7 +118,54 @@ export type Message = {
   /** For an AI answer: the asker's own rating and report. Only the asker sees them. */
   feedback?: Feedback | null;
   report?: OwnReport | null;
+  /** For notices and resolutions from a ticket: which ticket. */
+  ticket_id: string | null;
+  ticket_number: string | null;
+  /** For a notice: the status it reports, which may since have changed. */
+  ticket_status: TicketStatus | null;
+  /** For a mentor's resolution: the mentor's name. */
+  sender_name: string | null;
+  /** For an AI answer: calculated from mentors' reviews. Null for every other message. */
+  review_label: ReviewLabel | null;
+  /** For an AI answer: the latest review on one of the asker's own tickets. */
+  human_review: HumanReview | null;
 } & AnswerFacts;
+
+/** A mentor's verdict on an AI answer (decision D1). "insufficient": not enough evidence. */
+export type ReviewVerdict =
+  "correct" | "partially_correct" | "incorrect" | "insufficient" | "not_applicable";
+
+/**
+ * Calculated from the review records, never stored. "Knowledge-base approved" arrives in slice
+ * 4.1.
+ */
+export type ReviewLabel = "ai_generated" | "human_reviewed" | "human_corrected";
+
+/** One mentor's review of a shared AI answer. The answer itself is never changed. */
+export type AnswerReview = {
+  id: string;
+  /** Null if the answer was deleted later. */
+  message_id: string | null;
+  ticket_id: string;
+  verdict: ReviewVerdict;
+  corrected_answer: string | null;
+  /** What was missing or wrong. Optional only for a correct answer. */
+  explanation: string | null;
+  suitable_for_reuse: boolean;
+  reviewer: Person;
+  created_at: string;
+  label: ReviewLabel;
+};
+
+/** The latest review of an AI answer, as the asker sees it under the answer in the chat. */
+export type HumanReview = Pick<
+  AnswerReview,
+  "verdict" | "corrected_answer" | "explanation" | "created_at" | "label"
+> & {
+  reviewer_name: string;
+  ticket_id: string;
+  ticket_number: string;
+};
 
 export type Rating = "helpful" | "not_helpful";
 export type Feedback = { rating: Rating; reason: string | null };
@@ -173,7 +236,11 @@ export type TicketAction =
   | "close"
   | "reopen"
   | "cancel"
-  | "reject";
+  | "reject"
+  /** Add an internal note that only mentors see. */
+  | "note"
+  /** Review a shared AI answer. Only the assigned mentor, once they work on the ticket. */
+  | "review_answer";
 
 export type TicketSummary = {
   id: string;
@@ -218,6 +285,8 @@ export type SharedMessage = {
   content: string;
   created_at: string | null;
   answer: SharedAnswer | null;
+  /** For an AI answer: calculated from the reviews on this ticket. Null for questions. */
+  review_label: ReviewLabel | null;
 };
 
 /** Exactly the messages the employee chose to share (D14). */
@@ -251,13 +320,17 @@ export type Ticket = TicketSummary & {
   closed_at: string | null;
   /** Why the ticket is with its mentor, or waits in the queue. */
   routing_reason: string | null;
+  /** The conversation the ticket came from. Only for the employee who asked; null for mentors. */
+  conversation_id: string | null;
   allowed_actions: TicketAction[];
+  /** Mentors' reviews of the shared AI answers, newest first. */
+  answer_reviews: AnswerReview[];
 };
 
 /** One line of the activity timeline. `actor` is null for changes made by the system. */
 export type TicketEvent = {
   id: string;
-  kind: "created" | "status_changed" | "assigned" | "attachment_added";
+  kind: "created" | "status_changed" | "assigned" | "attachment_added" | "answer_reviewed";
   actor: Person | null;
   from_status: TicketStatus | null;
   to_status: TicketStatus | null;
@@ -266,6 +339,8 @@ export type TicketEvent = {
   mentor: Person | null;
   /** For "attachment_added": the name of the file. */
   file_name?: string | null;
+  /** For "answer_reviewed": the mentor's verdict. The review itself is on the ticket. */
+  verdict?: ReviewVerdict | null;
   created_at: string;
 };
 
@@ -280,11 +355,83 @@ export type TicketAttachment = {
   created_at: string;
 };
 
-export type TicketMessage = { id: string; body: string; created_at: string; sender: Person };
+/** A reply, or for mentors an internal note, which the employee never receives. */
+export type TicketMessage = {
+  id: string;
+  body: string;
+  visibility: "public" | "internal";
+  created_at: string;
+  sender: Person;
+};
+
+/** Each type can be switched off by the user, so it is also the key of a preference. */
+export type NotificationType =
+  | "ticket_assigned"
+  | "ticket_urgent"
+  | "ticket_reply"
+  | "ticket_information_requested"
+  | "ticket_status_changed"
+  | "ticket_resolved"
+  | "ticket_reopened";
+
+/** Never holds the text of a reply or note: only the ticket's number, its title and who acted. */
+export type AppNotification = {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  /** What opens on a click. The ticket page checks access again. */
+  target_type: "ticket";
+  target_id: string;
+  /** Null while unread. */
+  read_at: string | null;
+  created_at: string;
+};
+
+/** `total` counts the chosen filter, `unread` always counts every unread notification. */
+export type NotificationPage = Page<AppNotification> & { unread: number };
+
+export type NotificationPreference = {
+  key: NotificationType;
+  label: string;
+  description: string;
+  enabled: boolean;
+};
+
+/** Something a mentor did on one of the user's own tickets. Never an internal note. */
+export type MentorFeedback = {
+  kind: "reply" | "resolution" | "review";
+  ticket_id: string;
+  ticket_number: string;
+  ticket_title: string;
+  mentor: Person;
+  /** The beginning of the text, without Markdown marks. */
+  excerpt: string;
+  /** Only for "review". */
+  verdict: ReviewVerdict | null;
+  label: ReviewLabel | null;
+  created_at: string;
+};
 
 export type Dashboard = {
-  employee: { recent_conversations: Conversation[]; open_tickets: Page<TicketSummary> };
-  mentor: { unassigned: Page<TicketSummary>; assigned: Page<TicketSummary> } | null;
+  employee: {
+    recent_conversations: Conversation[];
+    open_tickets: Page<TicketSummary>;
+    /** Newest first. */
+    recent_mentor_feedback: MentorFeedback[];
+    /** `latest` holds the newest ones, read or not. */
+    notifications: { unread: number; latest: AppNotification[] };
+  };
+  mentor: {
+    unassigned: Page<TicketSummary>;
+    assigned: Page<TicketSummary>;
+    /** Routed or assigned to this mentor, who has not accepted or declined yet. */
+    awaiting_acceptance: Page<TicketSummary>;
+    waiting_for_employee: number;
+    queue_counts: TicketCounts;
+    /** With the workload and response time. */
+    own_counts: TicketCounts;
+  } | null;
   knowledge: { in_use: number; awaiting_approval: Page<KnowledgeSource>; failed: number } | null;
 };
 

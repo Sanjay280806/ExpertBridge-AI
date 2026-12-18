@@ -12,10 +12,12 @@ import {
   CircleX,
   Hand,
   History,
+  Lock,
   type LucideIcon,
   MessagesSquare,
   Pencil,
   Play,
+  Reply as ReplyIcon,
   RotateCcw,
   SearchX,
   Send,
@@ -23,7 +25,15 @@ import {
   UserRound,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
@@ -43,25 +53,34 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { AIAnswer } from "@/features/assistant/ai-answer";
+import { HumanReviewCard, VERDICTS } from "@/features/assistant/human-review";
 import { useCurrentUser } from "@/features/auth/session";
 import { errorMessage, isNotFound } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type {
+  AnswerReview,
   Mentor,
+  ReviewLabel,
+  SharedAnswer,
   SharedContext,
   Ticket,
+  TicketAction,
   TicketAttachment,
   TicketEvent,
   TicketMessage,
 } from "@/types/api";
 
+import { ReviewPanel } from "./answer-review";
 import { AttachmentList, FilePicker, refusedText, TicketFiles } from "./attachments";
 import {
   type StatusChangeName,
+  useAddNote,
   useAssignTicket,
   useChangeTicketStatus,
   useClaimTicket,
+  useFollowStatus,
+  useHasOpenedTicket,
   useMentors,
   useReplyToTicket,
   useResolveTicket,
@@ -74,34 +93,123 @@ import {
 import { EscalateDialog } from "./escalate-dialog";
 import { STATUS, TicketPriorityLabel, TicketStatus } from "./ticket-list";
 
+type UnsentText = { label: string; text: string };
+const KeepUnsent = createContext<(label: string, text: string) => void>(() => {});
+
+/**
+ * The page looks for news by itself, so a ticket can disappear while someone is typing, for
+ * example when another mentor claims it. What was typed then stays on the page.
+ */
+function useKeepUnsent(label: string, text: string) {
+  const keep = useContext(KeepUnsent);
+  const latest = useRef(text);
+  useEffect(() => {
+    latest.current = text;
+  }, [text]);
+  useEffect(() => () => keep(label, latest.current), [keep, label]);
+}
+
+/**
+ * Puts the cursor in a field that opens after the user's own change, such as claiming: the button
+ * they used is gone then. A field that opens because of someone else leaves the cursor alone.
+ */
+function useFocusWhenOpened(ticketId: string, fieldId: string, isOpen: boolean, isShown: boolean) {
+  const hasOpened = useHasOpenedTicket(ticketId);
+  const closedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isOpen) {
+      closedAt.current ??= Date.now();
+      return;
+    }
+    if (closedAt.current !== null && isShown && hasOpened(closedAt.current)) {
+      document.getElementById(fieldId)?.focus({ preventScroll: true });
+    }
+    closedAt.current = null;
+  }, [fieldId, hasOpened, isOpen, isShown]);
+}
+
 export function TicketView({ id }: { id: string }) {
   const ticket = useTicket(id);
+  const { permissions } = useCurrentUser();
+  const [unsent, setUnsent] = useState<UnsentText[]>([]);
+  const keepUnsent = useCallback((label: string, text: string) => {
+    if (!text.trim()) return;
+    setUnsent((list) => [...list.filter((item) => item.label !== label), { label, text }]);
+  }, []);
 
   if (isNotFound(ticket.error)) {
+    const isMentor = permissions.includes("tickets.work");
     return (
-      <div className="mx-auto max-w-lg pt-12">
+      <div className="mx-auto max-w-lg space-y-6 pt-12">
         <h1 className="sr-only">Ticket not found</h1>
         <EmptyState
           icon={SearchX}
           title="This ticket was not found"
           action={
-            <Button asChild variant="outline">
-              <Link href="/tickets">Go to my tickets</Link>
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button asChild variant="outline">
+                <Link href="/tickets">Go to my tickets</Link>
+              </Button>
+              {isMentor && (
+                <Button asChild variant="outline">
+                  <Link href="/queue">Go to the mentor queue</Link>
+                </Button>
+              )}
+            </div>
           }
         >
-          It does not exist, you are not part of it, or another mentor has claimed it.
+          It is not available to you. It does not exist, you are not part of it, or another mentor
+          has it now.
         </EmptyState>
+        {unsent.map(({ label, text }) => (
+          <UnsentField key={label} label={`${label} was not sent`} text={text}>
+            Copy your text if you still need it.
+          </UnsentField>
+        ))}
       </div>
     );
   }
   if (ticket.isPending) return <LoadingRows rows={4} />;
   if (!ticket.data) return <ErrorState error={ticket.error} onRetry={() => ticket.refetch()} />;
-  return <TicketDetails ticket={ticket.data} />;
+  return (
+    <KeepUnsent value={keepUnsent}>
+      <TicketDetails ticket={ticket.data} />
+    </KeepUnsent>
+  );
+}
+
+/** Text that can no longer be sent, so that it can still be copied. */
+function UnsentField({
+  label,
+  text,
+  children,
+}: {
+  label: string;
+  text: string;
+  children: ReactNode;
+}) {
+  const id = `unsent-${label.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`;
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Textarea
+        id={id}
+        rows={4}
+        className="max-h-60"
+        readOnly
+        value={text}
+        aria-describedby={`${id}-help`}
+      />
+      <FieldDescription id={`${id}-help`} role="alert">
+        {children}
+      </FieldDescription>
+    </Field>
+  );
 }
 
 function TicketDetails({ ticket }: { ticket: Ticket }) {
   const user = useCurrentUser();
+  useFollowStatus(ticket);
   const actions = ticket.allowed_actions;
   const isOwnWaitingTicket =
     ticket.status === "open" &&
@@ -114,6 +222,15 @@ function TicketDetails({ ticket }: { ticket: Ticket }) {
         <h1 className="mt-0.5 text-2xl font-semibold tracking-tight wrap-break-word">
           {ticket.title}
         </h1>
+        {/* Only the employee who asked gets the ID: the conversation is private (D14). */}
+        {ticket.conversation_id && (
+          <Link
+            href={`/assistant/${ticket.conversation_id}`}
+            className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-primary underline-offset-3 hover:underline"
+          >
+            <MessagesSquare aria-hidden className="size-4" /> Open the original conversation
+          </Link>
+        )}
       </header>
       <aside className="space-y-4 lg:sticky lg:top-8 lg:col-start-2 lg:row-start-2">
         {actions.includes("claim") && <ClaimButton ticket={ticket} />}
@@ -187,7 +304,9 @@ function TicketDetails({ ticket }: { ticket: Ticket }) {
 
         <TicketFiles ticket={ticket} />
 
-        {ticket.shared_context && <SharedConversation context={ticket.shared_context} />}
+        {ticket.shared_context && (
+          <SharedConversation ticket={ticket} context={ticket.shared_context} />
+        )}
 
         <Replies ticket={ticket} />
         <Activity ticket={ticket} />
@@ -226,7 +345,8 @@ function Details({ ticket }: { ticket: Ticket }) {
   );
 }
 
-function SharedConversation({ context }: { context: SharedContext }) {
+function SharedConversation({ ticket, context }: { ticket: Ticket; context: SharedContext }) {
+  const canReview = ticket.allowed_actions.includes("review_answer");
   return (
     <section aria-labelledby="shared" className="space-y-3">
       <div>
@@ -243,7 +363,15 @@ function SharedConversation({ context }: { context: SharedContext }) {
           .slice(0, index)
           .findLast((earlier) => earlier.sender_type === "user")?.content;
         return message.answer ? (
-          <AIAnswer key={message.id ?? index} answer={message.answer} question={question} />
+          <ReviewedAnswer
+            key={message.id ?? index}
+            ticket={ticket}
+            messageId={message.id}
+            answer={message.answer}
+            label={message.review_label}
+            question={question}
+            canReview={canReview}
+          />
         ) : (
           <div key={message.id ?? index} className="rounded-xl bg-secondary px-4 py-2.5">
             <p className="text-xs text-muted-foreground">Question to the AI</p>
@@ -252,6 +380,73 @@ function SharedConversation({ context }: { context: SharedContext }) {
         );
       })}
     </section>
+  );
+}
+
+type ReviewedAnswerProps = {
+  ticket: Ticket;
+  messageId: string | null;
+  answer: SharedAnswer;
+  label: ReviewLabel | null;
+  question?: string;
+  canReview: boolean;
+};
+
+/**
+ * A shared AI answer exactly as it was copied, with its calculated label. Mentors' reviews follow
+ * it, clearly apart, and the assigned mentor gets the review panel (slice 3.7).
+ */
+function ReviewedAnswer({
+  ticket,
+  messageId,
+  answer,
+  label,
+  question,
+  canReview,
+}: ReviewedAnswerProps) {
+  // Newest first, so the first one is the review that counts.
+  const reviews = messageId
+    ? ticket.answer_reviews.filter((review) => review.message_id === messageId)
+    : [];
+  const [latest, ...earlier] = reviews;
+  // A review that is being written stays, also when the ticket changes in the meantime.
+  const [isStarted, setIsStarted] = useState(false);
+  return (
+    <div className="space-y-2">
+      <AIAnswer answer={answer} question={question} reviewLabel={label} />
+      {latest && (
+        <div className="ml-4 space-y-2 sm:ml-8">
+          <HumanReviewCard review={{ ...latest, reviewer: latest.reviewer.name }} />
+          {earlier.length > 0 && <EarlierReviews reviews={earlier} />}
+        </div>
+      )}
+      {(canReview || isStarted) && messageId && (
+        <div onChange={() => setIsStarted(true)}>
+          <ReviewPanel ticket={ticket} messageId={messageId} answer={answer} latest={latest} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Every review is kept. Older ones are listed briefly; the latest one counts. */
+function EarlierReviews({ reviews }: { reviews: AnswerReview[] }) {
+  return (
+    <details className="rounded-lg border bg-card px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">
+        {reviews.length === 1 ? "1 earlier review" : `${reviews.length} earlier reviews`}
+      </summary>
+      <ol className="mt-2 space-y-1">
+        {reviews.map((review) => (
+          <li key={review.id} className="wrap-break-word">
+            {VERDICTS[review.verdict].label} · {review.reviewer.name} ·{" "}
+            <time dateTime={review.created_at} className="text-muted-foreground">
+              {formatDateTime(review.created_at)}
+            </time>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -268,21 +463,23 @@ function noRepliesText({ status, created_by, assigned_to }: Ticket, userId: stri
       : "Claim the ticket to write the first reply.";
   }
   return isOwn
-    ? `${assigned_to?.name ?? "A senior mentor"} has your ticket and will reply here. Refresh the page later to see the reply.`
+    ? `${assigned_to?.name ?? "A senior mentor"} has your ticket and will reply here. New replies appear by themselves.`
     : "Write the first reply below.";
 }
 
 function Replies({ ticket }: { ticket: Ticket }) {
   const user = useCurrentUser();
-  const messages = useTicketMessages(ticket.id);
-  const attachments = useTicketAttachments(ticket.id);
+  const messages = useTicketMessages(ticket);
+  const attachments = useTicketAttachments(ticket.id, ticket.status);
   const filesOf = (message: TicketMessage) =>
     attachments.data?.filter((item) => item.message_id === message.id) ?? [];
+  // Whoever may write notes also receives them. The API never sends a note to anyone else.
+  const withNotes = ticket.allowed_actions.includes("note");
 
   return (
     <section aria-labelledby="replies" className="space-y-3">
       <h2 id="replies" className="font-semibold">
-        Replies
+        {withNotes ? "Replies and internal notes" : "Replies"}
       </h2>
       {messages.isPending ? (
         <LoadingRows rows={2} />
@@ -296,18 +493,211 @@ function Replies({ ticket }: { ticket: Ticket }) {
         <>
           <LoadMore list={messages} label="Show older replies" />
           <ol className="space-y-3">
-            {messages.data.map((message) => (
-              <Reply key={message.id} message={message} ticket={ticket} files={filesOf(message)} />
-            ))}
+            {messages.data.map((message) =>
+              message.visibility === "internal" ? (
+                <InternalNote key={message.id} message={message} ticket={ticket} />
+              ) : (
+                <Reply
+                  key={message.id}
+                  message={message}
+                  ticket={ticket}
+                  files={filesOf(message)}
+                />
+              ),
+            )}
           </ol>
         </>
       )}
-      <ReplyForm
-        ticketId={ticket.id}
-        canReply={ticket.allowed_actions.includes("reply")}
-        canAttach={ticket.allowed_actions.includes("attach")}
-      />
+      <Composer ticket={ticket} />
     </section>
+  );
+}
+
+/** A note between mentors. It looks different from a reply and always says who cannot see it. */
+function InternalNote({ message, ticket }: { message: TicketMessage; ticket: Ticket }) {
+  const user = useCurrentUser();
+  return (
+    <li className="rounded-xl border border-dashed border-foreground/30 bg-muted px-4 py-3">
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <Lock aria-hidden className="size-4 text-muted-foreground" />
+        <span className="font-semibold">{message.sender.name}</span>
+        {message.sender.id === user.id && <span className="text-muted-foreground">(you)</span>}
+        {/* May wrap: with a long name the label is wider than a phone screen. */}
+        <Badge variant="outline" className="h-auto bg-card whitespace-normal">
+          Internal note — not visible to {ticket.created_by.name}
+        </Badge>
+        <time dateTime={message.created_at} className="ml-auto text-xs text-muted-foreground">
+          {formatDateTime(message.created_at)}
+        </time>
+      </div>
+      <Markdown keepLines>{message.body}</Markdown>
+    </li>
+  );
+}
+
+type Mode = "reply" | "note";
+
+/**
+ * Where replies and notes are written. Mentors on the ticket choose between a reply to the
+ * employee and an internal note; everyone else gets the reply form only.
+ */
+function Composer({ ticket }: { ticket: Ticket }) {
+  const actions = ticket.allowed_actions;
+  const canReply = actions.includes("reply");
+  const canNote = actions.includes("note");
+  const [choice, setChoice] = useState<Mode>("reply");
+  const [noteStarted, setNoteStarted] = useState(false);
+  // When replies open up, for example after claiming from the queue, a note that is being written
+  // stays in view. Switching on its own would put the cursor in the reply to the employee.
+  const [couldReply, setCouldReply] = useState(canReply);
+  if (couldReply !== canReply) {
+    setCouldReply(canReply);
+    if (canReply && noteStarted) setChoice("note");
+  }
+  const mode: Mode = !canNote ? "reply" : !canReply ? "note" : choice;
+
+  // After claiming, keyboard users continue in the form shown: the note here, or the reply.
+  useFocusWhenOpened(ticket.id, "note", canReply, mode === "note");
+
+  const replyForm = (
+    <ReplyForm
+      ticketId={ticket.id}
+      canReply={canReply}
+      canAttach={actions.includes("attach")}
+      shown={mode === "reply"}
+    />
+  );
+  if (!canNote) return replyForm;
+  const asker = ticket.created_by.name;
+  return (
+    <div className="space-y-3">
+      {canReply && (
+        <fieldset>
+          <legend className="sr-only">Write a reply or an internal note</legend>
+          <div className="inline-flex flex-wrap gap-1 rounded-lg border bg-muted p-1">
+            <ModeOption
+              name={`compose-${ticket.id}`}
+              value="reply"
+              checked={mode === "reply"}
+              onSelect={setChoice}
+              icon={ReplyIcon}
+            >
+              Reply to {asker}
+            </ModeOption>
+            <ModeOption
+              name={`compose-${ticket.id}`}
+              value="note"
+              checked={mode === "note"}
+              onSelect={setChoice}
+              icon={Lock}
+            >
+              Internal note
+            </ModeOption>
+          </div>
+        </fieldset>
+      )}
+      {/* Both forms stay on the page, so switching never loses what was typed. A reply that could
+          no longer be sent stays visible too. */}
+      <div hidden={canReply && mode !== "reply"}>{replyForm}</div>
+      <div hidden={mode !== "note"}>
+        <NoteForm ticket={ticket} onStarted={setNoteStarted} />
+      </div>
+    </div>
+  );
+}
+
+function ModeOption({
+  name,
+  value,
+  checked,
+  onSelect,
+  icon: Icon,
+  children,
+}: {
+  name: string;
+  value: Mode;
+  checked: boolean;
+  onSelect: (mode: Mode) => void;
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50",
+        checked ? "bg-card shadow-xs" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={checked}
+        onChange={() => onSelect(value)}
+        className="sr-only"
+      />
+      <Icon aria-hidden className="size-4" /> {children}
+    </label>
+  );
+}
+
+const noteSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1, "Write a note first")
+    .max(5000, "Keep the note under 5000 characters"),
+});
+
+type NoteFormProps = {
+  ticket: Ticket;
+  /** Told whether the field holds text, so the composer keeps an unsent note in view. */
+  onStarted: (started: boolean) => void;
+};
+
+/** Text only: notes have no files, so nothing about them can reach the employee. */
+function NoteForm({ ticket, onStarted }: NoteFormProps) {
+  const note = useAddNote(ticket.id);
+  const form = useForm({ resolver: zodResolver(noteSchema), defaultValues: { text: "" } });
+  const error = form.formState.errors.text;
+  const text = useWatch({ control: form.control, name: "text" });
+  const started = Boolean(text.trim());
+  useEffect(() => onStarted(started), [started, onStarted]);
+  useKeepUnsent("Your internal note", text);
+  return (
+    <form
+      noValidate
+      onSubmit={form.handleSubmit(async (values) => {
+        const saved = await note.mutateAsync(values.text).catch(() => null); // Shown below.
+        if (saved) form.reset();
+      })}
+    >
+      <FieldGroup className="gap-3">
+        <Field data-invalid={!!error}>
+          <FieldLabel htmlFor="note">
+            <Lock aria-hidden className="size-4" /> Your internal note
+          </FieldLabel>
+          <Textarea
+            id="note"
+            rows={4}
+            className="max-h-96 border-dashed bg-muted"
+            readOnly={note.isPending}
+            aria-invalid={!!error}
+            aria-describedby="note-help note-error"
+            {...form.register("text")}
+          />
+          <FieldDescription id="note-help">
+            Only mentors can see internal notes. {ticket.created_by.name} never sees them, nor that
+            they exist. Markdown and code blocks supported.
+          </FieldDescription>
+          <FieldError id="note-error" errors={[error]} />
+        </Field>
+        {note.error ? <ErrorState error={note.error} /> : null}
+        <Button type="submit" variant="outline" className="w-fit" disabled={note.isPending}>
+          <Lock aria-hidden /> {note.isPending ? "Adding…" : "Add internal note"}
+        </Button>
+      </FieldGroup>
+    </form>
   );
 }
 
@@ -354,9 +744,15 @@ const replySchema = z.object({
     .max(5000, "Keep the reply under 5000 characters"),
 });
 
-type ReplyFormProps = { ticketId: string; canReply: boolean; canAttach: boolean };
+type ReplyFormProps = {
+  ticketId: string;
+  canReply: boolean;
+  canAttach: boolean;
+  /** False while a mentor writes an internal note instead. */
+  shown?: boolean;
+};
 
-function ReplyForm({ ticketId, canReply, canAttach }: ReplyFormProps) {
+function ReplyForm({ ticketId, canReply, canAttach, shown = true }: ReplyFormProps) {
   const reply = useReplyToTicket(ticketId);
   const queryClient = useQueryClient();
   const [files, setFiles] = useState<File[]>([]);
@@ -367,33 +763,17 @@ function ReplyForm({ ticketId, canReply, canAttach }: ReplyFormProps) {
   const error = form.formState.errors.text;
   const draft = useWatch({ control: form.control, name: "text" });
 
-  // After claiming, the claim button is gone, so keyboard users continue in the reply field.
-  const couldReply = useRef(canReply);
-  useEffect(() => {
-    if (canReply && !couldReply.current) {
-      document.getElementById("reply")?.focus({ preventScroll: true });
-    }
-    couldReply.current = canReply;
-  }, [canReply]);
+  // Not when the reply is hidden behind a note that is still being written.
+  useFocusWhenOpened(ticketId, "reply", canReply, shown);
+  useKeepUnsent("Your reply", draft);
 
   if (!canReply) {
     // The ticket was closed while someone was still writing, so the text must not just vanish.
     if (!draft.trim()) return null;
     return (
-      <Field>
-        <FieldLabel htmlFor="unsent-reply">Your reply was not sent</FieldLabel>
-        <Textarea
-          id="unsent-reply"
-          rows={4}
-          className="max-h-60"
-          readOnly
-          value={draft}
-          aria-describedby="unsent-reply-help"
-        />
-        <FieldDescription id="unsent-reply-help" role="alert">
-          Replies to this ticket are closed. Copy your text if you still need it.
-        </FieldDescription>
-      </Field>
+      <UnsentField label="Your reply was not sent" text={draft}>
+        Replies to this ticket are closed. Copy your text if you still need it.
+      </UnsentField>
     );
   }
   return (
@@ -432,7 +812,8 @@ function ReplyForm({ ticketId, canReply, canAttach }: ReplyFormProps) {
             {...form.register("text")}
           />
           <FieldDescription id="reply-help">
-            Put three backticks (```) on the line before and after code to keep its layout.
+            Markdown and code blocks supported. Put three backticks (```) on the lines before and
+            after code to keep its layout.
           </FieldDescription>
           <FieldError id="reply-error" errors={[error]} />
         </Field>
@@ -489,6 +870,8 @@ function AssignDialog({ ticket }: { ticket: Ticket }) {
   const [missing, setMissing] = useState(false);
   const mentors = useMentors(open);
   const assign = useAssignTicket(ticket.id);
+  useReportOpen("assign", open);
+  useKeepUnsent("Your note for the timeline", assign.isPending ? "" : reason);
   const mine = ticket.assigned_to?.id === user.id;
   const choices = (mentors.data ?? []).filter(
     ({ id }) => id !== user.id && id !== ticket.created_by.id,
@@ -609,10 +992,26 @@ function ClaimButton({ ticket }: { ticket: Ticket }) {
   );
 }
 
+const OpenDialog = createContext<(action: TicketAction | null) => void>(() => {});
+
+/**
+ * An open dialog stays when its change is no longer possible, because someone may be typing in it.
+ * Sending it then says why it was refused.
+ */
+function useReportOpen(action: TicketAction, open: boolean) {
+  const report = useContext(OpenDialog);
+  useEffect(() => {
+    if (!open) return;
+    report(action);
+    return () => report(null);
+  }, [action, open, report]);
+}
+
 /** The buttons for the changes the user may make now. The backend decides which ones those are. */
 function TicketActions({ ticket }: { ticket: Ticket }) {
-  const actions = ticket.allowed_actions;
   const asker = ticket.created_by.name;
+  const [openDialog, setOpenDialog] = useState<TicketAction | null>(null);
+  const actions = openDialog ? [...ticket.allowed_actions, openDialog] : ticket.allowed_actions;
   const buttons = [
     actions.includes("submit") && <SubmitButton key="submit" ticket={ticket} />,
     actions.includes("edit") && (
@@ -696,7 +1095,7 @@ function TicketActions({ ticket }: { ticket: Ticket }) {
   if (buttons.length === 0) return null;
   return (
     <div role="group" aria-label="Ticket actions" className="flex flex-col gap-2">
-      {buttons}
+      <OpenDialog value={setOpenDialog}>{buttons}</OpenDialog>
     </div>
   );
 }
@@ -704,7 +1103,7 @@ function TicketActions({ ticket }: { ticket: Ticket }) {
 /** Says what happens next, so nobody waits without knowing why. */
 function StatusNotice({ ticket }: { ticket: Ticket }) {
   const user = useCurrentUser();
-  const events = useTicketEvents(ticket.id);
+  const events = useTicketEvents(ticket);
   const isOwn = ticket.created_by.id === user.id;
   const last = events.data?.findLast((event) => event.to_status === ticket.status);
   const mentor = ticket.assigned_to?.name ?? "The senior mentor";
@@ -749,6 +1148,7 @@ function ResolveDialog({ ticket }: { ticket: Ticket }) {
         isPending: resolve.isPending,
         error: resolve.error,
       }}
+      action="resolve"
       icon={CircleCheck}
       trigger="Resolve ticket"
       title={`Resolve ${ticket.ticket_number}`}
@@ -767,9 +1167,12 @@ function ChangeDialog({
   ticket,
   name,
   ...props
-}: Omit<TextDialogProps, "mutation" | "id"> & { ticket: Ticket; name: StatusChangeName }) {
+}: Omit<TextDialogProps, "mutation" | "id" | "action"> & {
+  ticket: Ticket;
+  name: StatusChangeName;
+}) {
   const change = useChangeTicketStatus(ticket.id, name);
-  return <TextDialog mutation={change} id={`${name}-text`} {...props} />;
+  return <TextDialog mutation={change} action={name} id={`${name}-text`} {...props} />;
 }
 
 function SubmitButton({ ticket }: { ticket: Ticket }) {
@@ -811,6 +1214,7 @@ type TextDialogProps = {
     isPending: boolean;
     error: unknown;
   };
+  action: TicketAction;
   icon: LucideIcon;
   trigger: string;
   title: string;
@@ -831,6 +1235,7 @@ type TextDialogProps = {
 /** A change that needs a text: a summary, a question or a reason. */
 function TextDialog({
   mutation,
+  action,
   icon: Icon,
   trigger,
   title,
@@ -854,6 +1259,11 @@ function TextDialog({
   });
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { text: "" } });
   const error = form.formState.errors.text;
+  const text = useWatch({ control: form.control, name: "text" });
+  const isDone = useRef(false);
+  useReportOpen(action, open);
+  // Not while it is being sent: rejecting a ticket, for example, also takes it off this page.
+  useKeepUnsent(`Your text for “${submit}”`, mutation.isPending ? "" : text);
 
   return (
     <Dialog
@@ -871,21 +1281,34 @@ function TextDialog({
           <Icon aria-hidden /> {trigger}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-lg">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          // After reopening, its button is gone, so keyboard users continue in the reply.
+          const reopened = isDone.current && action === "reopen";
+          const reply = reopened ? document.getElementById("reply") : null;
+          if (!reply) return;
+          event.preventDefault();
+          reply.focus({ preventScroll: true });
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="text-lg">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <form
           noValidate
-          onSubmit={form.handleSubmit((values) =>
-            mutation.mutate(values.text || undefined, {
-              onSuccess: () => {
-                setOpen(false);
-                form.reset();
-              },
-            }),
-          )}
+          onSubmit={(event) =>
+            void form.handleSubmit((values) =>
+              mutation.mutate(values.text || undefined, {
+                onSuccess: () => {
+                  isDone.current = true;
+                  setOpen(false);
+                  form.reset();
+                },
+              }),
+            )(event)
+          }
         >
           <FieldGroup>
             {mutation.error ? <ErrorState error={mutation.error} /> : null}
@@ -922,6 +1345,10 @@ function TextDialog({
 
 function eventText(event: TicketEvent): string {
   if (event.kind === "created") return "created the ticket";
+  if (event.kind === "answer_reviewed") {
+    const verdict = event.verdict ? VERDICTS[event.verdict].label.toLowerCase() : "";
+    return verdict ? `reviewed the AI answer: ${verdict}` : "reviewed the AI answer";
+  }
   if (event.kind === "attachment_added") return `added the file ${event.file_name ?? ""}`;
   if (event.kind === "assigned") {
     return event.mentor
@@ -935,7 +1362,7 @@ function eventText(event: TicketEvent): string {
 /** Every change on the ticket, oldest first, with who made it. */
 function Activity({ ticket }: { ticket: Ticket }) {
   const user = useCurrentUser();
-  const events = useTicketEvents(ticket.id);
+  const events = useTicketEvents(ticket);
   return (
     <section aria-labelledby="activity" className="space-y-3">
       <h2 id="activity" className="flex items-center gap-1.5 font-semibold">

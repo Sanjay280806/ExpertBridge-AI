@@ -1,6 +1,6 @@
 # Architecture
 
-Written for developers who work on ExpertBridge AI. It describes what exists now (Phase 1).
+Written for developers who work on ExpertBridge AI. It describes what exists now (Phases 1 to 3).
 
 ## Overview
 
@@ -31,7 +31,7 @@ The backend is a modular monolith: one program with separate modules. This is en
 | `backend/app/services/ai` | Model adapters, and the checks on model answers |
 | `backend/app/services/rag` | Search model, search index and retrieval rules |
 | `backend/app/services/ingestion` | Splitting and indexing documents |
-| `backend/app/services/tickets` | Ticket rules and the status table |
+| `backend/app/services/tickets` | Ticket rules, the status table, and who is notified of a change |
 | `backend/app/prompts` | Versioned prompts. Never edit a version in use: add a new one |
 | `backend/app/workers` | Background jobs |
 | `frontend/app` | Pages |
@@ -82,13 +82,13 @@ The model's reasoning text is removed. It is never shown, stored or logged.
 
 The employee chooses which of their questions and answers to share, and the form shows a preview of exactly what the mentor will see. Creating the ticket copies only those messages, with each answer's sources, into the ticket (D14). The mentor sees this copy and never the conversation. The AI model is not needed for any of this.
 
-The form also has a category (the one the AI found is suggested and can be changed), tags, what was tried, the expected outcome, and a preferred mentor or team. Urgent needs a reason and is listed first, without a promise of an immediate answer (D18). A ticket can be saved as a draft, which only its creator sees, edited, and sent later. Each mentor has a profile with their expertise and availability; the two demo mentors cover databases and frontend work. Routing by these profiles follows in slice 3.4.
+The form also has a category (the one the AI found is suggested and can be changed), tags, what was tried, the expected outcome, and a preferred mentor or team. Urgent needs a reason and is listed first, without a promise of an immediate answer (D18). A ticket can be saved as a draft, which only its creator sees, edited, and sent later. Each mentor has a profile with their expertise and availability; the two demo mentors cover databases and frontend work. Routing uses these profiles (see below).
 
 The ticket status can only change along the table in `state_machine.py` (spec §7.6, slice 3.1). Any other change is refused with `INVALID_TICKET_STATUS`:
 
 ```text
 open → assigned → in progress ⇄ waiting for the employee → resolved → closed
-resolved or closed → reopened → in progress (same mentor) or open (queue)
+resolved or closed → reopened → in progress (same mentor) or open (queue, if that person's account is off or they are no longer a mentor)
 before the work is finished → cancelled (by the person who asked)
 before the work starts → rejected (by a mentor, with a reason)
 ```
@@ -111,6 +111,42 @@ Lists, filters, search and counts (slice 3.5) all combine the rule of the view w
 
 Each change adds a line to `ticket_events`: who, the old and the new value, and the reason for reopening, cancelling or rejecting. The ticket page shows them as its activity timeline. The audit log records the same change with the statuses only, never the reason. A reply from the employee to a ticket that waits for them sends it back to the mentor.
 
+Mentors can add internal notes (slice 3.6): rows in `ticket_messages` with `visibility = 'internal'`. Whoever holds the mentor permission, may see the ticket and did not create it reads and writes them; that is the assigned mentor, and any mentor while the ticket waits in the queue. For everyone else, the query for the discussion leaves notes out in its `WHERE` clause, so neither the list nor its count shows them, and files can never belong to a note. Adding a note adds no timeline event, does not change `updated_at` or `first_response_at`, and posts nothing in the conversation, so the employee gets no sign of it. The audit entry holds the note's ID only. Reviewers and team leads get access in slice 6.3.
+
+Every function in `tickets/service.py` that changes a ticket ends with `_after_change`, just before the change is saved. It is the one place for what follows from a change: the line in the employee's conversation (`tickets/chat.py`, decision D13) and the notifications (`tickets/notices.py`, slice 3.8). Adding an internal note calls it with `internal=True`, which posts nothing the employee can see and notifies nobody; anything added there later must keep that rule. The conversation the ticket came from gets at most one `system` message per request, with the ticket's final status, and only when that status differs from the latest line about this ticket; drafts get none. Each resolution also adds the summary as a `mentor` message from the mentor. These messages have no `question_id`, so they can never be taken for an AI answer. `services/ai/history.py` leaves them out of the context sent to the model, and the conversation search, the count of unanswered questions, rating, reporting and sharing ignore them. Only the conversation's owner ever reads them; the ticket gives its `conversation_id` to the employee who asked and to nobody else.
+
+The assigned mentor can review each AI answer that the employee shared (slice 3.7, spec §7.8). Each review is a row in `ai_answer_reviews` (`POST /messages/{id}/review`), written by `review_answer` in `tickets/service.py` like any other change to a ticket: the ticket is locked, the rule `review_answer` in `_RULES` decides who and when, and `_after_change` follows; the status does not change, so the conversation gets no line. Only an answer in the ticket's own copy of the shared messages can be reviewed (D14), so the mentor never needs the conversation. A review is never changed; a new review is a new row and the latest counts. The AI message is never touched. The labels AI-generated, Human-reviewed and Human-corrected are calculated from these rows in `tickets/reviews.py` and never stored, so the page cannot claim a human review that has no record, and reviews are never sent to the model. The employee's chat reads the latest review of each answer from their own tickets with one query per page of messages.
+
+### Notifications
+
+Each caller of `_after_change` names what happened (`claimed`, `replied`, `resolved` and so on), or `None` when nobody is told: saving a draft, adding a file, or a review. `tickets/notices.py` turns that into recipients, a type and the words; `services/notifications.py` writes the rows and knows nothing about tickets, so later slices can use it for other things. The rows are saved in the same transaction as the change, so there is never a notification without its change or the other way round. The rules:
+
+- One person gets at most one notification for one request, with the most specific type. An answer that also sends the ticket back to the mentor is one `ticket_reply`.
+- Left out are the person who made the change, accounts that are not active, people who switched the type off, and anyone who cannot open the ticket at that moment, such as a former mentor.
+- An urgent ticket that enters the queue alerts every mentor for whom `routing.Candidate.can_take` is true, the same rule that routing uses.
+- The text holds the ticket's number, its title and who did what. It stays readable after access to the ticket ends, so it never holds a reply, a note, a reason or a resolution. A click opens the ticket, which checks access again.
+
+Preferences are stored only for types that a person changed; without a row in `notification_preferences` a type is on.
+
+Open pages ask for news at intervals (polling) instead of keeping a connection open. `frontend/lib/polling.ts` holds the rules:
+
+| What | How often |
+|---|---|
+| Unread count at the bell | 15 seconds |
+| An open ticket with its replies, activity and files | 15 seconds; 60 once it is resolved, because it can still be reopened or reviewed; never once it is closed, cancelled or rejected |
+| A chat with tickets | 30 seconds while a ticket is open, 60 while one is resolved. Not while an answer is being written |
+| Ticket lists and their counts, such as the mentor queue | 30 seconds |
+| The home page | 60 seconds |
+
+- When the unread count rises, everything on the page that shows tickets is read again at once, and a hidden status line announces it to screen readers.
+- The status of a ticket decides whether its other parts are asked for again. Each request has its own timer, so the status can arrive first. The other parts are therefore read once more whenever the status changes (`useOnChange`). Without this, the last reply or the reason could be missing.
+- News never moves the cursor or the page away from what the user is doing, and typed text stays.
+- Polling stops after `401` and `404`, in a background tab, and 30 minutes after the last input (`pausePollingWhenIdle`). Every request keeps the session alive, so a forgotten page would otherwise never reach the end of its session. The next input asks at once.
+
+### The home page
+
+`services/dashboard.py` builds the whole page in one request (slice 3.9) from the same functions as the full pages: `list_tickets` and `counts` for tickets, and `notifications.list_own`. Hidden tickets can therefore never appear or be counted. Recent mentor feedback reads the newest five public replies, resolutions and reviews on the user's own tickets and keeps the newest five of them all; internal notes, and reviews that a newer one of the same answer replaced, are left out in the `WHERE` clause. The number of queries is fixed, however many tickets there are, and a test checks that. `services/excerpts.py` turns the beginning of a Markdown text into plain text.
+
 ## Rating and reporting answers
 
 The person who asked can rate an AI answer as helpful or not helpful, and report it as inaccurate, unsafe or outdated (`services/feedback.py`). Both are saved in their own tables (`message_feedback`, `answer_reports`), never in the answer. A report copies that one question and answer, with the same function that tickets use (`shared_pair`). Reviewers read only that copy, on their home page, without the reporter's name (decision D15). Administrators do not see reports (D17).
@@ -119,10 +155,11 @@ A "not helpful" rating or a report counts as an unanswered question for the ment
 
 ## Security
 
-- **Sign-in:** passwords are hashed with Argon2id. The login cookie cannot be read by scripts, and the session is checked in the database on every request, so signing out ends access at once. The login cookie is short-lived; while the user is active, the page renews it with a rotating refresh token (`POST /auth/refresh`). Only a keyed hash of the refresh token is stored. A replaced refresh token that is used again after 60 seconds ends the session and is audited (`auth.refresh_reused`).
+- **Sign-in:** passwords are hashed with Argon2id. The login cookie cannot be read by scripts, and the session is checked in the database on every request, so signing out ends access at once. The login cookie is short-lived; while the page is in use, it renews it with a rotating refresh token (`POST /auth/refresh`). Only a keyed hash of the refresh token is stored. A replaced refresh token that is used again after 60 seconds ends the session and is audited (`auth.refresh_reused`).
 - **Requests from other websites:** every change needs a token that only our own pages can read. Signing in also checks the origin address.
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
 - **Administrators** cannot open other people's conversations or tickets, or reported answers.
+- **Internal notes** never reach the employee who asked: they are filtered in the database query, not on the page, and leave no other trace (slice 3.6).
 - **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. Each person may ask `RATE_LIMIT_CHAT_PER_MINUTE` questions a minute, of at most `MAX_QUESTION_CHARS` characters; a refused question is not saved, and the page keeps the text. If Redis is down, each backend process counts in its own memory instead.
 - **Size of requests:** the backend refuses a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. Up to 25 MB, which is the most that the website passes on, it first reads the rest and throws it away, so that the website can show the reason.

@@ -9,9 +9,12 @@ import {
 import { toast } from "sonner";
 
 import { api, errorMessage, nextOffset, oldestFirst } from "@/lib/api";
+import { pollEvery, useOnChange } from "@/lib/polling";
 import type {
+  AnswerReview,
   Mentor,
   Page,
+  ReviewVerdict,
   Ticket,
   TicketAttachment,
   TicketCounts,
@@ -50,11 +53,15 @@ function listPath(view: TicketView, offset: number, filters: TicketFilters): str
   return `/tickets?${params}`;
 }
 
+/** A new ticket in the queue notifies nobody unless it is urgent, so the lists ask by themselves. */
+const LISTS_EVERY_MS = 30_000;
+
 export function useTickets(view: TicketView, offset: number, filters: TicketFilters = {}) {
   return useQuery({
     queryKey: ["tickets", "list", view, offset, filters],
     queryFn: () => api<Page<TicketSummary>>(listPath(view, offset, filters)),
     placeholderData: keepPreviousData,
+    refetchInterval: pollEvery(() => LISTS_EVERY_MS),
   });
 }
 
@@ -62,18 +69,49 @@ export function useTicketCounts(view: TicketView) {
   return useQuery({
     queryKey: ["tickets", "counts", view],
     queryFn: () => api<TicketCounts>(`/tickets/summary?view=${view}`),
+    refetchInterval: pollEvery(() => LISTS_EVERY_MS),
   });
+}
+
+const CHANGING: TicketStatus[] = [
+  "submitted",
+  "open",
+  "assigned",
+  "in_progress",
+  "waiting_for_employee",
+  "reopened",
+];
+
+/**
+ * How often a page asks for news of a ticket. While it is open, somebody else may change it at any
+ * moment. A resolved one can still be reopened, and its AI answer is often reviewed only then. A
+ * draft changes only here.
+ */
+export function newsInterval(status: TicketStatus | undefined, openMs = 15_000): number | false {
+  if (status !== undefined && CHANGING.includes(status)) return openMs;
+  return status === "resolved" ? 60_000 : false;
 }
 
 export function useTicket(id: string) {
   return useQuery({
     queryKey: ["tickets", id],
     queryFn: () => api<Ticket>(`/tickets/${id}`),
+    refetchInterval: pollEvery<Ticket>((ticket) => newsInterval(ticket?.status)),
+  });
+}
+
+/** The replies, the activity and the files change together with the ticket's status. */
+export function useFollowStatus({ id, status }: Ticket) {
+  const queryClient = useQueryClient();
+  useOnChange(`${id} ${status}`, () => {
+    for (const part of ["messages", "events", "attachments"]) {
+      void queryClient.invalidateQueries({ queryKey: ["tickets", id, part] });
+    }
   });
 }
 
 /** The newest replies first load; older ones are added on request. Returned oldest first. */
-export function useTicketMessages(id: string) {
+export function useTicketMessages({ id, status }: Ticket) {
   return useInfiniteQuery({
     queryKey: ["tickets", id, "messages"],
     queryFn: ({ pageParam }) =>
@@ -81,13 +119,16 @@ export function useTicketMessages(id: string) {
     initialPageParam: 0,
     getNextPageParam: nextOffset,
     select: oldestFirst,
+    refetchInterval: pollEvery(() => newsInterval(status)),
   });
 }
 
-export function useTicketAttachments(id: string) {
+/** With the ticket's status, new files appear by themselves. */
+export function useTicketAttachments(id: string, status?: TicketStatus) {
   return useQuery({
     queryKey: ["tickets", id, "attachments"],
     queryFn: () => api<TicketAttachment[]>(`/tickets/${id}/attachments`),
+    refetchInterval: pollEvery(() => newsInterval(status)),
   });
 }
 
@@ -128,23 +169,28 @@ export function useAddFiles(id: string) {
   });
 }
 
-export function useTicketEvents(id: string) {
+export function useTicketEvents({ id, status }: Ticket) {
   return useQuery({
     queryKey: ["tickets", id, "events"],
     queryFn: () => api<TicketEvent[]>(`/tickets/${id}/events`),
+    refetchInterval: pollEvery(() => newsInterval(status)),
   });
 }
 
 // The messages about success are shown here, not in the buttons, because a button can disappear
 // before the refresh ends.
 
-/** Lists, the ticket itself and the home page all show ticket data, so all are refreshed. */
+/**
+ * Lists, the ticket itself and the home page all show ticket data, so all are refreshed. A change
+ * also adds a notice to the employee's conversation, which shows the ticket's status too.
+ */
 function useRefreshTickets() {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["tickets"] }),
       queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      queryClient.invalidateQueries({ queryKey: ["conversations"] }),
     ]);
 }
 
@@ -202,8 +248,27 @@ export function useUpdateDraft(id: string) {
   });
 }
 
+/** After these changes the user cannot write on the ticket, so they never open a field. */
+const ENDING: StatusChangeName[] = ["decline", "close", "cancel", "reject"];
+const changeKey = (id: string, isEnding = false) => [isEnding ? "end-ticket" : "change-ticket", id];
+
+/**
+ * Tells whether the user made a change here, since a moment (in milliseconds), that can open a
+ * field on this ticket. Closing it does not count: when someone else then reopens it, the cursor
+ * must stay where it is.
+ */
+export function useHasOpenedTicket(id: string): (since: number) => boolean {
+  const queryClient = useQueryClient();
+  return (since) =>
+    queryClient
+      .getMutationCache()
+      .findAll({ mutationKey: changeKey(id) })
+      .some(({ state }) => state.status !== "error" && state.submittedAt >= since);
+}
+
 export function useClaimTicket(id: string) {
   return useMutation({
+    mutationKey: changeKey(id),
     mutationFn: () => api<Ticket>(`/tickets/${id}/claim`, { method: "POST" }),
     onSuccess: ({ ticket_number }) => toast.success(`${ticket_number} is now yours`),
     onSettled: useRefreshTickets(),
@@ -220,12 +285,54 @@ export function useReplyToTicket(id: string) {
   });
 }
 
+/** A note that only mentors on the ticket see. The employee gets no sign of it. */
+export function useAddNote(id: string) {
+  const queryClient = useQueryClient();
+  const refresh = useRefreshTickets();
+  return useMutation({
+    mutationFn: (body: string) =>
+      api<TicketMessage>(`/tickets/${id}/internal-notes`, { method: "POST", body: { body } }),
+    meta: { showsOwnError: true },
+    onSuccess: () => toast.success("Internal note added"),
+    // A saved note changes only the discussion. A refused one usually means the ticket changed,
+    // for example another mentor claimed it, so everything is read again.
+    onSettled: (_note, error) =>
+      error ? refresh() : queryClient.invalidateQueries({ queryKey: ["tickets", id, "messages"] }),
+  });
+}
+
 export function useResolveTicket(id: string) {
   return useMutation({
     mutationFn: (summary: string) =>
       api<Ticket>(`/tickets/${id}/resolve`, { method: "POST", body: { summary } }),
     meta: { showsOwnError: true },
     onSuccess: ({ ticket_number }) => toast.success(`${ticket_number} resolved`),
+    onSettled: useRefreshTickets(),
+  });
+}
+
+/** A mentor's review of one shared AI answer, as the API takes it. Empty texts are sent as null. */
+export type NewAnswerReview = {
+  messageId: string;
+  verdict: ReviewVerdict;
+  corrected_answer: string | null;
+  explanation: string | null;
+  suitable_for_reuse: boolean;
+};
+
+/**
+ * Saves a new review. Earlier ones are kept and the latest counts. The employee's chat shows it
+ * too, so conversations are read again with the tickets.
+ */
+export function useReviewAnswer(ticketId: string) {
+  return useMutation({
+    mutationFn: ({ messageId, ...review }: NewAnswerReview) =>
+      api<AnswerReview>(`/messages/${messageId}/review`, {
+        method: "POST",
+        body: { ticket_id: ticketId, ...review },
+      }),
+    meta: { showsOwnError: true },
+    onSuccess: () => toast.success("Review saved"),
     onSettled: useRefreshTickets(),
   });
 }
@@ -284,6 +391,7 @@ export function useAssignTicket(id: string) {
 export function useChangeTicketStatus(id: string, name: StatusChangeName) {
   const change: StatusChange = STATUS_CHANGES[name];
   return useMutation({
+    mutationKey: changeKey(id, ENDING.includes(name)),
     mutationFn: (text?: string) =>
       api<Ticket>(`/tickets/${id}/${change.path}`, {
         method: "POST",

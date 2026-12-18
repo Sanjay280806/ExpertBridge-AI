@@ -28,9 +28,9 @@ from app.schemas import (
     TicketReplyIn,
     TicketResolveIn,
     TicketSummary,
-    Workload,
 )
 from app.services.auth import CurrentUser
+from app.services.tickets import reviews
 from app.services.tickets import service as tickets
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
@@ -38,8 +38,10 @@ Creator = Annotated[CurrentUser, Depends(require(Permission.CREATE_TICKET))]
 Mentor = Annotated[CurrentUser, Depends(require(Permission.WORK_TICKETS))]
 
 
-def _out(current: CurrentUser, ticket: Ticket) -> TicketOut:
-    return TicketOut.of(ticket, tickets.allowed_actions(current, ticket))
+def _out(db: Db, current: CurrentUser, ticket: Ticket) -> TicketOut:
+    """With the reviews of its shared AI answers (slice 3.7), for everyone who may see it."""
+    actions = tickets.allowed_actions(current, ticket)
+    return TicketOut.of(ticket, actions, current.id, reviews.on_ticket(db, ticket))
 
 
 Statuses = Literal[
@@ -82,19 +84,13 @@ def list_tickets(
 @router.get("/summary")
 def ticket_counts(db: Db, current: SignedIn, view: tickets.View = "mine") -> TicketCounts:
     """Counts by status and priority for one list. Hidden tickets are never counted."""
-    total, by_status, by_priority, workload = tickets.counts(db, current, view)
-    return TicketCounts(
-        total=total,
-        by_status=by_status,
-        by_priority=by_priority,
-        workload=Workload(**vars(workload)) if workload else None,
-    )
+    return TicketCounts.of(*tickets.counts(db, current, view))
 
 
 @router.post("", status_code=201)
 def create_ticket(body: TicketIn, db: Db, current: Creator) -> TicketOut:
     """Sends the ticket, or with `"submit": false` saves a draft that only you can see."""
-    return _out(current, tickets.create(db, current, body))
+    return _out(db, current, tickets.create(db, current, body))
 
 
 def mentor_out(user: User, profile) -> MentorOut:
@@ -127,20 +123,22 @@ def form_options(db: Db, current: Creator) -> TicketFormOptions:
 
 @router.get("/{ticket_id}")
 def get_ticket(ticket_id: uuid.UUID, db: Db, current: SignedIn) -> TicketOut:
-    return _out(current, tickets.get_visible(db, current, ticket_id))
+    return _out(db, current, tickets.get_visible(db, current, ticket_id))
 
 
 @router.post("/{ticket_id}/claim")
 def claim_ticket(ticket_id: uuid.UUID, db: Db, current: Mentor) -> TicketOut:
-    return _out(current, tickets.claim(db, current, ticket_id))
+    return _out(db, current, tickets.claim(db, current, ticket_id))
 
 
 @router.get("/{ticket_id}/messages")
 def list_messages(
     ticket_id: uuid.UUID, db: Db, current: SignedIn, page: Paging
 ) -> PageOf[TicketMessageOut]:
+    """Replies, and for mentors on the ticket also internal notes, in the order they were written.
+    Everyone else never receives a note, nor counts one in `total`."""
     ticket = tickets.get_visible(db, current, ticket_id)
-    items, total = tickets.list_messages(db, ticket, page.limit, page.offset)
+    items, total = tickets.list_messages(db, current, ticket, page.limit, page.offset)
     return PageOf(items=[TicketMessageOut.of(item) for item in items], total=total)
 
 
@@ -149,11 +147,19 @@ def reply(ticket_id: uuid.UUID, body: TicketReplyIn, db: Db, current: SignedIn) 
     return TicketMessageOut.of(tickets.reply(db, current, ticket_id, body.body))
 
 
+@router.post("/{ticket_id}/internal-notes", status_code=201)
+def add_internal_note(
+    ticket_id: uuid.UUID, body: TicketReplyIn, db: Db, current: Mentor
+) -> TicketMessageOut:
+    """A private note for mentors who may see the ticket, never for the employee who asked."""
+    return TicketMessageOut.of(tickets.add_note(db, current, ticket_id, body.body))
+
+
 @router.post("/{ticket_id}/resolve")
 def resolve_ticket(
     ticket_id: uuid.UUID, body: TicketResolveIn, db: Db, current: Mentor
 ) -> TicketOut:
-    return _out(current, tickets.resolve(db, current, ticket_id, body.summary))
+    return _out(db, current, tickets.resolve(db, current, ticket_id, body.summary))
 
 
 @router.get("/{ticket_id}/attachments")
@@ -214,42 +220,42 @@ def list_events(ticket_id: uuid.UUID, db: Db, current: SignedIn) -> list[TicketE
 def request_information(
     ticket_id: uuid.UUID, body: TicketQuestionIn, db: Db, current: Mentor
 ) -> TicketOut:
-    return _out(current, tickets.request_information(db, current, ticket_id, body.question))
+    return _out(db, current, tickets.request_information(db, current, ticket_id, body.question))
 
 
 @router.post("/{ticket_id}/resume")
 def resume_ticket(ticket_id: uuid.UUID, db: Db, current: Mentor) -> TicketOut:
-    return _out(current, tickets.resume(db, current, ticket_id))
+    return _out(db, current, tickets.resume(db, current, ticket_id))
 
 
 @router.post("/{ticket_id}/close")
 def close_ticket(ticket_id: uuid.UUID, db: Db, current: SignedIn) -> TicketOut:
-    return _out(current, tickets.close(db, current, ticket_id))
+    return _out(db, current, tickets.close(db, current, ticket_id))
 
 
 @router.post("/{ticket_id}/reopen")
 def reopen_ticket(
     ticket_id: uuid.UUID, body: TicketReasonIn, db: Db, current: SignedIn
 ) -> TicketOut:
-    return _out(current, tickets.reopen(db, current, ticket_id, body.reason))
+    return _out(db, current, tickets.reopen(db, current, ticket_id, body.reason))
 
 
 @router.post("/{ticket_id}/cancel")
 def cancel_ticket(
     ticket_id: uuid.UUID, body: TicketCancelIn, db: Db, current: SignedIn
 ) -> TicketOut:
-    return _out(current, tickets.cancel(db, current, ticket_id, body.reason))
+    return _out(db, current, tickets.cancel(db, current, ticket_id, body.reason))
 
 
 @router.post("/{ticket_id}/reject")
 def reject_ticket(ticket_id: uuid.UUID, body: TicketReasonIn, db: Db, current: Mentor) -> TicketOut:
-    return _out(current, tickets.reject(db, current, ticket_id, body.reason))
+    return _out(db, current, tickets.reject(db, current, ticket_id, body.reason))
 
 
 @router.post("/{ticket_id}/accept")
 def accept_ticket(ticket_id: uuid.UUID, db: Db, current: Mentor) -> TicketOut:
     """The mentor the ticket was routed or assigned to takes it on."""
-    return _out(current, tickets.accept(db, current, ticket_id))
+    return _out(db, current, tickets.accept(db, current, ticket_id))
 
 
 @router.post("/{ticket_id}/decline")
@@ -257,21 +263,21 @@ def decline_ticket(
     ticket_id: uuid.UUID, body: TicketReasonIn, db: Db, current: Mentor
 ) -> TicketOut:
     """Back to the queue, with a reason that the employee sees."""
-    return _out(current, tickets.decline(db, current, ticket_id, body.reason))
+    return _out(db, current, tickets.decline(db, current, ticket_id, body.reason))
 
 
 @router.post("/{ticket_id}/assign")
 def assign_ticket(ticket_id: uuid.UUID, body: TicketAssignIn, db: Db, current: Mentor) -> TicketOut:
     """Gives a ticket from the queue to a mentor, or passes your own ticket on."""
-    return _out(current, tickets.assign(db, current, ticket_id, body.mentor_id, body.reason))
+    return _out(db, current, tickets.assign(db, current, ticket_id, body.mentor_id, body.reason))
 
 
 @router.patch("/{ticket_id}")
 def update_draft(ticket_id: uuid.UUID, body: TicketIn, db: Db, current: Creator) -> TicketOut:
     """Only drafts can be changed, and only by their author."""
-    return _out(current, tickets.update_draft(db, current, ticket_id, body))
+    return _out(db, current, tickets.update_draft(db, current, ticket_id, body))
 
 
 @router.post("/{ticket_id}/submit")
 def submit_draft(ticket_id: uuid.UUID, db: Db, current: Creator) -> TicketOut:
-    return _out(current, tickets.submit(db, current, ticket_id))
+    return _out(db, current, tickets.submit(db, current, ticket_id))

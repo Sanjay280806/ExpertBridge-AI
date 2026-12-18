@@ -1,39 +1,9 @@
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+
+import { ask, expectNoSidewaysScroll, PASSWORD, signIn } from "./helpers";
 
 // The whole Phase 1 workflow in a real browser, against the real API, database, search and worker.
 // Only the AI model is simulated. Needs a freshly seeded system, which scripts/verify.py provides.
-
-const PASSWORD = "ExpertBridge-demo-1";
-
-async function signIn(browser: Browser, name: string): Promise<Page> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto("/login");
-  await page.getByLabel("Work email").fill(`${name}@demo.expertbridge.example`);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Hello,");
-  return page;
-}
-
-async function ask(page: Page, question: string) {
-  await page.goto("/assistant");
-  await page.getByLabel("Write your question").fill(question);
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page).toHaveURL(/\/assistant\/[0-9a-f-]{36}$/);
-  // "AI assistant" is the name of the fixed reply "not enough evidence".
-  const answer = page.getByRole("article", { name: /^AI (answer|assistant)$/ });
-  // Answers are streamed and checked first, which takes longer on a busy test machine.
-  await expect(answer).toBeVisible({ timeout: 60_000 });
-  return answer;
-}
-
-async function expectNoSidewaysScroll(page: Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow, `${page.url()} must not scroll sideways`).toBeLessThanOrEqual(0);
-}
 
 test("the core workflow, from a document to a resolved ticket", async ({ browser }) => {
   const admin = await signIn(browser, "admin");
@@ -105,12 +75,15 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
     await dialog.getByRole("button", { name: "Create ticket" }).click();
     await expect(junior.getByRole("heading", { level: 1 })).toHaveText(ticketTitle);
     await expect(junior.getByText(/^EB-\d{6}$/)).toBeVisible();
-    await expect(junior.getByText("Waiting for a mentor")).toBeVisible();
+    // Exactly the status: the activity list below names it too.
+    await expect(junior.getByText("Waiting for a mentor", { exact: true })).toBeVisible();
   });
   const ticketUrl = junior.url();
 
   await test.step("a mentor claims the ticket and replies", async () => {
     await mentor.getByRole("link", { name: "Mentor queue", exact: true }).click();
+    // The home page can list the same ticket, so the queue has to be open first.
+    await expect(mentor.getByRole("heading", { level: 1 })).toHaveText("Mentor queue");
     await mentor.getByRole("link", { name: new RegExp(ticketTitle) }).click();
     await expect(mentor.getByRole("article", { name: "AI assistant" })).toBeVisible();
     await mentor.getByRole("button", { name: "Claim this ticket" }).click();
@@ -232,7 +205,7 @@ test("the pages fit on a phone and work with the keyboard", async ({ browser }) 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Hello,");
 
-  for (const path of ["/", "/assistant", "/tickets", "/queue", "/status"]) {
+  for (const path of ["/", "/assistant", "/tickets", "/queue", "/notifications", "/status"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expectNoSidewaysScroll(page);
@@ -279,9 +252,9 @@ test("long texts fit on a phone and a long summary can still be saved", async ({
   await test.step("the document list", async () => {
     await admin.setViewportSize(phone);
     await admin.goto("/admin/knowledge");
-    await expect(
-      admin.getByRole("region", { name: "Documents" }).getByText("Used by the AI").first(),
-    ).toBeVisible();
+    // In the list itself: the status filter above it holds the same words.
+    const documents = admin.getByRole("region", { name: "Documents" }).getByRole("listitem");
+    await expect(documents.filter({ hasText: "Used by the AI" }).first()).toBeVisible();
     await expectNoSidewaysScroll(admin);
   });
 
