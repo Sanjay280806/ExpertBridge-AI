@@ -217,6 +217,7 @@ The Docker Compose setup is for development on one computer. It is not ready for
 
 - [Architecture](docs/architecture.md)
 - [Detailed notes on Phase 1](docs/phase-1-notes.md): every feature, with its steps and files
+- [Detailed notes on Phase 2](docs/phase-2-notes.md): trustworthy AI help, with its steps and files
 - [API](docs/api.md)
 - [Decisions](docs/decisions/)
 - [Implementation status](docs/implementation-status.md)
