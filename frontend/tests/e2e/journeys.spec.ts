@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 
 import {
   answers,
@@ -15,8 +15,8 @@ import {
 } from "./helpers";
 
 // Phase 3, Journeys B and E (IMPLEMENTATION_PLAN.md, "Verify Phase 3"), on the same seeded system
-// as workflow.spec.ts. The last test is from Phase 4: the first part of Journey C, and the part of
-// Journey E about approving articles.
+// as workflow.spec.ts. From Phase 4: the first part of Journey C, and the part of Journey E about
+// approving articles. From Phase 5: Journey D.
 
 const MENTOR = "Meera Iyer";
 const COVERED = "How should I name a branch for a bug fix?";
@@ -330,6 +330,137 @@ test("journey E: other people cannot open a conversation, a ticket or a note", a
     }
     await mentor.goto(conversationUrl);
     await expect(mentor.getByText("This conversation was not found")).toBeVisible();
+  });
+});
+
+// Journey D needs a skill that the junior has not mastered yet. Security basics has no demo
+// module, so the test adds this fictional one once, as an administrator, if it is missing.
+const SECRETS = "Keeping secrets out of code";
+const SECRET_QUIZ = [
+  {
+    question: "Where does a database password belong?",
+    options: ["In the code", "In the secret store"],
+    correct_option: 1,
+    explanation: "Code is copied and shared; the secret store is not.",
+  },
+  {
+    question: "You pushed a key by mistake. What comes first?",
+    options: ["Rotate the key", "Delete the commit"],
+    correct_option: 0,
+    explanation: "The key stays in history and copies, so it must stop working.",
+  },
+];
+
+async function secretsModule(browser: Browser): Promise<void> {
+  const admin = await signIn(browser, "admin");
+  const all = await (await api(admin, "GET", "/learning/manage/modules")).json();
+  if (all.some((module: { title: string }) => module.title === SECRETS)) {
+    await admin.context().close();
+    return;
+  }
+  const skills: { id: string; name: string }[] = await (await api(admin, "GET", "/skills")).json();
+  const skill = skills.find((item) => item.name === "Security basics")!;
+  const made = await api(admin, "POST", "/learning/modules", {
+    title: SECRETS,
+    description: "Passwords and keys belong in the secret store.",
+    skill_id: skill.id,
+    difficulty: "beginner",
+    estimated_minutes: 10,
+  });
+  expect(made.status()).toBe(201);
+  const { id } = await made.json();
+  for (const title of ["What counts as a secret", "When a secret leaks"]) {
+    const lesson = await api(admin, "POST", `/learning/modules/${id}/lessons`, {
+      title,
+      content_markdown: `${title}: passwords, tokens and keys. Keep them in the secret store.`,
+    });
+    expect(lesson.ok()).toBe(true);
+  }
+  for (const question of SECRET_QUIZ) {
+    expect((await api(admin, "POST", `/learning/modules/${id}/questions`, question)).ok()).toBe(
+      true,
+    );
+  }
+  expect((await api(admin, "PATCH", `/learning/modules/${id}`, { status: "published" })).ok()).toBe(
+    true,
+  );
+  await admin.context().close();
+}
+
+test("journey D: rate a skill, follow the recommendation, pass the quiz and see progress", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  await secretsModule(browser);
+  const junior = await signIn(browser, "junior3");
+  const skills: { name: string; current_level: number | null; target_level: number }[] = await (
+    await api(junior, "GET", "/skills")
+  ).json();
+  const security = skills.find((item) => item.name === "Security basics")!;
+  test.skip(
+    (security.current_level ?? 0) >= security.target_level,
+    "Sam Carter already reached the target for Security basics: run on a freshly seeded system.",
+  );
+
+  await test.step("1. the junior rates a skill", async () => {
+    await junior.goto("/learning");
+    await junior.getByLabel("Security basics", { exact: true }).selectOption("1");
+  });
+
+  await test.step("2. a relevant module is recommended, with the reason", async () => {
+    const recommended = junior.getByRole("region", { name: "Recommended for you" });
+    await expect(
+      recommended.getByText(/You rated Security basics as New to it \(1\)/),
+    ).toBeVisible();
+    await recommended
+      .getByRole("link", { name: new RegExp(SECRETS) })
+      .first()
+      .click();
+    await expect(junior.getByRole("heading", { level: 1 })).toHaveText(SECRETS);
+  });
+
+  await test.step("3. the junior enrols and completes the lessons", async () => {
+    await junior.getByRole("button", { name: "Enrol", exact: true }).click();
+    for (const title of ["What counts as a secret", "When a secret leaks"]) {
+      await junior.getByRole("button", { name: `Mark “${title}” as done` }).click();
+      await expect(junior.getByRole("button", { name: `Mark “${title}” as done` })).toHaveCount(0);
+    }
+  });
+
+  let attemptId = "";
+  await test.step("4. the junior takes the quiz and passes", async () => {
+    for (const { question, options, correct_option } of SECRET_QUIZ) {
+      await junior
+        .getByRole("group", { name: new RegExp(question.replace("?", "\\?")) })
+        .getByLabel(options[correct_option])
+        .check();
+    }
+    await junior.getByRole("button", { name: "Submit answers" }).click();
+    await expect(junior.getByRole("status").filter({ hasText: "Passed" })).toContainText(
+      "2 of 2 (100%)",
+    );
+    await expect(junior.getByText("You completed this module.")).toBeVisible();
+    const href = await junior
+      .getByRole("link", { name: /See answers of attempt 1/ })
+      .getAttribute("href");
+    attemptId = href!.split("/").pop()!;
+  });
+
+  await test.step("5. the progress page shows it", async () => {
+    await junior.goto("/learning/progress");
+    const completed = junior.getByText("Modules completed");
+    await expect(completed.locator("xpath=following-sibling::dd")).not.toHaveText("0");
+    await expect(junior.getByText(`Completed ${SECRETS}`)).toBeVisible();
+    await expect(junior.getByText(/Working knowledge \(3\) · target 3/).first()).toBeVisible();
+  });
+
+  await test.step("another junior cannot see these learning records", async () => {
+    const other = await signIn(browser, "junior2");
+    expect((await api(other, "GET", `/learning/quiz-attempts/${attemptId}`)).status()).toBe(404);
+    const me = await (await api(junior, "GET", "/users/me")).json();
+    expect((await api(other, "GET", `/learning/progress/${me.id}`)).status()).toBe(404);
+    const theirs = await (await api(other, "GET", "/learning/progress/me")).json();
+    expect(JSON.stringify(theirs)).not.toContain(SECRETS);
   });
 });
 

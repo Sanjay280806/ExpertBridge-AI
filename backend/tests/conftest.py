@@ -111,7 +111,7 @@ def _password_hash() -> str:
 
 @pytest.fixture(autouse=True)
 def users(_database, _password_hash, monkeypatch) -> Iterator[dict[str, User]]:
-    """Every test starts with empty tables and the seven demo accounts."""
+    """Every test starts with empty tables and the eight demo accounts."""
     tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
     with get_engine().begin() as connection:
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))

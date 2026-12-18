@@ -373,7 +373,7 @@ def test_an_edit_changes_nothing_for_readers_or_the_ai_until_it_is_approved(sign
     assert CODE not in str(after)
 
 
-def test_an_approved_version_replaces_every_field_of_its_article(sign_in, documents, db, users):
+def test_an_approved_version_replaces_every_field_of_its_article(sign_in, documents, db, users):  # noqa: F811
     meera = sign_in("mentor1")
     article = _approved(sign_in, tags=["old"], related_source_ids=[documents["all"]])
     category = db.scalar(select(Category.id).where(Category.name == "Databases and SQL"))
@@ -593,7 +593,7 @@ def test_two_people_write_a_new_version_at_once(sign_in, db, users, monkeypatch)
     assert _count(db, KnowledgeArticle) == 2
 
 
-def test_what_the_form_cannot_show_stays_in_a_new_version(sign_in, documents, db, users):
+def test_what_the_form_cannot_show_stays_in_a_new_version(sign_in, documents, db, users):  # noqa: F811
     """Tomas is not in Payments, so that document is missing in the form. So are a person who was
     let in alone, and a category that was closed."""
     category = db.scalar(select(Category.id).where(Category.name == "Databases and SQL"))
@@ -689,7 +689,11 @@ def test_the_readers_change_only_when_a_new_version_is_approved(sign_in, db, wid
 
 @pytest.mark.parametrize("document_first", [True, False])
 def test_a_related_document_is_replaced_while_a_new_version_is_approved(
-    sign_in, documents, db, monkeypatch, document_first
+    sign_in,
+    documents,  # noqa: F811
+    db,
+    monkeypatch,
+    document_first,
 ):
     """The article must not be left with the archived document, and nobody waits for ever."""
     admin, meera, reviewer = sign_in("admin"), sign_in("mentor1"), sign_in("reviewer")
@@ -824,7 +828,7 @@ def test_the_audit_log_follows_a_new_version_without_its_words(sign_in, db):
         assert secret not in written
 
 
-def test_existing_articles_survive_the_migrations_for_reviews_and_versions(empty_database):
+def test_existing_articles_survive_the_migrations_for_reviews_and_versions(empty_database):  # noqa: F811
     """Migrations 0020 and 0021: an approved text becomes version 1. The way back keeps it, and
     removes only what the earlier database has no place for."""
     db, approved_at = empty_database, datetime(2026, 12, 1, 10, tzinfo=UTC)

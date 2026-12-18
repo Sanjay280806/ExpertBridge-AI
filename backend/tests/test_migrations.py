@@ -230,7 +230,7 @@ def test_reviews_of_reports_can_be_taken_away_again(empty_database):
     db.commit()
     for refused in ("report_id = NULL", "ticket_id = :ticket"):  # from nowhere, or from both
         with pytest.raises(IntegrityError):
-            run(f"UPDATE ai_answer_reviews SET {refused} WHERE id = :reviewer")
+            run(f"UPDATE ai_answer_reviews SET {refused} WHERE id = :reviewer")  # noqa: S608
         db.rollback()
 
     _move(db, "0023", up=False)

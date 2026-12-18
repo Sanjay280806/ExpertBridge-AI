@@ -7,6 +7,10 @@ export type Permission =
   | "knowledge.manage"
   | "system.view"
   | "answers.review"
+  | "learning.manage"
+  | "learning.assign"
+  | "mentors.request"
+  | "mentoring.provide"
   /** Write articles: from a ticket they resolved, or without a ticket. */
   | "articles.propose"
   /** Approve or reject articles, never one they wrote, own or changed (decision D16). */
@@ -20,11 +24,24 @@ export type Me = {
   email: string;
   job_title: string | null;
   experience_level: string | null;
+  /** The day the person started, such as "2026-09-01". */
+  onboarding_date: string | null;
+  /** Your own uploaded picture. The address changes with each new one. */
+  avatar_url: string | null;
   roles: string[];
   permissions: Permission[];
   is_demo: boolean;
   team: Team | null;
+  /** The team's department, or the person's own when they have no team. */
+  department: string | null;
+  /** False until the welcome steps are done. Until then every page leads to /welcome. */
+  onboarding_completed: boolean;
 };
+
+/** The fields a person may change in their own profile. Roles and teams are not among them. */
+export type ProfileChanges = Partial<
+  Pick<Me, "name" | "email" | "job_title" | "experience_level" | "onboarding_date">
+> & { current_password?: string };
 
 export type Team = { id: string; name: string; department: string };
 
@@ -595,7 +612,11 @@ export type NotificationType =
   | "article_reviewed"
   | "article_assigned"
   | "article_flagged"
-  | "answer_reviewed";
+  | "answer_reviewed"
+  | "learning_assigned"
+  | "mentor_request_received"
+  | "mentor_request_accepted"
+  | "mentor_request_declined";
 
 /** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
@@ -604,7 +625,7 @@ export type AppNotification = {
   title: string;
   body: string;
   /** What opens on a click. The page checks access again. */
-  target_type: "ticket" | "article" | "conversation";
+  target_type: "ticket" | "article" | "conversation" | "learning_module" | "mentor_request";
   target_id: string;
   /** Null while unread. */
   read_at: string | null;
@@ -644,6 +665,14 @@ export type Dashboard = {
     recent_mentor_feedback: MentorFeedback[];
     /** `latest` holds the newest ones, read or not. */
     notifications: { unread: number; latest: AppNotification[] };
+    /** The biggest skill gaps first, at most three. */
+    learning_recommendations: Recommendation[];
+    /** Assigned or recommended by a mentor or administrator, not finished yet. At most three. */
+    learning_assignments: MyAssignment[];
+    learning_counts: LearningCounts;
+    /** Slice 5.8: your active mentor, and your open request to become someone's mentee. */
+    my_mentor: MentorProfile | null;
+    mentor_request: MentorRequest | null;
   };
   mentor: {
     unassigned: Page<TicketSummary>;
@@ -719,4 +748,337 @@ export type IngestionHealth = {
   worker_status: ComponentStatus;
   counts: Record<KnowledgeSource["status"], number>;
   failed: Page<KnowledgeSource>;
+};
+
+// --- Learning (slice 5.1) ----------------------------------------------------------------------
+
+/** 1 "New to it" to 5 "Expert". */
+export type SkillLevel = 1 | 2 | 3 | 4 | 5;
+
+/** A skill with your own levels. Nobody else's levels are ever sent. */
+export type Skill = {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  target_level: number;
+  self_assessed_level: number | null;
+  /** From passed quizzes only. */
+  assessed_level: number | null;
+  current_level: number | null;
+  /** Chosen by you as a skill to develop. */
+  is_learning_goal: boolean;
+};
+
+export type Difficulty = "beginner" | "intermediate" | "advanced";
+
+export type Enrollment = {
+  status: "enrolled" | "completed";
+  enrolled_at: string;
+  completed_at: string | null;
+  completed_lessons: number;
+};
+
+export type LearningModule = {
+  id: string;
+  title: string;
+  description: string | null;
+  skill_id: string;
+  skill_name: string;
+  difficulty: Difficulty;
+  estimated_minutes: number;
+  lesson_count: number;
+  question_count: number;
+  enrollment: Enrollment | null;
+};
+
+export type Lesson = {
+  id: string;
+  title: string;
+  content_markdown: string;
+  sort_order: number;
+  completed: boolean;
+};
+
+/** Never the correct option: that comes only with a result. */
+export type QuizQuestion = { id: string; question: string; options: string[] };
+
+export type QuizAttempt = {
+  id: string;
+  module_id: string;
+  module_title: string;
+  /** 1 for the first attempt at this quiz, 2 for the second, and so on. */
+  number: number;
+  score: number;
+  total_questions: number;
+  percent: number;
+  passed: boolean;
+  attempted_at: string;
+  /** False for attempts made before answers were kept. */
+  can_review: boolean;
+};
+
+export type LearningModuleDetail = LearningModule & {
+  lessons: Lesson[];
+  questions: QuizQuestion[];
+  /** Newest first. */
+  attempts: QuizAttempt[];
+  pass_percent: number;
+};
+
+export type QuizQuestionResult = {
+  question_id: string;
+  question: string;
+  options: string[];
+  chosen: number | null;
+  correct_option: number;
+  correct: boolean;
+  explanation: string | null;
+};
+
+export type QuizResult = {
+  attempt: QuizAttempt;
+  results: QuizQuestionResult[];
+  module: LearningModuleDetail;
+  skill: Skill;
+};
+
+/** One of your own past attempts, as it was answered. `results` is null when not kept. */
+export type QuizReview = {
+  attempt: QuizAttempt;
+  results: QuizQuestionResult[] | null;
+};
+
+export type Recommendation = {
+  module: LearningModule;
+  skill_id: string;
+  skill_name: string;
+  /** Each sentence is one reason, in order. */
+  reasons: string[];
+};
+
+export type LearningProgress = {
+  skills: Skill[];
+  /** The modules you enrolled in, newest first. */
+  modules: LearningModule[];
+  completed_modules: number;
+  in_progress_modules: number;
+  completed_lessons: number;
+  /** Newest first. */
+  attempts: QuizAttempt[];
+};
+
+// --- Onboarding (slice 5.3) --------------------------------------------------------------------
+
+export type AssignedMentor = Mentor & { bio: string };
+
+export type Onboarding = {
+  completed: boolean;
+  /** Null when no mentor has been assigned yet. */
+  mentor: AssignedMentor | null;
+  categories: Category[];
+  skills: Skill[];
+  interests: string[];
+  learning_goals: string[];
+};
+
+/** Everything is optional. Job title and experience change only when sent. */
+export type OnboardingChoices = {
+  job_title?: string | null;
+  experience_level?: string | null;
+  interests: string[];
+  learning_goals: string[];
+};
+
+// --- Learning content management (slice 5.4) ---------------------------------------------------
+
+export type ModuleStatus = "draft" | "published" | "archived";
+
+export type ManagedModuleSummary = {
+  id: string;
+  title: string;
+  description: string;
+  skill_id: string;
+  skill_name: string;
+  difficulty: Difficulty;
+  estimated_minutes: number;
+  status: ModuleStatus;
+  lesson_count: number;
+  question_count: number;
+  /** Counts only, never who. */
+  enrolled: number;
+  completed: number;
+  updated_at: string;
+};
+
+export type ManagedLesson = {
+  id: string;
+  title: string;
+  content_markdown: string;
+  sort_order: number;
+};
+
+/** With the answer: only learning managers receive this. */
+export type ManagedQuestion = {
+  id: string;
+  question: string;
+  options: string[];
+  correct_option: number;
+  explanation: string;
+  sort_order: number;
+};
+
+export type ManagedModule = ManagedModuleSummary & {
+  lessons: ManagedLesson[];
+  questions: ManagedQuestion[];
+};
+
+export type ModuleFields = Pick<
+  ManagedModuleSummary,
+  "title" | "description" | "skill_id" | "difficulty" | "estimated_minutes"
+>;
+
+export type QuestionFields = Pick<
+  ManagedQuestion,
+  "question" | "options" | "correct_option" | "explanation"
+>;
+
+// --- Goals, interests, rating history and assignments (slice 5.6) ------------------------------
+
+export type SkillRating = {
+  skill_id: string;
+  skill_name: string;
+  level: SkillLevel;
+  created_at: string;
+};
+
+export type Interests = { categories: Category[]; selected: string[] };
+
+/** Only what is needed to choose the person. Never their progress. */
+export type Learner = { id: string; name: string; job_title: string | null; team: string | null };
+
+export type AssignmentKind = "recommended" | "assigned";
+
+export type AssignmentFields = {
+  user_id: string;
+  module_id: string;
+  kind: AssignmentKind;
+  note: string;
+  due_date: string | null;
+};
+
+/** For the person who sent it. Never the learner's progress. */
+export type GivenAssignment = {
+  id: string;
+  learner: Learner;
+  module_id: string;
+  module_title: string;
+  skill_name: string;
+  difficulty: Difficulty;
+  kind: AssignmentKind;
+  note: string;
+  due_date: string | null;
+  assigned_by: string | null;
+  created_at: string;
+};
+
+/** For the learner, with their own progress in `module.enrollment`. */
+export type MyAssignment = {
+  id: string;
+  module: LearningModule;
+  kind: AssignmentKind;
+  note: string;
+  due_date: string | null;
+  /** "Your mentor Meera Iyer", or an administrator's name. */
+  by: string;
+  created_at: string;
+};
+
+export type LearningCounts = {
+  in_progress_modules: number;
+  completed_modules: number;
+  open_assignments: number;
+};
+
+// --- Progress over time, sharing and confidence checks (slice 5.7) -----------------------------
+
+export type ProgressEventKind = "enrolled" | "lesson" | "completed" | "quiz" | "rating";
+
+export type ProgressEvent = {
+  at: string;
+  kind: ProgressEventKind;
+  text: string;
+  module_id: string | null;
+};
+
+export type Sharing = {
+  /** Null without a mentor: there is nobody to share with. */
+  mentor: { id: string; name: string; job_title: string | null } | null;
+  shared: boolean;
+  shared_since: string | null;
+};
+
+export type Mentee = { learner: Learner; shared: boolean; shared_since: string | null };
+
+/** Only while the junior shares it with you. Never their confidence checks. */
+export type SharedProgress = {
+  learner: Learner;
+  shared_since: string;
+  progress: LearningProgress;
+  /** Newest first. */
+  history: ProgressEvent[];
+};
+
+export type LearningSettings = { confidence_checks: boolean };
+
+export type ConfidenceSubject = "module" | "ticket";
+export type ConfidenceStage = "before" | "after";
+
+/** Only ever your own. */
+export type ConfidenceCheck = {
+  id: string;
+  subject_type: ConfidenceSubject;
+  subject_id: string;
+  /** The module's title, or the ticket's number and title. */
+  subject_title: string;
+  stage: ConfidenceStage;
+  rating: number;
+  created_at: string;
+};
+
+// --- Mentor directory and requests (slice 5.8) -------------------------------------------------
+
+export type Availability = "available" | "busy" | "away";
+
+/** Only what the organisation permits: no email, no workload, no tickets. */
+export type MentorProfile = Mentor & { bio: string; working_hours: string | null };
+
+export type MentorFilterOptions = {
+  skills: { id: string; name: string }[];
+  categories: Category[];
+  teams: Team[];
+};
+
+export type MentorFilters = { search: string; skillId: string; categoryId: string; teamId: string };
+
+export type MentorProfileFields = {
+  bio: string;
+  expertise_tags: string[];
+  availability_status: Availability;
+  working_hours: string | null;
+  accepting_requests: boolean;
+};
+
+export type MentorRequestStatus = "pending" | "accepted" | "declined" | "cancelled";
+
+export type MentorRequest = {
+  id: string;
+  junior: Person;
+  mentor: Person;
+  message: string;
+  status: MentorRequestStatus;
+  /** Only for a declined request. */
+  decision_reason: string | null;
+  created_at: string;
+  decided_at: string | null;
 };

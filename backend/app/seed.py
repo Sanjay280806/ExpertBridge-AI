@@ -24,6 +24,9 @@ from app.models import (
     KnowledgeArticle,
     KnowledgeArticleVersion,
     KnowledgeSource,
+    LearningAssignment,
+    LearningModule,
+    MentorAssignment,
     MentorProfile,
     Notification,
     Role,
@@ -34,6 +37,7 @@ from app.models import (
 )
 from app.models.knowledge import DEFAULT_CATEGORIES
 from app.schemas import AccessIn, ArticleIn
+from app.seed_learning import seed_learning
 from app.services import articles, audit, knowledge
 from app.services.auth import CurrentUser
 from app.services.files import check_upload
@@ -58,6 +62,7 @@ DEMO_MEMBERS = {
     "mentor1": "Payments",
     "junior2": "Mobile apps",
     "mentor2": "Mobile apps",
+    "junior4": "Payments",
 }
 
 SAMPLE_CATEGORIES = {
@@ -82,6 +87,21 @@ DEMO_USERS = [
     ("junior1", "Arun Kumar", "Graduate Developer", "New graduate", RoleName.JUNIOR),
     ("junior2", "Lena Fischer", "Junior Developer", "One year", RoleName.JUNIOR),
     ("junior3", "Sam Carter", "Developer Intern", "Intern", RoleName.JUNIOR),
+    ("junior4", "Nora Patel", "Graduate Developer", "New graduate", RoleName.JUNIOR),
+]
+# Signs in for the first time in the demo, so sees the welcome page once (slice 5.3). The other
+# accounts are made as already onboarded.
+NEW_JOINERS = {"junior4"}
+# Each junior's own mentor, shown at onboarding. junior3 has none, to show that case.
+DEMO_MENTORS = {"junior1": "mentor1", "junior2": "mentor2", "junior4": "mentor1"}
+# A mentor's recommendation for their junior (slice 5.6): (junior, mentor, module, note).
+DEMO_LEARNING_ASSIGNMENTS = [
+    (
+        "junior1",
+        "mentor1",
+        "SQL fundamentals",
+        "Our services read from PostgreSQL a lot. This will help with the reporting tasks.",
+    ),
 ]
 
 
@@ -161,6 +181,7 @@ def seed_users(db: Session) -> dict[str, User]:
                 job_title=job_title,
                 experience_level=level,
                 password_hash=hash_password(DEMO_PASSWORD),
+                onboarding_completed=key not in NEW_JOINERS,
             )
             db.add(user)
             db.flush()
@@ -175,8 +196,47 @@ def seed_users(db: Session) -> dict[str, User]:
         users[key] = user
     db.flush()
     seed_mentor_profiles(db, users)
+    seed_mentor_assignments(db, users)
     db.commit()
     return users
+
+
+def seed_mentor_assignments(db: Session, users: dict[str, User]) -> None:
+    """Only for a junior without an active mentor, so a change made by hand is kept."""
+    taken = set(db.scalars(select(MentorAssignment.junior_user_id).where(MentorAssignment.active)))
+    for junior, mentor in DEMO_MENTORS.items():
+        if users[junior].id not in taken:
+            db.add(
+                MentorAssignment(
+                    junior_user_id=users[junior].id,
+                    mentor_user_id=users[mentor].id,
+                    assigned_by_user_id=users["admin"].id,
+                )
+            )
+    db.flush()
+
+
+def seed_learning_assignments(db: Session, users: dict[str, User]) -> None:
+    """Only once: a recommendation withdrawn by hand is not made again."""
+    modules = {item.title: item.id for item in db.scalars(select(LearningModule))}
+    for junior, mentor, title, note in DEMO_LEARNING_ASSIGNMENTS:
+        done = db.scalar(
+            select(LearningAssignment.id).where(
+                LearningAssignment.user_id == users[junior].id,
+                LearningAssignment.module_id == modules[title],
+            )
+        )
+        if done is None:
+            db.add(
+                LearningAssignment(
+                    user_id=users[junior].id,
+                    module_id=modules[title],
+                    assigned_by_user_id=users[mentor].id,
+                    kind="recommended",
+                    note=note,
+                )
+            )
+    db.commit()
 
 
 def seed_documents(db: Session, owner_id: uuid.UUID, folder: Path) -> list[uuid.UUID]:
@@ -311,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     with session_scope() as db:
         users = seed_users(db)
         seed_categories(db)
+        seed_learning(db)
+        seed_learning_assignments(db, users)
         print(f"Demo accounts ready: {len(users)}")
         for folder in folders:
             if not folder.is_dir():

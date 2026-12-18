@@ -4,10 +4,14 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity,
   BookText,
+  ClipboardList,
   FileText,
   FlaskConical,
   Gauge,
+  GraduationCap,
+  HeartHandshake,
   House,
+  LibraryBig,
   Inbox,
   LogOut,
   type LucideIcon,
@@ -15,6 +19,7 @@ import {
   MessageCircleQuestion,
   PlugZap,
   TicketCheck,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -32,6 +37,7 @@ import {
 } from "@/components/ui/sheet";
 import { isAllowed, useCurrentUser } from "@/features/auth/session";
 import { NotificationBell } from "@/features/notifications/notification-bell";
+import { Avatar } from "@/features/profile/avatar";
 import { useRefreshOnNotification } from "@/features/notifications/queries";
 import { api, isSignedOut } from "@/lib/api";
 import { roleNames } from "@/lib/format";
@@ -56,13 +62,28 @@ const NAVIGATION: NavItem[] = [
     permission: "assistant.use",
   },
   { href: "/tickets", label: "My tickets", icon: TicketCheck, permission: "tickets.create" },
+  { href: "/learning", label: "Learning", icon: GraduationCap },
+  { href: "/mentors", label: "Find a mentor", icon: Users, permission: "mentors.request" },
   { href: "/queue", label: "Mentor queue", icon: Inbox, permission: "tickets.work" },
   { href: "/articles", label: "Knowledge base", icon: BookText },
+  { href: "/mentoring", label: "Mentoring", icon: HeartHandshake, permission: "mentoring.provide" },
+  {
+    href: "/assign-learning",
+    label: "Assign learning",
+    icon: ClipboardList,
+    permission: "learning.assign",
+  },
   {
     href: "/admin/knowledge",
     label: "Company documents",
     icon: FileText,
     permission: "knowledge.manage",
+  },
+  {
+    href: "/admin/learning",
+    label: "Learning content",
+    icon: LibraryBig,
+    permission: "learning.manage",
   },
   { href: "/admin/ai", label: "AI health", icon: Gauge, permission: "system.view" },
   { href: "/status", label: "System status", icon: Activity, permission: "system.view" },
@@ -182,8 +203,18 @@ function Account() {
 
   return (
     <div className="border-t p-4">
-      <p className="truncate text-sm font-medium">{user.name}</p>
-      <p className="text-xs text-muted-foreground">{roleNames(user.roles)}</p>
+      <Link
+        href="/profile"
+        className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <Avatar user={user} />
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium">{user.name}</span>
+          <span className="block text-xs text-muted-foreground">
+            {roleNames(user.roles)} · Your profile
+          </span>
+        </span>
+      </Link>
       {user.is_demo && (
         <p className="mt-1 text-xs text-muted-foreground">Demo account with fictional data</p>
       )}

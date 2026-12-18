@@ -14,8 +14,13 @@ from app.api.v1 import (
     auth,
     conversations,
     knowledge,
+    learning,
+    learning_assign,
+    learning_manage,
+    learning_progress,
     mentors,
     notifications,
+    profile,
     system,
     tickets,
 )
@@ -63,6 +68,11 @@ def create_app() -> FastAPI:
         tickets,
         mentors,
         notifications,
+        learning,
+        learning_assign,
+        learning_manage,
+        learning_progress,
+        profile,
         admin,
     ):
         api.include_router(module.router)

@@ -67,6 +67,22 @@ CHOICES: dict[str, tuple[str, str]] = {
         "AI answers you reported",
         "A reviewer checks an AI answer that you reported.",
     ),
+    "learning_assigned": (
+        "Learning from your mentor",
+        "Your mentor or an administrator recommends or assigns a learning module to you.",
+    ),
+    "mentor_request_received": (
+        "Requests to mentor",
+        "For mentors: a junior asks you to become their mentor.",
+    ),
+    "mentor_request_accepted": (
+        "Accepted mentor requests",
+        "A mentor accepts your request and becomes your mentor.",
+    ),
+    "mentor_request_declined": (
+        "Declined mentor requests",
+        "A mentor declines your request. The reason is on the Find a mentor page.",
+    ),
 }
 
 

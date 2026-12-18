@@ -584,65 +584,65 @@ A simple version of the whole knowledge loop comes first. The other slices exten
 
 As in Phases 1 and 4, a simple version of the whole loop comes first.
 
-- [ ] **Interface:** rate your own skills, see a recommended module with the reason, enrol, read lessons, take a quiz, and see the result on a progress page. The recommendation also appears on the dashboard
-- [ ] **Backend:** skill catalogue (including Git, SQL, APIs, debugging, testing and security basics) with configurable target levels, enrolment, lesson completion, automatic module completion and server-side quiz scoring
-- [ ] **Recommendation rules:** compare the self-assessment and quiz result with the target level, and recommend the module mapped to that skill. Rules only, not an opaque model, as §7.11 requires
-- [ ] **Demo data:** one complete module, Git basics
-- [ ] **Done when:** a junior rates Git low, is recommended Git basics with an explanation, completes it, and sees progress change
+- [x] **Interface:** rate your own skills, see a recommended module with the reason, enrol, read lessons, take a quiz, and see the result on a progress page. The recommendation also appears on the dashboard
+- [x] **Backend:** skill catalogue (including Git, SQL, APIs, debugging, testing and security basics) with configurable target levels, enrolment, lesson completion, automatic module completion and server-side quiz scoring
+- [x] **Recommendation rules:** compare the self-assessment and quiz result with the target level, and recommend the module mapped to that skill. Rules only, not an opaque model, as §7.11 requires
+- [x] **Demo data:** one complete module, Git basics
+- [x] **Done when:** a junior rates Git low, is recommended Git basics with an explanation, completes it, and sees progress change
 
 ### Slice 5.2: Profile and settings `P1` (§7.1)
 
-- [ ] **Interface:** view and edit name, email, optional avatar, job title, experience level, skills and onboarding date. Role, department and team are shown but cannot be edited by the user
-- [ ] **Backend:** validated updates to permitted fields only
-- [ ] **Done when:** changes are saved and shown across the application, and an attempt to change one's own role is refused
+- [x] **Interface:** view and edit name, email, optional avatar, job title, experience level, skills and onboarding date. Role, department and team are shown but cannot be edited by the user
+- [x] **Backend:** validated updates to permitted fields only
+- [x] **Done when:** changes are saved and shown across the application, and an attempt to change one's own role is refused
 
 ### Slice 5.3: First-login onboarding `P1` (§7.2)
 
-- [ ] **Interface:** confirm role, team, job title and experience, choose interests and skills to develop, and see the assigned mentor. Explain how AI help and escalation work, that AI can be wrong, and that sensitive or high-risk issues should be escalated. Optional fields can be skipped
-- [ ] **Backend:** onboarding status, interests and mentor assignments
-- [ ] **Recommendation rules:** chosen interests and skills feed the first recommendations
-- [ ] **Done when:** a new junior who chooses Git completes onboarding once and arrives at a dashboard that already recommends Git basics
+- [x] **Interface:** confirm role, team, job title and experience, choose interests and skills to develop, and see the assigned mentor. Explain how AI help and escalation work, that AI can be wrong, and that sensitive or high-risk issues should be escalated. Optional fields can be skipped
+- [x] **Backend:** onboarding status, interests and mentor assignments
+- [x] **Recommendation rules:** chosen interests and skills feed the first recommendations
+- [x] **Done when:** a new junior who chooses Git completes onboarding once and arrives at a dashboard that already recommends Git basics
 
 ### Slice 5.4: Learning catalogue and module management `P1` (§7.11, §7.13, §7.14)
 
-- [ ] **Interface:** catalogue with search and filters, lesson reader, and management screens for skills, modules, ordered lessons and quizzes
-- [ ] **Backend:** title, description, skill, level, estimated duration, and draft and published status, for authorised editors only
-- [ ] **Demo data:** SQL fundamentals, API debugging and unit testing modules
-- [ ] **Done when:** an admin creates and publishes a module, and a junior finds and completes it
+- [x] **Interface:** catalogue with search and filters, lesson reader, and management screens for skills, modules, ordered lessons and quizzes
+- [x] **Backend:** title, description, skill, level, estimated duration, and draft and published status, for authorised editors only
+- [x] **Demo data:** SQL fundamentals, API debugging and unit testing modules
+- [x] **Done when:** an admin creates and publishes a module, and a junior finds and completes it
 
 ### Slice 5.5: Quizzes and attempts `P1` (§7.11)
 
-- [ ] **Interface:** results with correct answers and explanations, and attempt history
-- [ ] **Backend:** scores and attempts kept. Answers and explanations are sent only after submission
-- [ ] **Done when:** a second attempt is recorded beside the first, and answers cannot be found in the API response before submission
+- [x] **Interface:** results with correct answers and explanations, and attempt history
+- [x] **Backend:** scores and attempts kept. Answers and explanations are sent only after submission
+- [x] **Done when:** a second attempt is recorded beside the first, and answers cannot be found in the API response before submission
 
 ### Slice 5.6: Better recommendations and assignments `P1` (§7.3, §7.11, §7.12)
 
-- [ ] **Interface:** learning goals, editable self-assessment with history, and a reason on every recommendation. Mentors recommend or assign modules, and admins assign them. Dashboard panels for assigned modules and progress, beside the recommendations from slice 5.1
-- [ ] **Backend:** assignment and recommendation records, with notifications. Mentors can act only for juniors they support
-- [ ] **Recommendation rules:** use gaps, quiz results, interests, goals and mentor feedback. Private chats are never used to judge skills. The page states that scores are not used for employment decisions
-- [ ] **Done when:** changing a self-assessment or goal visibly changes the recommendations and their reasons
+- [x] **Interface:** learning goals, editable self-assessment with history, and a reason on every recommendation. Mentors recommend or assign modules, and admins assign them. Dashboard panels for assigned modules and progress, beside the recommendations from slice 5.1
+- [x] **Backend:** assignment and recommendation records, with notifications. Mentors can act only for juniors they support
+- [x] **Recommendation rules:** use gaps, quiz results, interests, goals and mentor feedback. Private chats are never used to judge skills. The page states that scores are not used for employment decisions
+- [x] **Done when:** changing a self-assessment or goal visibly changes the recommendations and their reasons
 
 ### Slice 5.7: Progress over time and sharing `P1` (§4.2, §5.2, §7.11)
 
-- [ ] **Interface:** progress history, and a choice to share progress with a mentor. Optional before and after confidence checks for modules and resolved tickets, off by default (D19)
-- [ ] **Backend:** sharing consent that can be withdrawn, checked on every request
-- [ ] **Done when:** a mentor sees a junior's progress only while it is shared, and other juniors never do
+- [x] **Interface:** progress history, and a choice to share progress with a mentor. Optional before and after confidence checks for modules and resolved tickets, off by default (D19)
+- [x] **Backend:** sharing consent that can be withdrawn, checked on every request
+- [x] **Done when:** a mentor sees a junior's progress only while it is shared, and other juniors never do
 
 ### Slice 5.8: Find and request a mentor `P1` (§7.3, §7.10)
 
-- [ ] **Interface:** mentor directory and profiles with name, role, team, expertise and availability, and search by skill, category and team. Mentors edit their bio, expertise, availability, working hours and whether they accept requests. Juniors request a mentor, and mentors accept or decline with a reason. Quick link on the junior dashboard
-- [ ] **Backend:** only permitted fields are returned. Acceptance creates the mentor relationship and sends notifications
-- [ ] **Done when:** a junior finds a SQL mentor, sends a request, and sees the accepted mentor on the dashboard
+- [x] **Interface:** mentor directory and profiles with name, role, team, expertise and availability, and search by skill, category and team. Mentors edit their bio, expertise, availability, working hours and whether they accept requests. Juniors request a mentor, and mentors accept or decline with a reason. Quick link on the junior dashboard
+- [x] **Backend:** only permitted fields are returned. Acceptance creates the mentor relationship and sends notifications
+- [x] **Done when:** a junior finds a SQL mentor, sends a request, and sees the accepted mentor on the dashboard
 
 Session scheduling is P2 and is in Phase 7.
 
 ### Verify Phase 5
 
-- [ ] **Journey D** passes in Playwright
-- [ ] Recommendation and quiz-scoring rules have unit tests, including the explanations
-- [ ] One junior cannot view another's learning records
-- [ ] The core workflow still passes its automated tests
+- [x] **Journey D** passes in Playwright
+- [x] Recommendation and quiz-scoring rules have unit tests, including the explanations
+- [x] One junior cannot view another's learning records
+- [x] The core workflow still passes its automated tests
 
 ---
 

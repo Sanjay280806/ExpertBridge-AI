@@ -57,6 +57,7 @@ import { TicketArticle } from "@/features/articles/ticket-article";
 import { AIAnswer } from "@/features/assistant/ai-answer";
 import { HumanReviewCard, VERDICTS } from "@/features/assistant/human-review";
 import { useCurrentUser } from "@/features/auth/session";
+import { ConfidenceCard } from "@/features/learning-progress/parts";
 import { errorMessage, isNotFound } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -267,6 +268,14 @@ function TicketDetails({ ticket }: { ticket: Ticket }) {
             </section>
           )}
         <TicketArticle ticket={ticket} />
+
+        {ticket.created_by.id === user.id && (
+          <ConfidenceCard
+            subjectType="ticket"
+            subjectId={ticket.id}
+            finished={ticket.status === "resolved" || ticket.status === "closed"}
+          />
+        )}
 
         <section aria-labelledby="request" className="rounded-xl border bg-card p-4">
           <h2 id="request" className="mb-2 text-sm font-medium text-muted-foreground">

@@ -38,6 +38,15 @@ def test_an_empty_system_gives_empty_parts(sign_in):
         "open_tickets": NOTHING,
         "recent_mentor_feedback": [],
         "notifications": {"unread": 0, "latest": []},
+        "learning_recommendations": [],
+        "learning_assignments": [],
+        "learning_counts": {
+            "in_progress_modules": 0,
+            "completed_modules": 0,
+            "open_assignments": 0,
+        },
+        "my_mentor": None,
+        "mentor_request": None,
     }
     nothing_to_count = {"total": 0, "by_status": {}, "by_priority": {}}
     no_work = {

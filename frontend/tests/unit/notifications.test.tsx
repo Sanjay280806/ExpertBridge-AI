@@ -167,6 +167,24 @@ function stayOnPage() {
   return () => document.removeEventListener("click", stay, true);
 }
 
+test("a learning notification opens the module, not a ticket", async () => {
+  notificationApi([
+    {
+      ...reply,
+      id: "n3",
+      type: "learning_assigned",
+      title: "Recommended: SQL fundamentals",
+      body: "Your mentor Meera Iyer recommended it to you.",
+      target_type: "learning_module",
+      target_id: "module-sql",
+    },
+  ]);
+  show(<NotificationsView />, junior);
+  const link = await screen.findByRole("link", { name: /Recommended: SQL fundamentals/ });
+  expect(link).toHaveAttribute("href", "/learning/modules/module-sql");
+  expect(link).toHaveTextContent("Learning");
+});
+
 test("opening a notification goes to its ticket and marks it as read once", async () => {
   const calls = notificationApi([reply, resolved]);
   show(<NotificationsView />, junior);
@@ -433,6 +451,11 @@ describe("polling", () => {
         recent_conversations: [],
         open_tickets: { items: [], total: 0 },
         recent_mentor_feedback: [],
+        learning_recommendations: [],
+        learning_assignments: [],
+        learning_counts: { in_progress_modules: 0, completed_modules: 0, open_assignments: 0 },
+        my_mentor: null,
+        mentor_request: null,
         notifications: { unread: items.length, latest: items },
       },
       mentor: null,

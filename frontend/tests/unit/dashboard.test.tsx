@@ -31,6 +31,11 @@ const empty: Dashboard = {
     recent_conversations: [],
     open_tickets: { items: [], total: 0 },
     recent_mentor_feedback: [],
+    learning_recommendations: [],
+    learning_assignments: [],
+    learning_counts: { in_progress_modules: 0, completed_modules: 0, open_assignments: 0 },
+    my_mentor: null,
+    mentor_request: null,
     notifications: { unread: 0, latest: [] },
   },
   mentor: null,
@@ -108,6 +113,7 @@ test("the quick links open things that exist", async () => {
     ["Knowledge base", "/articles"],
     ["My tickets", "/tickets"],
     ["Notifications", "/notifications"],
+    ["Find a mentor", "/mentors"],
   ]);
   // The form asks for its choices only once it is open.
   expect(calls.map((call) => call.path)).not.toContain("/tickets/form-options");
@@ -128,6 +134,43 @@ test("every empty panel says what to do next", async () => {
   const notifications = await panel("Notifications");
   expect(notifications).toHaveTextContent("No notifications yet");
   expect(notifications).not.toHaveTextContent("unread");
+});
+
+test("the learning panel shows what a mentor assigned, with counts only for the person", async () => {
+  home(
+    employee({
+      learning_assignments: [
+        {
+          id: "assignment-1",
+          module: {
+            id: "module-sql",
+            title: "SQL fundamentals",
+            description: null,
+            skill_id: "skill-sql",
+            skill_name: "SQL",
+            difficulty: "beginner",
+            estimated_minutes: 40,
+            lesson_count: 4,
+            question_count: 4,
+            enrollment: null,
+          },
+          kind: "recommended",
+          note: "",
+          due_date: null,
+          by: "Your mentor Meera Iyer",
+          created_at: "2026-12-10T09:00:00Z",
+        },
+      ],
+      learning_counts: { in_progress_modules: 2, completed_modules: 1, open_assignments: 1 },
+    }),
+  );
+  const learning = await panel("Your learning");
+  expect(learning).toHaveTextContent("2 in progress, 1 completed. Only you see your progress.");
+  expect(within(learning).getByText("Recommended by your mentor Meera Iyer")).toBeInTheDocument();
+  expect(within(learning).getByRole("link", { name: /^SQL fundamentals/ })).toHaveAttribute(
+    "href",
+    "/learning/modules/module-sql",
+  );
 });
 
 test("open tickets show their status in words, and conversations link to themselves", async () => {
@@ -281,6 +324,8 @@ test("a mentor sees what waits for them first, then the queue and their own work
     "Recent mentor feedback",
     "Recent conversations",
     "Notifications",
+    "Recommended learning",
+    "Your learning",
   ]);
 });
 

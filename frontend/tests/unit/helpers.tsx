@@ -14,9 +14,13 @@ export const junior: Me = {
   job_title: "Junior developer",
   experience_level: "junior",
   roles: ["junior"],
-  permissions: ["assistant.use", "tickets.create"],
+  permissions: ["assistant.use", "tickets.create", "mentors.request"],
+  onboarding_date: null,
+  avatar_url: null,
   is_demo: true,
   team: { id: "team-payments", name: "Payments", department: "Engineering" },
+  department: "Engineering",
+  onboarding_completed: true,
 };
 
 export const mentor: Me = {
@@ -24,7 +28,14 @@ export const mentor: Me = {
   id: "mentor-1",
   name: "Meera Iyer",
   roles: ["mentor"],
-  permissions: ["assistant.use", "tickets.create", "tickets.work", "articles.propose"],
+  permissions: [
+    "assistant.use",
+    "tickets.create",
+    "tickets.work",
+    "learning.assign",
+    "mentoring.provide",
+    "articles.propose",
+  ],
 };
 
 export const reviewer: Me = {
@@ -164,10 +175,21 @@ export class Sse {
   }
 }
 export const sse = (...events: [string, unknown][]) => new Sse(events);
-type Call = { method: string; path: string; body: unknown; headers: Headers };
+export type Call = { method: string; path: string; body: unknown; headers: Headers };
 
 /** The bell in the app shell asks this on every page, so a test only names it when it matters. */
-const ALWAYS: Record<string, unknown> = { "GET /notifications/unread-count": { unread: 0 } };
+// Answers that most pages need and few tests care about. A test can give its own instead.
+const ALWAYS: Record<string, unknown> = {
+  "GET /notifications/unread-count": { unread: 0 },
+  "GET /users/me/interests": { categories: [], selected: [] },
+  "GET /learning/assignments/me": [],
+  // Slice 5.7: no mentor to share with, no history, confidence checks off.
+  "GET /learning/sharing": { mentor: null, shared: false, shared_since: null },
+  "GET /learning/progress/me/history": [],
+  "GET /learning/settings": { confidence_checks: false },
+  "GET /learning/mentees": [],
+  "GET /confidence-checks/me": [],
+};
 
 /** Answers API calls from a list such as { "GET /tickets/1": ticket }. Returns the calls made. */
 export function mockApi(
