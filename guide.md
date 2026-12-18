@@ -154,14 +154,14 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
    We use TanStack Query for data from the API, and normal React state for everything else. Are you starting a new page?
    ```
 
-3. **Junior:** press **F5** to refresh the ticket page. Show the reply, write "Yes, a new profile page. Thank you!", and click **Send reply**.
-4. **Mentor:** press **F5**, click **Resolve ticket**, write a short summary, and click **Resolve ticket** again. For example:
+3. **Junior:** wait a few seconds. The bell shows a new notification and the reply appears by itself, within 15 to 30 seconds (**F5** shows it at once). Write "Yes, a new profile page. Thank you!", and click **Send reply**.
+4. **Mentor:** the answer appears by itself too. Click **Resolve ticket**, write a short summary, and click **Resolve ticket** again. For example:
 
    ```text
    Use TanStack Query for API data and normal React state for the rest.
    ```
 
-5. **Junior:** press **F5**. The green **Resolution** is at the top.
+5. **Junior:** the bell rises again, and the green **Resolution** appears at the top.
 
 > **Say:** "Boxes from the AI assistant are blue, replies from a mentor are orange, and the final solution is green. Each one has a written label, so everyone knows who wrote what."
 
@@ -175,7 +175,7 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
 
 ### End
 
-> **Say:** "This is Phase 1: the complete workflow, from the document to the solved question. The next phases add PDF files, better answers, notifications, reusable knowledge articles and learning modules."
+> **Say:** "This is the complete workflow, from the document to the solved question. The next phases add reusable knowledge articles, learning modules and administration."
 
 ## 4. Questions you may get
 
