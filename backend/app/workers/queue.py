@@ -1,6 +1,7 @@
 """How the API hands work to the background worker."""
 
 import uuid
+from typing import Any
 
 
 class QueueUnavailable(Exception):
@@ -8,15 +9,27 @@ class QueueUnavailable(Exception):
 
 
 def enqueue_ingestion(source_id: uuid.UUID) -> None:
+    from app.workers.tasks import ingest_document
+
+    _send(ingest_document, source_id)
+
+
+def enqueue_article(article_id: uuid.UUID) -> None:
+    """Makes an approved article searchable (slice 4.1)."""
+    from app.workers.tasks import index_article
+
+    _send(index_article, article_id)
+
+
+def _send(task: Any, record_id: uuid.UUID) -> None:
     from kombu.exceptions import OperationalError
     from redis.exceptions import RedisError
 
     from app.core.logging import request_id_var
-    from app.workers.tasks import ingest_document
 
     try:
-        ingest_document.apply_async(
-            args=[str(source_id)],
+        task.apply_async(
+            args=[str(record_id)],
             kwargs={"request_id": request_id_var.get()},
             retry=True,
             retry_policy={"max_retries": 2, "interval_start": 0.2},

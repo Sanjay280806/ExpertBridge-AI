@@ -2,7 +2,7 @@
 
 The questions live in data/evaluation/questions.json. Each lists the document that holds its
 answer, or none when the correct result is "not enough evidence". Only the documents named in the
-file are searched, so other documents on the system do not change the result.
+file are searched, so other documents and approved articles do not change the result.
 
 A citation being present does not prove that an answer is right. The groundedness sheet lets a
 person rate each answer against its sources.

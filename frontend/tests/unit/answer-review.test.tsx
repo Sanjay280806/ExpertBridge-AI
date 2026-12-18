@@ -109,9 +109,44 @@ test("the assigned mentor compares the AI answer and its sources with the resolu
     "The answer is wrong and should not be followed.",
   );
   expect(within(panel).getByRole("checkbox", { name: "Suitable for reuse" })).not.toBeChecked();
-  // Not built before Phase 4, so it is labelled and not a button.
-  expect(within(panel).getByText("Planned")).toBeInTheDocument();
-  expect(within(panel).queryByRole("button", { name: /knowledge article/i })).toBeNull();
+  // The article starts beside the resolution (slice 4.1), so the form only says where.
+  expect(panel).toHaveTextContent("choose “Propose article” below the resolution");
+  expect(within(panel).queryByText("Planned")).toBeNull();
+  expect(within(panel).queryByRole("button", { name: /article/i })).toBeNull();
+});
+
+test("once the ticket has an article, the form does not point to a button that is gone", async () => {
+  ticketApi({
+    ...working,
+    status: "resolved",
+    resolution_summary: "Use git revert on shared branches.",
+    article: { id: "article-1", title: "Undo a commit", status: "pending_review" },
+    allowed_actions: ["close", "reopen", "review_answer", "note"],
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  const form = await openReview();
+  expect(form).not.toHaveTextContent("Propose article");
+  expect(form).toHaveTextContent("Your corrected answer is not added to it.");
+  expect(within(form).getByRole("link", { name: /^Undo a commit/ })).toHaveAttribute(
+    "href",
+    "/articles/article-1",
+  );
+});
+
+test("an article that belongs to somebody else takes no correction either", async () => {
+  ticketApi({
+    ...working,
+    status: "resolved",
+    resolution_summary: "Use git revert on shared branches.",
+    article_owner: { id: "mentor-9", name: "Daniel Okafor", job_title: null },
+    allowed_actions: ["close", "reopen", "review_answer", "note"],
+  });
+  show(<TicketView id="ticket-1" />, mentor);
+  const form = await openReview();
+  expect(form).not.toHaveTextContent("Propose article");
+  expect(form).toHaveTextContent(
+    "This ticket already has an article, which is not open to you. Your corrected answer is not added to it.",
+  );
 });
 
 test("before resolving, the panel says the review can wait", async () => {

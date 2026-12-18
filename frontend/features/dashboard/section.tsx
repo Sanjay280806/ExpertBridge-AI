@@ -46,6 +46,16 @@ export function Section({
   );
 }
 
+/** A number with its name, inside a `dl`. */
+export function Figure({ name, value }: { name: string; value: number | string }) {
+  return (
+    <div className="flex min-w-0 flex-col-reverse justify-end">
+      <dt className="text-xs text-muted-foreground">{name}</dt>
+      <dd className="text-lg font-semibold tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
 /** Two panels beside each other on a wide screen, below each other on a phone. */
 export function Columns({ children }: { children: ReactNode }) {
   return (

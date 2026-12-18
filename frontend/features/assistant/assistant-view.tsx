@@ -342,14 +342,18 @@ function MessageItem({
             />
           }
         />
-        {/* A mentor's review from one of the employee's tickets, under the unchanged original. */}
+        {/* By the mentor of one of the employee's tickets, or by a reviewer of their report. */}
         {review && (
           <HumanReviewCard
             className="mt-2 ml-4 sm:ml-8"
+            by={review.ticket_id ? "senior employee" : "reviewer"}
             review={{
               ...review,
               reviewer: review.reviewer_name,
-              ticket: { id: review.ticket_id, number: review.ticket_number },
+              ticket:
+                review.ticket_id && review.ticket_number
+                  ? { id: review.ticket_id, number: review.ticket_number }
+                  : undefined,
             }}
           />
         )}

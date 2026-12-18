@@ -57,7 +57,8 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
       <CircleAlert aria-hidden className="size-4 shrink-0 text-destructive" />
       <p className="min-w-0 flex-1">{errorMessage(error)}</p>
       {onRetry && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        // A button without a type would send the form that it stands in.
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           <RotateCw aria-hidden /> Try again
         </Button>
       )}
@@ -97,6 +98,7 @@ export function LoadMore({
     <div className={cn("flex flex-col items-center gap-2", className)}>
       {list.isFetchNextPageError && <ErrorState error={list.error} />}
       <Button
+        type="button"
         variant="ghost"
         size="sm"
         disabled={list.isFetchingNextPage}

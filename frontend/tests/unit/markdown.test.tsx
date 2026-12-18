@@ -89,6 +89,47 @@ test.each([
   expect(container.querySelector("h1, em, strong")).toBeNull();
 });
 
+// The AI gets the text of an article as it was written, so its reviewer must see every word of it.
+test.each([
+  "[password]: Winter2026!",
+  "[//]: # (Customer ACME, contact Jane Doe)",
+  "[^1]: see the wiki",
+  "[ERROR]: E1234",
+  String.raw`\\files01\share\tools and C:\[temp]\_out`,
+  "delete src/*.ts and test/*.ts",
+  "copy src/**/*.ts and test/**/*.ts",
+  "call __init__ and _private_ or 2*3*4",
+  "&lt; stays &lt;",
+  "Is it safe?\n===",
+])("an article hides nothing: %s", (text) => {
+  const { container } = render(<Markdown article>{text}</Markdown>);
+  expect(container.textContent).toBe(text);
+});
+
+test("an article can use headings and bold text", () => {
+  const { container } = render(
+    <Markdown article>
+      {"## Repair\n\n**Step 1:** stop it (**not** later).\n\n- **Wait**"}
+    </Markdown>,
+  );
+  expect(screen.getByRole("heading", { name: "Repair" })).toBeInTheDocument();
+  expect([...container.querySelectorAll("strong")].map((bold) => bold.textContent)).toEqual([
+    "Step 1:",
+    "not",
+    "Wait",
+  ]);
+  expect(container.textContent).not.toContain("*");
+});
+
+test.each([true, false])("a table shows cells without a heading (article: %s)", (article) => {
+  render(
+    <Markdown article={article} keepLines={!article}>
+      {"| Name | Use |\n|---|---|\n| cache | build | old password |"}
+    </Markdown>,
+  );
+  expect(screen.getByRole("cell", { name: "old password" })).toBeInTheDocument();
+});
+
 test.each([
   ["- restarted\n- installed again\nNothing worked.", "installed again\nNothing worked."],
   ["1. Open the page\nIt shows a spinner", "Open the page\nIt shows a spinner"],

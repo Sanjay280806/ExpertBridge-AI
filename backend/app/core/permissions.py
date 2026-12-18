@@ -29,16 +29,28 @@ class Permission(StrEnum):
     VIEW_SYSTEM = "system.view"
     # Reported AI answers: only the reported question and answer, never the conversation (D15).
     REVIEW_ANSWERS = "answers.review"
+    # Write articles: from a ticket they resolved (slice 4.1), or without one (slice 4.2).
+    PROPOSE_ARTICLES = "articles.propose"
+    # Approve or reject articles, never one they wrote, own or changed (decision D16).
+    REVIEW_ARTICLES = "articles.review"
 
 
 _EVERYONE = {Permission.USE_ASSISTANT, Permission.CREATE_TICKET}
 
 ROLE_PERMISSIONS: dict[str, set[Permission]] = {
     RoleName.JUNIOR: _EVERYONE,
-    RoleName.MENTOR: _EVERYONE | {Permission.WORK_TICKETS},
-    RoleName.REVIEWER: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.REVIEW_ANSWERS},
+    RoleName.MENTOR: _EVERYONE | {Permission.WORK_TICKETS, Permission.PROPOSE_ARTICLES},
+    # Only reviewers approve articles for general reuse, not administrators (spec section 7.8).
+    RoleName.REVIEWER: _EVERYONE
+    | {
+        Permission.MANAGE_KNOWLEDGE,
+        Permission.REVIEW_ANSWERS,
+        Permission.PROPOSE_ARTICLES,
+        Permission.REVIEW_ARTICLES,
+    },
     # Administrators cannot open tickets or conversations that are not their own (decision D17).
-    RoleName.ADMIN: _EVERYONE | {Permission.MANAGE_KNOWLEDGE, Permission.VIEW_SYSTEM},
+    RoleName.ADMIN: _EVERYONE
+    | {Permission.MANAGE_KNOWLEDGE, Permission.VIEW_SYSTEM, Permission.PROPOSE_ARTICLES},
 }
 
 

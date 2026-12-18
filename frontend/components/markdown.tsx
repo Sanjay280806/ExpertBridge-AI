@@ -11,12 +11,13 @@ import { cn } from "@/lib/utils";
 
 type MarkdownNode = {
   type: string;
-  position?: { start: { offset?: number } };
+  position?: { start: { offset?: number }; end: { offset?: number } };
   value?: string;
   label?: string | null;
   url?: string;
   alt?: string | null;
   spread?: boolean;
+  align?: unknown[] | null;
   children?: MarkdownNode[];
 };
 
@@ -24,22 +25,25 @@ type MarkdownNode = {
 const NO_HTML = ["htmlFlow", "htmlText"];
 
 /**
- * Also switched off for text typed by people, who do not expect it: src/*.ts, \\server\share,
- * __init__.py and "# a comment" would change. Code, lists, quotes, links and tables still work.
+ * Also switched off for articles, because these rules hide or change text: "[password]: 1234" on
+ * its own line would disappear, and \\server\share would lose a character. The AI gets the text as
+ * it was written, so a reviewer must see the same.
  */
-const AS_TYPED = [
+const NOTHING_HIDDEN = [
   ...NO_HTML,
-  "attention",
-  "strikethrough",
   "characterEscape",
   "characterReference",
   "hardBreakEscape",
-  "headingAtx",
   "setextUnderline",
-  "thematicBreak",
   "definition",
   "gfmFootnoteDefinition",
 ];
+
+/**
+ * Also switched off for text typed by people, who do not expect it: src/*.ts, __init__.py and
+ * "# a comment" would change. Code, lists, quotes, links and tables still work.
+ */
+const AS_TYPED = [...NOTHING_HIDDEN, "attention", "strikethrough", "headingAtx", "thematicBreak"];
 
 /** Removes rules from the parser. The names are those of the micromark library. */
 function withoutRules(this: { data: () => object }, names: string[]) {
@@ -54,13 +58,39 @@ function citationLink(number: string): MarkdownNode {
   return { type: "link", url: `#source-${number}`, children: [{ type: "text", value: number }] };
 }
 
+// "**Bold** text" in an article, and not the stars of a path such as src/**/*.ts.
+const CLEARLY_BOLD = /^(?:^|[\s(|"“])\*\*[^\s*/][^]*(?<![\s*/])\*\*(?:$|[\s.,;:!?)|"”])$/;
+
+/** The marks around a word that were probably meant as text, such as in __init__ or src/*.ts. */
+function marksToKeep(node: MarkdownNode, source: string, article: boolean): string {
+  const start = node.position?.start.offset ?? 0;
+  const end = node.position?.end.offset ?? 0;
+  if (node.type === "strong") {
+    if (source[start] === "_") return "__";
+    const isBold = CLEARLY_BOLD.test(source.slice(Math.max(0, start - 1), end + 1));
+    return article && !isBold ? "**" : "";
+  }
+  return node.type === "emphasis" && article ? source[start] : "";
+}
+
+type KeepOptions = { article: boolean; insideLink?: boolean };
+
 /** Changes the parts that would otherwise lose something the author wrote. */
-function keepContent(node: MarkdownNode, source: string, insideLink = false): void {
+function keepContent(node: MarkdownNode, source: string, options: KeepOptions): void {
+  const { article, insideLink = false } = options;
+  // Cells beyond the last column of the first row would not be shown.
+  if (node.type === "table" && node.align) {
+    const columns = Math.max(...(node.children ?? []).map((row) => row.children?.length ?? 0));
+    while (node.align.length < columns) node.align.push(null);
+  }
   node.children = node.children?.flatMap((child) => {
-    keepContent(child, source, insideLink || child.type.startsWith("link"));
-    // __init__ is a name more often than bold text.
-    if (child.type === "strong" && source[child.position?.start.offset ?? -1] === "_") {
-      const marks: MarkdownNode = { type: "text", value: "__" };
+    keepContent(child, source, {
+      article,
+      insideLink: insideLink || child.type.startsWith("link"),
+    });
+    const kept = marksToKeep(child, source, article);
+    if (kept) {
+      const marks: MarkdownNode = { type: "text", value: kept };
       return [marks, ...(child.children ?? []), marks];
     }
     // An image becomes a link, because loading it could tell another website what was read.
@@ -107,6 +137,7 @@ export function Markdown({
   citations = [],
   onCitation,
   keepLines = false,
+  article = false,
 }: {
   children: string;
   /** Numbers of the sources. [S1] in the text belongs to source 1. */
@@ -114,20 +145,23 @@ export function Markdown({
   onCitation?: (number: number) => void;
   /** For text typed by people, who expect every line and character to stay. */
   keepLines?: boolean;
+  /** For articles: headings and **bold** text work too, and still nothing is hidden. */
+  article?: boolean;
 }) {
+  const linesStay = keepLines || article;
   const citationKey = citations.join(",");
   const remarkPlugins = useMemo((): Options["remarkPlugins"] => {
     const known = new Set(citationKey.split(",").map((number) => `S${number}`));
     return [
       [remarkGfm, { singleTilde: false }],
-      [withoutRules, keepLines ? AS_TYPED : NO_HTML],
+      [withoutRules, keepLines ? AS_TYPED : article ? NOTHING_HIDDEN : NO_HTML],
       () => (tree: unknown, file: unknown) => {
-        keepContent(tree as MarkdownNode, String(file));
-        if (keepLines) keepLinesInLists(tree as MarkdownNode);
+        keepContent(tree as MarkdownNode, String(file), { article });
+        if (linesStay) keepLinesInLists(tree as MarkdownNode);
         linkCitations(tree as MarkdownNode, known);
       },
     ];
-  }, [citationKey, keepLines]);
+  }, [article, citationKey, keepLines, linesStay]);
   const components = useMemo(
     () => createComponents(citationKey, onCitation),
     [citationKey, onCitation],
@@ -137,7 +171,7 @@ export function Markdown({
     return <p className="prose-text whitespace-pre-wrap">{children}</p>;
   }
   return (
-    <div className={cn("prose-text", keepLines && "[&_br]:hidden [&_p]:whitespace-pre-wrap")}>
+    <div className={cn("prose-text", linesStay && "[&_br]:hidden [&_p]:whitespace-pre-wrap")}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         // Highlighting runs after sanitising: it only adds coloured spans to code that is safe.

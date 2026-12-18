@@ -59,16 +59,30 @@ test("a refused login is explained", async () => {
 const admin: Me = {
   ...junior,
   roles: ["admin"],
-  permissions: ["assistant.use", "tickets.create", "knowledge.manage", "system.view"],
+  permissions: [
+    "assistant.use",
+    "tickets.create",
+    "knowledge.manage",
+    "system.view",
+    "articles.propose",
+  ],
 };
 
 test.each([
-  ["a junior", junior, ["Home", "AI assistant", "My tickets"]],
-  ["a mentor", mentor, ["Home", "AI assistant", "My tickets", "Mentor queue"]],
+  ["a junior", junior, ["Home", "AI assistant", "My tickets", "Knowledge base"]],
+  ["a mentor", mentor, ["Home", "AI assistant", "My tickets", "Mentor queue", "Knowledge base"]],
   [
     "an admin",
     admin,
-    ["Home", "AI assistant", "My tickets", "Company documents", "AI health", "System status"],
+    [
+      "Home",
+      "AI assistant",
+      "My tickets",
+      "Knowledge base",
+      "Company documents",
+      "AI health",
+      "System status",
+    ],
   ],
 ])("the menu shows %s only their pages", (_, user, expected) => {
   mockApi({ "GET /ai/status": { mode: "live" } });
@@ -180,7 +194,7 @@ test("the source panel shows a passage word for word", async () => {
 });
 
 test.each([
-  [false, "No approved document fits this question, so the AI model was not asked."],
+  [false, "No approved document or article fits this question, so the AI model was not asked."],
   [true, "The AI model read the closest passages but gave no answer with a valid source."],
 ])("a fixed text is not presented as AI-generated (model asked: %s)", async (asked, reason) => {
   const reply = { ...answer, content: "I do not know.", model_asked: asked, sources: [] };

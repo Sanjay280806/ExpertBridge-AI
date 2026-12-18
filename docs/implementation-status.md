@@ -7,10 +7,12 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
 | 2. Trustworthy AI help | In progress. Slices 2.1 to 2.11 are built and tested |
 | 3. Full mentor collaboration | Built and tested (slices 3.1 to 3.9). The demo for the reviewer is still open |
-| 4. Reusable knowledge | Not started |
+| 4. Reusable knowledge | In progress. Slices 4.1 and 4.2 are built and tested |
 | 5. Learning, profiles and mentor discovery | Not started |
 | 6. Administration, analytics and release | Not started |
 | 7. Optional extensions | Not started |
+
+Phase 4 was started on 18 December 2026 at the project owner's request, while the core workflow gate in section 9 of the plan is still open. On the same day the project owner decided to build all slices of a phase first and to test once at the end of the phase. Slices 4.1 and 4.2 were still tested one by one.
 
 ## What works now
 
@@ -29,6 +31,8 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 - **Notifications (slice 3.8):** the bell on every page shows the number of unread notifications and opens the newest five. The page **Notifications** has the full list with an Unread filter, marks one or all as read, and has one switch for each type. People are told about an assignment, a reply from either side, a request for information, a change of status, a resolution and a reopened ticket. One change gives one person at most one notification, and never the person who made it. An urgent ticket that waits in the queue alerts every mentor who takes requests. The texts name only the ticket and who did what, never a reply, note, reason or resolution, and opening one checks access to the ticket again. Internal notes notify nobody.
 - **News without reloading (slice 3.8):** open pages ask the server at intervals: the bell and an open ticket every 15 seconds, chats with an open ticket and ticket lists every 30 seconds, the home page every minute. Typed text, the cursor and the place on the page stay as they are. New notifications are also announced to screen readers. The pages stop asking in a background tab and 30 minutes after the last input, so a forgotten page still signs out.
 - **Home page (slice 3.9):** everyone sees their role, job and team, **Ask ExpertBridge**, quick links, open tickets with their status, recent mentor feedback (replies, resolutions, and the latest review of each AI answer), recent conversations and notifications. Mentors first see the tickets that wait for them to accept, then the queue and their own tickets with counts by status and priority, and their workload. Every number comes from the database through the same rules as the full pages, and every empty panel says what to do next.
+- **Articles from resolved tickets (slice 4.1):** the mentor of a resolved or closed ticket chooses **Propose article**. The form starts with the ticket's title, the resolution and the latest corrections, and reminds the author to remove names and confidential details. The author writes with a preview, saves a draft and submits it. Reviewers find it under **Articles**, **To review**, and approve it or reject it with a reason; nobody decides on their own article, whatever other roles they have (D16). A rejected article can be corrected and sent again, and every decision is kept. After the approval everyone can read the article and the AI uses it. A cited article is labelled "Knowledge-base approved" and opens from the answer. Drafts, waiting and rejected articles are never used in answers, and other employees get no sign of them. While its ticket is open again, an article cannot be sent or approved.
+- **The full article editor (slice 4.2):** mentors, reviewers and administrators can also write an article without a ticket, with **New article** on the Articles page. The form has a title, summary, text with a preview, category, tags, related documents, an owner, and who can read the article: everyone, selected teams, or a restricted group of teams and roles. People outside get no AI answer from such an article, and for them it does not exist. Only its author, its owner and reviewers can open it as well. The owner looks after the article and can change and send it like its author. Nobody decides on an article that they wrote, own or ever changed. When the author and the owner change it at the same time, the second one is told and keeps the typed text, and nobody can send or approve a version that they have not seen. The page shows the source ticket and each related document only to people who may open those too, and a related document that gets a new version leads to that version. When a reopened ticket is solved by another mentor, the ticket tells that mentor who owns its article.
 - **Exact terms:** error codes, commands and file names in a question are also found word for word with PostgreSQL full-text search, combined with the vector search. The source panel marks the words of the question in each passage.
 - **When something fails:** active users stay signed in: the 30-minute login cookie is renewed with a rotating refresh token. Questions have a length limit and a per-person limit per minute, both with clear messages. A question that could not be sent stays on the page with **Send again** and **Ask a senior employee**. When the AI model server is down, questions are still saved with an explanation, and for a short time further questions get it at once instead of waiting.
 - **System status:** shows which part is down. Without an AI model, everything except AI answers keeps working.
@@ -43,13 +47,17 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | Notifications are only in the application. There is no email | 7.7 |
 | Only mentors read internal notes. Reviewers and team leads have no access to tickets or notes yet | 6.3 |
 | Internal notes cannot be edited or deleted | Not planned yet |
-| "Suitable for reuse" is only noted, and **Propose a knowledge article** is labelled "Planned". The "Knowledge-base approved" label comes with approved articles | 4.1 |
+| "Suitable for reuse" is only noted. It does not start an article | Not planned yet |
+| Reviewers can approve or reject an article, but not ask for changes, and nobody is notified of a submission, a decision or a new owner | 4.3 |
+| An approved article cannot be changed | 4.4 |
+| Articles open from a ticket, an AI answer, or the lists of their author and reviewers. They cannot be browsed or searched, and there are no demo articles | 4.5 |
+| Articles cannot be archived, rated or reported as outdated | 4.6 |
 | Demo accounts only: no registration, invitations, password reset or profile editing | 5.2, 5.3, 6.1, 6.2 |
 
 ## Known limits of this version
 
 - **Sign-in limit behind the website.** The backend sees the address of the website container, not of each person. The wider limit of 60 sign-in attempts per minute is therefore shared by everyone. This is fine on one computer and must be solved for production (slice 6.12).
-- **Changing the search model needs one command.** After a change of `EMBEDDING_MODEL`, run `python -m app.reindex`. Until then the AI finds nothing in documents that were added before.
+- **Changing the search model needs one command.** After a change of `EMBEDDING_MODEL`, run `python -m app.reindex`. Until then the AI finds nothing in documents and articles that were added before.
 - **Documents are archived, never deleted.** An archived document disappears from the normal list and from answers, but its file stays in storage.
 - **Ticket files are documents only.** Following D19, ticket files accept the same types as documents: PDF, Word, text and Markdown. Screenshots and other images are refused. Files cannot be removed from a ticket yet.
 - **Ticket lines in the chat start with slice 3.6.** A ticket from before gets its first line at its next change. A line is added only when the status changes, so passing a ticket that is still waiting to be accepted from one mentor to another adds no line; the conversation header and the ticket page show the new mentor.
@@ -58,23 +66,33 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 - **A session can last up to 30 minutes longer.** An open page counts as activity until 30 minutes after the last input, so the limit of 8 hours without activity starts then.
 - **A mentor who is away gets their reopened tickets back.** A reopened ticket returns to its mentor, who knows it, also when they are away or busy. It goes to the queue only when their account is off or they are no longer a mentor.
 - **Counts on the home page are not links.** The filters of the mentor queue are not in its address yet, so a count cannot open the filtered list.
+- **A reopened ticket does not withdraw an approved article.** The AI keeps using it, and it cannot be archived before slice 4.6. Sending and approving are stopped only while the ticket is open: when it is resolved again with another solution, an article that was already waiting can be approved with the old text.
+- **Only the author and the owner can pass an article on.** A new mentor sees whom to ask, but nobody else can choose another owner, also when both accounts are off. This only concerns articles that are not approved yet. Who else may change an article belongs to slice 4.4.
+- **An article can be shared with single people only in the database**, as with documents. The page shows how many there are, and they stay until the teams or roles are changed.
+- **A new article can be saved twice.** When the connection drops while an article without a ticket is saved for the first time, the page cannot know whether it arrived, so it says where to look first. A draft that is not needed cannot be deleted; archiving comes with slice 4.6.
+- **The category does not narrow AI answers by itself.** The search can be limited to a category, for articles as for documents, but the assistant always searches everything that the person may read.
+- **No list of articles that could not be prepared.** The worker tries again for about two minutes when the search index is away, and once more when it starts. After that only the article's own page shows "Could not be prepared", with **Try again** for reviewers. A list belongs to slice 4.3 or 4.5.
+- **Names in an article are checked by people only.** The title comes from the employee and the text from the mentor. The author and the reviewer are reminded, but nothing finds names or passwords automatically.
+- **The article form can be left by accident.** Closing or reloading the tab with unsaved changes asks first. A link inside the application does not.
+- **Articles are shown a little more plainly than usual Markdown.** Single stars and underscores stay visible, so that commands such as `src/*.ts` are never changed. Bold text needs two stars.
 - **Not for the internet.** See "Deployment" in the [README](../README.md).
 
 ## Checks
 
-Last complete run: 18 December 2026, with `python scripts/verify.py` on Windows 11.
+Last run of all backend and website tests: 18 December 2026, after slice 4.2, on Windows 11. Last run of the browser tests: the same day, after slice 4.1. The next complete run of `python scripts/verify.py` is at the end of Phase 4.
 
 | Check | Result |
 |---|---|
-| Backend: style, migrations and tests | 788 tests passed |
-| Website: style, types and tests | 237 tests passed |
-| Browser tests, with simulated AI answers | 9 passed. One of them is the whole workflow, from a new document to a solved ticket. Journey B goes from missing evidence to a reviewed answer and a resolution, and Journey E checks that other people cannot open a conversation, ticket, file or internal note |
+| Backend: style, migrations and tests | 924 tests passed |
+| Website: style, types and tests | 351 tests passed. In two later runs on battery power, next to other checks, one test each ran out of time |
+| Browser tests after slice 4.1, with simulated AI answers | 10 passed. One of them is the whole workflow, from a new document to a solved ticket. Journey B goes from missing evidence to a reviewed answer and a resolution, and Journey E checks that other people cannot open a conversation, ticket, file or internal note. The newest one goes from a resolution to a rejected, corrected and approved article, which the AI then cites for another junior |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system in an earlier run, not repeated on 18 December |
 | Search and answer quality | See [evaluation.md](evaluation.md) |
 | GitHub Actions file | Checked with actionlint. It has not run on GitHub yet |
 
 ## Waiting for a decision or information
 
+- **Slices 4.1 and 4.2 with the real AI model:** the tests use simulated answers. One run with the real model is still open.
 - **Reviewer:** the demos of Phase 1 and Phase 3 have not been shown yet. The core workflow gate (section 9 of the plan) needs the reviewer and one complete run with the real AI model, so it is still open. [guide.md](../guide.md) describes the main workflow step by step. It does not cover internal notes, reviews of AI answers and requests for information yet.
 - **Club AI server:** whether it can be reached from the place of the demo. If not, use simulated answers there.
 - **Decision D22:** until email exists, an administrator passes on single-use links for new accounts and password resets. This needs a confirmation before slice 6.1.

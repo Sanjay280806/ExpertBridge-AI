@@ -20,7 +20,7 @@ test("the core workflow, from a document to a resolved ticket", async ({ browser
     const answer = await ask(junior, question);
     await expect(answer).toContainText("Not enough evidence");
     // Since slice 2.5 the model is asked even without a matching document.
-    await expect(answer).toContainText("No approved document fits this question");
+    await expect(answer).toContainText("No approved document or article fits this question");
   });
 
   await test.step("an admin uploads a document and watches it become ready", async () => {
@@ -205,7 +205,8 @@ test("the pages fit on a phone and work with the keyboard", async ({ browser }) 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Hello,");
 
-  for (const path of ["/", "/assistant", "/tickets", "/queue", "/notifications", "/status"]) {
+  const paths = ["/", "/assistant", "/tickets", "/queue", "/articles", "/articles/new"];
+  for (const path of [...paths, "/notifications", "/status"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expectNoSidewaysScroll(page);

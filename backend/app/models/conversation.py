@@ -55,9 +55,9 @@ class Message(Base):
 
 
 class MessageSource(Base):
-    """A document passage that an AI answer cites.
+    """A passage of a document or of an approved article that an AI answer cites.
 
-    Title and excerpt are copied, so an old answer keeps its evidence after a document changes.
+    Title and excerpt are copied, so an old answer keeps its evidence after its source changes.
     """
 
     __tablename__ = "message_sources"
@@ -68,6 +68,10 @@ class MessageSource(Base):
     )
     knowledge_source_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("knowledge_sources.id", ondelete="SET NULL")
+    )
+    # Set instead for an approved article (slice 4.1).
+    knowledge_article_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_articles.id", ondelete="SET NULL")
     )
     chunk_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("knowledge_chunks.id", ondelete="SET NULL")

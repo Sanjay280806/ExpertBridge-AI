@@ -1,5 +1,14 @@
 """Importing this package registers every table, which Alembic relies on."""
 
+from app.models.article import (
+    KnowledgeArticle,
+    KnowledgeArticleReview,
+    KnowledgeArticleVersion,
+    article_contributors,
+    article_related_sources,
+    article_tags,
+)
+from app.models.article_quality import ArticleFeedback, ArticleFlag, ArticleUsageEvent
 from app.models.base import Base, utcnow
 from app.models.conversation import Conversation, Message, MessageSource
 from app.models.evaluation import EvaluationRun
@@ -27,6 +36,9 @@ from app.models.ticket import (
 __all__ = [
     "AIAnswerReview",
     "AnswerReport",
+    "ArticleFeedback",
+    "ArticleFlag",
+    "ArticleUsageEvent",
     "AuditLog",
     "Base",
     "Category",
@@ -34,6 +46,9 @@ __all__ = [
     "Department",
     "EvaluationRun",
     "KnowledgeAccessGrant",
+    "KnowledgeArticle",
+    "KnowledgeArticleReview",
+    "KnowledgeArticleVersion",
     "KnowledgeChunk",
     "KnowledgeSource",
     "MentorProfile",
@@ -52,6 +67,9 @@ __all__ = [
     "User",
     "UserRole",
     "UserSession",
+    "article_contributors",
+    "article_related_sources",
+    "article_tags",
     "ticket_number_seq",
     "ticket_tags",
     "utcnow",

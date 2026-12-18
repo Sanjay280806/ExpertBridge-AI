@@ -6,6 +6,7 @@ import {
   ask,
   bell,
   expectBellToRise,
+  expectNoSidewaysScroll,
   expectNotReloaded,
   markPage,
   NEWS,
@@ -14,7 +15,8 @@ import {
 } from "./helpers";
 
 // Phase 3, Journeys B and E (IMPLEMENTATION_PLAN.md, "Verify Phase 3"), on the same seeded system
-// as workflow.spec.ts. The part of Journey E about knowledge articles is added in Phase 4.
+// as workflow.spec.ts. The last test is from Phase 4: the first part of Journey C, and the part of
+// Journey E about approving articles.
 
 const MENTOR = "Meera Iyer";
 const COVERED = "How should I name a branch for a bug fix?";
@@ -328,5 +330,207 @@ test("journey E: other people cannot open a conversation, a ticket or a note", a
     }
     await mentor.goto(conversationUrl);
     await expect(mentor.getByText("This conversation was not found")).toBeVisible();
+  });
+});
+
+test("from a resolution to an AI answer: an article is used only once it is approved", async ({
+  browser,
+}) => {
+  test.setTimeout(360_000);
+  const junior = await signIn(browser, "junior1");
+  const mentor = await signIn(browser, "mentor1");
+  const other = await signIn(browser, "junior2");
+  const reviewer = await signIn(browser, "reviewer");
+
+  // No demo document holds these words, and no other test asks about them.
+  const question = "How do I defrost the laboratory freezer?";
+  const solution = "To defrost the laboratory freezer, switch it off for six hours.";
+  const withName = `${solution} Arun has the key to the drip tray.`;
+  const corrected = `## Solution\n\n${solution} The key to the drip tray is at the front desk.`;
+  const title = "Remove ice from the sample freezer";
+  const reason = "Please take out the name of the employee.";
+  const approved = "Knowledge-base approved";
+
+  let ticketUrl = "";
+  let number = "";
+  let article = "";
+  const statusOf = (page: Page) => page.getByRole("status", { name: "Status of the article" });
+  const ofTicket = (page: Page) => page.getByRole("region", { name: "Knowledge article" });
+  const openArticles = async (page: Page) => {
+    await page.getByRole("link", { name: "Articles", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Articles");
+  };
+  const openForReview = async () => {
+    await openArticles(reviewer);
+    await expect(reviewer.getByRole("tab", { name: "To review" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const waiting = reviewer.getByRole("list", { name: "Articles to review" });
+    // The list asks for new articles every 30 seconds.
+    await waiting.getByRole("link", { name: title }).click(NEWS);
+    await expect(reviewer.getByRole("heading", { level: 1 })).toHaveText(title);
+  };
+  /** Neither the AI nor the two juniors get the article, also not the one whose ticket it is from. */
+  const expectUnused = async (state: string) => {
+    const answer = await ask(other, question);
+    await expect(answer, state).toContainText("Not enough evidence");
+    await expect(answer, state).not.toContainText(solution);
+    expect((await api(mentor, "GET", article)).status(), `author, ${state}`).toBe(200);
+    for (const page of [junior, other]) {
+      expect((await api(page, "GET", article)).status(), `junior, ${state}`).toBe(404);
+    }
+  };
+
+  await test.step("a question without evidence becomes a ticket, and a mentor solves it", async () => {
+    const answer = await ask(junior, question);
+    await expect(answer).toContainText("Not enough evidence");
+    await answer.getByRole("button", { name: "Ask a senior employee" }).click();
+    number = await sendTicket(junior, "Freezer full of ice");
+    ticketUrl = junior.url();
+
+    await mentor.goto(ticketUrl);
+    await mentor.getByRole("button", { name: "Accept ticket" }).click();
+    await expect(mentor.getByLabel("Your reply")).toBeVisible();
+    await expect(ofTicket(mentor), "only a resolved ticket offers it").toHaveCount(0);
+    await mentor.getByRole("button", { name: "Resolve ticket" }).click();
+    const form = mentor.getByRole("dialog");
+    await form.getByLabel("Summary of the solution").fill(withName);
+    await form.getByRole("button", { name: "Resolve ticket" }).click();
+    await expect(mentor.getByRole("region", { name: "Resolution" })).toContainText(withName);
+  });
+
+  await test.step("the mentor proposes an article, which starts from the resolution", async () => {
+    await ofTicket(mentor).getByRole("link", { name: "Propose article" }).click();
+    await expect(mentor.getByRole("heading", { level: 1 })).toHaveText("Propose an article");
+    const form = mentor.getByRole("form", { name: "Article" });
+    const text = form.getByLabel("Article text", { exact: true });
+    await expect(form.getByRole("note")).toContainText("Remove names");
+    await expect(form.getByLabel("Title", { exact: true })).toHaveValue("Freezer full of ice");
+    await expect(text).toHaveValue(`## Solution\n\n${withName}`);
+
+    await form.getByLabel("Title", { exact: true }).fill(title);
+    await form.getByLabel("Summary", { exact: true }).fill("For ice on the walls of the freezer.");
+    await form.getByRole("tab", { name: "Preview" }).click();
+    const preview = form.getByRole("tabpanel", { name: "Preview" });
+    await expect(preview.getByRole("heading", { name: "Solution" })).toBeVisible();
+    await form.getByRole("button", { name: "Save draft" }).click();
+    await expect(mentor).toHaveURL(/\/articles\/[0-9a-f-]{36}$/);
+    await expect(statusOf(mentor)).toContainText("This is a draft");
+    article = `/knowledge/articles/${idOf(mentor.url())}`;
+
+    await mentor.getByRole("button", { name: "Submit for review" }).click();
+    await expect(statusOf(mentor)).toContainText("A reviewer other than you reads it now");
+  });
+
+  await test.step("while it waits, nobody else gets it and only a reviewer can approve", async () => {
+    await expectUnused("waiting");
+    await junior.reload();
+    await expect(junior.getByRole("region", { name: "Resolution" })).toBeVisible();
+    await expect(ofTicket(junior)).toHaveCount(0);
+
+    await expect(mentor.getByRole("button", { name: "Approve" })).toHaveCount(0);
+    const { updated_at } = await (await api(mentor, "GET", article)).json();
+    const decision = { decision: "approved", comments: null, seen_updated_at: updated_at };
+    for (const page of [mentor, junior, other]) {
+      const refused = await api(page, "POST", `${article}/review`, decision);
+      expect(refused.status()).toBe(403);
+      expect((await refused.json()).error.code).toBe("PERMISSION_DENIED");
+    }
+  });
+
+  await test.step("the reviewer rejects it with a reason", async () => {
+    await openForReview();
+    await expect(reviewer.getByRole("article")).toContainText(withName);
+    await reviewer.getByRole("button", { name: "Reject", exact: true }).click();
+    const form = reviewer.getByRole("dialog");
+    await form.getByRole("button", { name: "Reject article" }).click();
+    await expect(form.getByText("Say why, so that the author can improve it")).toBeVisible();
+    await form.getByLabel("Reason").fill(reason);
+    await form.getByRole("button", { name: "Reject article" }).click();
+    await expect(form).toBeHidden();
+    await expect(reviewer.getByRole("region", { name: "Review history" })).toContainText(reason);
+    await expectUnused("rejected");
+  });
+
+  await test.step("the mentor reads the reason, corrects the text and submits it again", async () => {
+    await openArticles(mentor);
+    const row = mentor
+      .getByRole("list", { name: "My articles" })
+      .getByRole("link", { name: title });
+    await expect(row).toContainText("Rejected");
+    await row.click();
+    await expect(statusOf(mentor)).toContainText("A reviewer rejected this article");
+    const history = mentor.getByRole("region", { name: "Review history" });
+    await expect(history).toContainText("Rejected by Daniel Okafor");
+    await expect(history).toContainText(reason);
+
+    await mentor.getByRole("link", { name: "Edit", exact: true }).click();
+    const form = mentor.getByRole("form", { name: "Article" });
+    await form.getByLabel("Article text", { exact: true }).fill(corrected);
+    await form.getByRole("button", { name: "Save and submit for review" }).click();
+    await expect(statusOf(mentor)).toContainText("A reviewer other than you reads it now");
+    await expect(history).toContainText(reason);
+  });
+
+  await test.step("the reviewer approves it, and it becomes ready for the AI", async () => {
+    await openForReview();
+    await expect(reviewer.getByRole("article")).toContainText("at the front desk");
+    await expect(reviewer.getByRole("article")).not.toContainText("Arun");
+    await markPage(reviewer);
+    await reviewer.getByRole("button", { name: "Approve", exact: true }).click();
+    const form = reviewer.getByRole("dialog");
+    await expect(form).toContainText("Everyone in the company can then read");
+    await form.getByRole("button", { name: "Approve article" }).click();
+    await expect(form).toBeHidden();
+    await expect(reviewer.getByRole("article").getByText(approved)).toBeVisible();
+    await expect(statusOf(reviewer)).toContainText("The AI can use this article", {
+      timeout: 60_000,
+    });
+    await expectNotReloaded(reviewer);
+  });
+
+  await test.step("the second junior gets an answer that cites the article", async () => {
+    const answer = await ask(other, question);
+    await expect(answer).toContainText(solution);
+    await expect(answer).toContainText("at the front desk");
+    await expect(answer).not.toContainText("Arun");
+    await expect(answer).toContainText("Supported by company sources");
+    const sources = answer.getByRole("region", { name: "Sources" });
+    await expect(sources).toContainText(title);
+    await expect(sources).toContainText(approved);
+
+    await answer.getByRole("button", { name: "Show source 1" }).click();
+    const panel = other.getByRole("dialog");
+    await expect(panel).toContainText(solution);
+    await expect(panel).toContainText(approved);
+    await panel.getByRole("link", { name: `Open the article ${title}` }).click();
+  });
+
+  await test.step("the article shows neither the ticket nor the reviews to that junior", async () => {
+    await expect(other.getByRole("heading", { level: 1 })).toHaveText(title);
+    const shown = other.getByRole("article", { name: title });
+    await expect(shown).toContainText(corrected.split("\n").at(-1)!);
+    await expect(shown).toContainText(approved);
+    await expect(other.getByRole("region", { name: "Review history" })).toHaveCount(0);
+    await expect(statusOf(other)).toHaveCount(0);
+    for (const hidden of [number, "Written from", reason]) {
+      await expect(other.getByRole("main")).not.toContainText(hidden);
+    }
+    const read = await (await api(other, "GET", article)).json();
+    expect(read).toMatchObject({ source_ticket: null, reviews: [], allowed_actions: [] });
+
+    // The employee who asked can open the ticket, and finds the article there.
+    await junior.goto(ticketUrl);
+    await expect(ofTicket(junior).getByRole("link", { name: title })).toBeVisible();
+    await expect(ofTicket(junior)).toContainText(approved);
+  });
+
+  await test.step("the new parts fit on a phone", async () => {
+    for (const page of [junior, reviewer, other]) {
+      await page.setViewportSize({ width: 360, height: 740 });
+      await expect(page.getByText(approved).first()).toBeVisible();
+      await expectNoSidewaysScroll(page);
+    }
   });
 });

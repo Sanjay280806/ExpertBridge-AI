@@ -17,9 +17,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { endOfDay, formatDate, formatDateTime, formatFileSize, roleNames } from "@/lib/format";
-import type { KnowledgeSource, Page, SourceState } from "@/types/api";
+import type { AccessInput, KnowledgeSource, Page, SourceState } from "@/types/api";
 
-import { type AccessChoice, AccessFields, accessProblem, EVERYONE } from "./access-fields";
+import { accessProblem, DocumentAccessFields, EVERYONE } from "./access-fields";
 import {
   ACCEPT,
   canApprove,
@@ -242,7 +242,7 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: EMPTY });
   const { errors } = form.formState;
   const categories = useCategories();
-  const [access, setAccess] = useState<AccessChoice>(EVERYONE);
+  const [access, setAccess] = useState<AccessInput>(EVERYONE);
   const [checkAccess, setCheckAccess] = useState(false);
   const problem = checkAccess ? accessProblem(access) : null;
   const upload = useMutation({
@@ -349,7 +349,12 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
             </FieldDescription>
             <FieldError id="expires-error" errors={[errors.expires_on]} />
           </Field>
-          <AccessFields id="upload-access" value={access} onChange={setAccess} problem={problem} />
+          <DocumentAccessFields
+            id="upload-access"
+            value={access}
+            onChange={setAccess}
+            problem={problem}
+          />
           <Button type="submit" disabled={upload.isPending}>
             <Upload aria-hidden /> {upload.isPending ? "Uploading…" : "Upload"}
           </Button>

@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { Markdown } from "@/components/markdown";
 import { ErrorState } from "@/components/states";
+import { TagsField } from "@/components/tags-field";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,8 +25,10 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { useCurrentUser } from "@/features/auth/session";
+import { sourceName } from "@/features/assistant/ai-answer";
 import { useMessages } from "@/features/assistant/queries";
 import { shorten } from "@/lib/format";
+import { splitTags, tagsText } from "@/lib/tags";
 import { useMounted } from "@/lib/use-mounted";
 import type { Message, Ticket, TicketFormOptions } from "@/types/api";
 
@@ -38,17 +41,7 @@ import {
   useUpdateDraft,
 } from "./queries";
 
-const MAX_TAGS = 5;
 const MAX_SHARED = 20;
-
-/** "Docker, #CI" becomes ["docker", "ci"]: lower case, without "#" and repeats. */
-export function splitTags(text: string): string[] {
-  const tags = text
-    .split(/[,\n]/)
-    .map((tag) => tag.trim().replace(/^#+/, "").trim().toLowerCase())
-    .filter(Boolean);
-  return [...new Set(tags)];
-}
 
 const optionalText = (max: number) =>
   z.string().trim().max(max, `Keep this under ${max} characters`);
@@ -64,7 +57,7 @@ const schema = z
     priority: z.enum(["low", "normal", "high", "urgent"]),
     urgent_reason: optionalText(1000),
     category_id: z.string(),
-    tags: z.string(),
+    tags: tagsText,
     attempted_steps: optionalText(5000),
     expected_outcome: optionalText(2000),
     preferred_mentor_id: z.string(),
@@ -77,16 +70,6 @@ const schema = z
         code: "custom",
         path: ["urgent_reason"],
         message: "Say why this is urgent",
-      });
-    }
-    const tags = splitTags(values.tags);
-    if (tags.length > MAX_TAGS) {
-      context.addIssue({ code: "custom", path: ["tags"], message: `Use at most ${MAX_TAGS} tags` });
-    } else if (tags.some((tag) => tag.length > 30)) {
-      context.addIssue({
-        code: "custom",
-        path: ["tags"],
-        message: "Keep each tag under 30 characters",
       });
     }
   });
@@ -220,7 +203,7 @@ function toChoice(message: Message): Choice[] {
         id: message.id,
         kind: "answer",
         content: message.content,
-        sources: message.sources.map((source) => source.source_title),
+        sources: message.sources.map(sourceName),
         citations: message.sources.map((source) => source.citation_number),
       },
     ];
@@ -257,7 +240,7 @@ function choicesFromTicket(ticket: Ticket): Choice[] {
             id: message.id,
             kind: message.sender_type === "user" ? ("question" as const) : ("answer" as const),
             content: message.content,
-            sources: message.answer?.sources.map((source) => source.source_title) ?? [],
+            sources: message.answer?.sources.map(sourceName) ?? [],
             citations: message.answer?.sources.map((source) => source.citation_number) ?? [],
           },
         ]
@@ -519,20 +502,7 @@ function TicketForm({ form, choices, edit, suggestedCategory, onDone }: TicketFo
           />
           <FieldError id="ticket-expected-error" errors={[errors.expected_outcome]} />
         </Field>
-        <Field data-invalid={!!errors.tags}>
-          <FieldLabel htmlFor="ticket-tags">Tags (optional)</FieldLabel>
-          <Input
-            id="ticket-tags"
-            placeholder="docker, migrations"
-            aria-invalid={!!errors.tags}
-            aria-describedby="ticket-tags-help ticket-tags-error"
-            {...form.register("tags")}
-          />
-          <FieldDescription id="ticket-tags-help">
-            Up to {MAX_TAGS} words, separated by commas.
-          </FieldDescription>
-          <FieldError id="ticket-tags-error" errors={[errors.tags]} />
-        </Field>
+        <TagsField id="ticket-tags" error={errors.tags} {...form.register("tags")} />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
