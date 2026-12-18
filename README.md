@@ -80,10 +80,18 @@ For local use only. The password for every account is `ExpertBridge-demo-1`.
 2. Sign in as **junior1** and ask "How do I connect to the staging database?" The answer shows its sources.
 3. Ask "How many vacation days do I get each year?" No document covers this, so the AI says it has too little evidence.
 4. Press **Ask a senior employee**, check what will be shared, and send it.
-5. Sign in as **mentor1**, claim the ticket, reply, and resolve it.
-6. Sign in as **junior1** again and open the ticket to read the answer.
+5. Sign in as **mentor1**. The bell or the mentor queue leads to the ticket: accept or claim it, reply, and resolve it.
+6. Sign in as **junior1** again. The bell shows the news; open the ticket from there to read the answer. It is also in the original chat.
 
-A private browser window lets you stay signed in as two people at once.
+A private browser window lets you stay signed in as two people at once. You then see replies and notifications arrive without reloading the page.
+
+## Notifications and the home page
+
+- **The bell** shows how many notifications are unread and opens the newest five. **Notifications** lists all of them, with an Unread filter, and has one switch for each type. People are told about assignments, replies, requests for information, changes of status, resolutions and reopened tickets. An urgent ticket without a mentor alerts every mentor who takes requests.
+- **News arrives by itself.** Open pages ask the server at intervals: the bell and an open ticket every 15 seconds, a chat with an open ticket and the ticket lists every 30 seconds, and the home page every minute. They stop in a background tab, and when nobody has touched the page for 30 minutes.
+- **The home page** shows your role and team, quick links, open tickets, recent mentor feedback, recent conversations and notifications. Mentors also see the tickets that wait for their answer, the queue with counts, and their workload.
+
+Notifications are only in the application. There is no email yet.
 
 ## Add knowledge documents
 
@@ -143,7 +151,7 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `LLM_TIMEOUT_SECONDS` | How long to wait for the model. At most 140 |
 | `EMBEDDING_MODEL` | The search model. After changing it, run `docker compose exec backend python -m app.reindex`, or the AI finds nothing in documents that were added before |
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
-| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`, `SESSION_MAX_HOURS` | The login cookie lasts 30 minutes and is renewed while you work. A session ends after 8 hours without activity, and always after 7 days |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`, `SESSION_MAX_HOURS` | The login cookie lasts 30 minutes and is renewed while you work. A session ends after 8 hours without activity, and always after 7 days. An open page counts as activity until 30 minutes after the last input |
 | `MAX_QUESTION_CHARS`, `RATE_LIMIT_CHAT_PER_MINUTE` | The longest question (4,000 characters) and the questions each person may ask per minute (10) |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
 
@@ -207,7 +215,7 @@ After both ways, start again with the second and third command from [Start the p
 
 ## Known limitations
 
-This is Phase 1: every part of the main workflow works, but in a simple form. There is no registration, password reset, streaming, notifications or search in tickets yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
+Phases 1 to 3 of the plan are built: documents, the AI assistant, and the work between juniors and mentors. There is no registration, password reset, email, reusable knowledge articles, learning modules or analytics yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
 
 ## Deployment
 
