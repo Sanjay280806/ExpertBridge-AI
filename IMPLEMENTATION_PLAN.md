@@ -458,36 +458,36 @@ Draft transitions are built in slice 3.2. Routing, assign, accept, decline and r
 
 ### Slice 3.6: Ticket discussion and private notes `P0` (§7.6, §7.7)
 
-- [ ] **Interface:** replies with Markdown and code blocks. Clearly separate internal notes for mentors. The chat shows the ticket's status, a link to it, and the mentor's final resolution (D13). AI, human mentor and system messages look clearly different. The junior's ticket page links back to the original conversation
-- [ ] **Backend:** internal notes are excluded in the database query for juniors. Status and resolution messages are added to the linked conversation
-- [ ] **AI:** mentor messages in the chat are marked as human and never presented as AI output
-- [ ] **Done when:** the junior sees the resolution in the original chat, and the raw API response contains no internal note or any sign that one exists
+- [x] **Interface:** replies with Markdown and code blocks. Clearly separate internal notes for mentors. The chat shows the ticket's status, a link to it, and the mentor's final resolution (D13). AI, human mentor and system messages look clearly different. The junior's ticket page links back to the original conversation
+- [x] **Backend:** internal notes are excluded in the database query for juniors. Status and resolution messages are added to the linked conversation
+- [x] **AI:** mentor messages in the chat are marked as human and never presented as AI output
+- [x] **Done when:** the junior sees the resolution in the original chat, and the raw API response contains no internal note or any sign that one exists
 
 ### Slice 3.7: Human review of AI answers `P0` (§7.8)
 
-- [ ] **Interface:** review panel with the AI answer and sources beside the mentor's resolution. Verdict, corrected answer, what was missing or wrong, and suitable for reuse. Labels for AI-generated, Human-reviewed and Human-corrected. The Knowledge-base approved label arrives in slice 4.1
-- [ ] **Backend:** reviews stored as separate records with the five verdicts (D1). Labels are calculated from those records
-- [ ] **AI:** the original answer is never changed. The assistant never claims a human review unless a record exists
-- [ ] **Done when:** a mentor marks an answer partially correct with a correction, and the junior sees both the original and the human correction
+- [x] **Interface:** review panel with the AI answer and sources beside the mentor's resolution. Verdict, corrected answer, what was missing or wrong, and suitable for reuse. Labels for AI-generated, Human-reviewed and Human-corrected. The Knowledge-base approved label arrives in slice 4.1
+- [x] **Backend:** reviews stored as separate records with the five verdicts (D1). Labels are calculated from those records
+- [x] **AI:** the original answer is never changed. The assistant never claims a human review unless a record exists
+- [x] **Done when:** a mentor marks an answer partially correct with a correction, and the junior sees both the original and the human correction
 
 ### Slice 3.8: Notifications `P0` (§7.12)
 
-- [ ] **Interface:** bell with unread count, notification centre, mark one or all as read, and click to open the item. `P1` Preferences by type
-- [ ] **Backend:** notifications for assignment, replies from either side, information requests, status changes, resolution and reopening. Urgent tickets notify all eligible mentors. Polling for notifications and ticket updates. Access is checked again when an item is opened
-- [ ] **Done when:** the junior is notified of a reply and a resolution without refreshing, and the mentor is notified of an assignment
+- [x] **Interface:** bell with unread count, notification centre, mark one or all as read, and click to open the item. `P1` Preferences by type
+- [x] **Backend:** notifications for assignment, replies from either side, information requests, status changes, resolution and reopening. Urgent tickets notify all eligible mentors. Polling for notifications and ticket updates. Access is checked again when an item is opened
+- [x] **Done when:** the junior is notified of a reply and a resolution without refreshing, and the mentor is notified of an assignment
 
 ### Slice 3.9: Complete dashboards `P0` (§7.3, §7.7)
 
-- [ ] **Interface:** junior dashboard with welcome, role and team information, "Ask ExpertBridge", recent conversations, open tickets and status, recent mentor feedback, notifications and quick links. Full mentor dashboard. Panels for later features are added with those features
-- [ ] **Backend:** one dashboard endpoint returning only the signed-in user's permitted data
-- [ ] **Done when:** every number and item comes from the database, and every panel has a helpful empty state
+- [x] **Interface:** junior dashboard with welcome, role and team information, "Ask ExpertBridge", recent conversations, open tickets and status, recent mentor feedback, notifications and quick links. Full mentor dashboard. Panels for later features are added with those features
+- [x] **Backend:** one dashboard endpoint returning only the signed-in user's permitted data
+- [x] **Done when:** every number and item comes from the database, and every panel has a helpful empty state
 
 ### Verify Phase 3
 
-- [ ] **Journeys B and E** pass in Playwright. The article-approval part of E is added in Phase 4
-- [ ] A mentor cannot open the junior's conversation
-- [ ] A ticket can be created and resolved while the AI provider is down
-- [ ] Unit tests cover every ticket transition and routing rule
+- [x] **Journeys B and E** pass in Playwright. The article-approval part of E is added in Phase 4
+- [x] A mentor cannot open the junior's conversation
+- [x] A ticket can be created and resolved while the AI provider is down
+- [x] Unit tests cover every ticket transition and routing rule
 
 ---
 
