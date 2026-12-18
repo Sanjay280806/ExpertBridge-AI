@@ -1,7 +1,8 @@
 """In-app notifications: writing them, and reading your own (slice 3.8, spec section 7.12).
 
-What a notification says about a ticket is decided in `tickets/notices.py`. This module knows
-nothing about tickets, so later slices can use it for articles, learning and sessions.
+What a notification says is decided in `tickets/notices.py`, `article_notices.py` and `feedback.py`.
+This module knows nothing about tickets or articles, so later slices can use it for learning and
+sessions.
 """
 
 import uuid
@@ -46,6 +47,26 @@ CHOICES: dict[str, tuple[str, str]] = {
     ),
     "ticket_resolved": ("Resolutions", "A mentor resolves your ticket."),
     "ticket_reopened": ("Reopened tickets", "A resolved or closed ticket is opened again."),
+    "article_submitted": (
+        "Articles to review",
+        "For reviewers: somebody sends an article for review.",
+    ),
+    "article_reviewed": (
+        "Decisions on your articles",
+        "For authors and owners: approved, sent back, rejected, archived or restored.",
+    ),
+    "article_assigned": (
+        "Articles given to you",
+        "For mentors, reviewers and administrators: you are the new owner of an article.",
+    ),
+    "article_flagged": (
+        "Reported articles",
+        "For owners and reviewers: a reader reports an article as outdated or incorrect.",
+    ),
+    "answer_reviewed": (
+        "AI answers you reported",
+        "A reviewer checks an AI answer that you reported.",
+    ),
     "learning_assigned": (
         "Learning from your mentor",
         "Your mentor or an administrator recommends or assigns a learning module to you.",

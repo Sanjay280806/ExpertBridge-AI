@@ -13,8 +13,8 @@ import { pollEvery, useOnChange } from "@/lib/polling";
 import type {
   AnswerReview,
   Mentor,
+  NewReview,
   Page,
-  ReviewVerdict,
   Ticket,
   TicketAttachment,
   TicketCounts,
@@ -311,22 +311,13 @@ export function useResolveTicket(id: string) {
   });
 }
 
-/** A mentor's review of one shared AI answer, as the API takes it. Empty texts are sent as null. */
-export type NewAnswerReview = {
-  messageId: string;
-  verdict: ReviewVerdict;
-  corrected_answer: string | null;
-  explanation: string | null;
-  suitable_for_reuse: boolean;
-};
-
 /**
  * Saves a new review. Earlier ones are kept and the latest counts. The employee's chat shows it
  * too, so conversations are read again with the tickets.
  */
 export function useReviewAnswer(ticketId: string) {
   return useMutation({
-    mutationFn: ({ messageId, ...review }: NewAnswerReview) =>
+    mutationFn: ({ messageId, ...review }: NewReview & { messageId: string }) =>
       api<AnswerReview>(`/messages/${messageId}/review`, {
         method: "POST",
         body: { ticket_id: ticketId, ...review },

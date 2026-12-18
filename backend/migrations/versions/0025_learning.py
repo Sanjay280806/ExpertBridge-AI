@@ -1,15 +1,15 @@
 """Skills, learning modules, lessons, quizzes and progress (slice 5.1)
 
-Revision ID: 0018
-Revises: 0017
+Revision ID: 0025
+Revises: 0024
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0018"
-down_revision = "0017"
+revision = "0025"
+down_revision = "0024"
 branch_labels = None
 depends_on = None
 

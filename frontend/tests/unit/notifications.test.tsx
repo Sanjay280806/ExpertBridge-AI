@@ -203,6 +203,20 @@ test("opening a notification goes to its ticket and marks it as read once", asyn
   expect(posts(calls)).toEqual(["/notifications/n1/read"]);
 });
 
+test.each([
+  ["article_submitted", "article", "Article to review", "/articles/target-1"],
+  ["article_reviewed", "article", "Article reviewed", "/articles/target-1"],
+  ["article_assigned", "article", "Article given to you", "/articles/target-1"],
+  ["article_flagged", "article", "Article reported", "/articles/target-1"],
+  ["answer_reviewed", "conversation", "AI answer reviewed", "/assistant/target-1"],
+] as const)("news of the type %s opens the right page", async (type, target_type, label, page) => {
+  notificationApi([{ ...reply, type, target_type, target_id: "target-1", title: "News" }]);
+  show(<NotificationsView />, junior);
+  const link = await screen.findByRole("link", { name: /News/ });
+  expect(link).toHaveAttribute("href", page);
+  expect(link).toHaveTextContent(label);
+});
+
 test("one notification is marked as read, and the keyboard stays on its row", async () => {
   const calls = notificationApi([reply, { ...reply, id: "n3", title: "Another reply" }]);
   show(<NotificationsView />, junior);
@@ -445,6 +459,7 @@ describe("polling", () => {
         notifications: { unread: items.length, latest: items },
       },
       mentor: null,
+      reviewer: null,
       knowledge: null,
     });
     const { count } = ticketServer(
@@ -863,8 +878,17 @@ describe("polling", () => {
     const asked = { ...question, id: "question-2", content: "And after a push?" };
     const answered = { ...answer, id: "answer-2", content: "Revert it too.", sources: [] };
     const text = (events: [string, unknown][]) => new TextEncoder().encode(String(sse(...events)));
+    const reviewed: AppNotification = {
+      ...reply,
+      type: "answer_reviewed",
+      title: "An answer that you reported was reviewed",
+      target_type: "conversation",
+      target_id: "c1",
+    };
     const { server, reads } = chatServer("in_progress", {
       "GET /notifications/unread-count": () => ({ body: { unread } }),
+      "GET /notifications": () => ({ body: { items: [reviewed], total: 1, unread } }),
+      "POST /notifications/n1/read": { ...reviewed, read_at: "2026-12-01T12:00:00Z" },
       "POST /conversations/c1/messages/stream": () => ({
         body: new ReadableStream({
           start(controller) {
@@ -896,7 +920,11 @@ describe("polling", () => {
     unread = 1;
     server.messages = [question, answer, notice];
     await wait(45);
-    expect(await bell("Notifications, 1 unread")).toBeInTheDocument();
+    await user().click(await bell("Notifications, 1 unread"));
+    const restore = stayOnPage();
+    await user().click(await screen.findByRole("link", { name: /answer that you reported/ }));
+    restore();
+    await wait(1);
     expect(reads()).toBe(before);
     expect(preview).toHaveTextContent("Revert");
 

@@ -247,6 +247,7 @@ test("the home page shows the recommended learning with its reason", async () =>
       notifications: { unread: 0, latest: [] },
     },
     mentor: null,
+    reviewer: null,
     knowledge: null,
   };
   mockApi({ "GET /dashboard": dashboard });

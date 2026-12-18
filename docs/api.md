@@ -129,6 +129,15 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /knowledge/sources/{id}/reject` | Reviewer, admin | Rejects the document, or withdraws its approval, with a `reason` |
 | `POST /knowledge/sources/{id}/approve` | Reviewer, admin | Allows the document to be used in answers |
 | `POST /knowledge/sources/{id}/reprocess` | Reviewer, admin | Reads a failed or processed document again. An approved document stays approved |
+| `GET /knowledge/articles?view=` | Signed in | `mine` (default): the articles you wrote or own, in every status, the latest change first. `review`: the articles that wait for a decision, the longest waiting first; only for reviewers (`403` for others). Without the text of the article |
+| `POST /knowledge/articles` | Mentor, reviewer, admin. From a ticket: only the mentor it is assigned to, once it is resolved or closed | Creates a draft, from a ticket or without one (see "Articles" below). One per ticket (`409 ARTICLE_EXISTS`). Returns the article (`201`) |
+| `GET /knowledge/articles/form-options` | Mentor, reviewer, admin | The active `categories`, and the `teams`, `roles` and `owners` that can be chosen |
+| `GET /knowledge/articles/documents?search=` | Mentor, reviewer, admin | Documents to relate to an article, by title: only those that the AI may use for you. Each has `id` and `title` |
+| `GET /knowledge/articles/{id}` | See "Articles" below | One article with its text |
+| `PATCH /knowledge/articles/{id}` | Author or owner, for a draft or rejected article | Saves the whole form. A rejected article becomes a draft again and keeps its reviews |
+| `POST /knowledge/articles/{id}/submit-review` | Author or owner, for a draft | Sends it to the reviewers, with the `seen_updated_at` of the article that the writer saw: `409 ARTICLE_CHANGED` when it has changed since. Nobody can change it until they have decided. `409 TICKET_REOPENED` while its ticket is not resolved or closed |
+| `POST /knowledge/articles/{id}/review` | Reviewer, for a waiting article that they did not write, own or change | Approves or rejects it |
+| `POST /knowledge/articles/{id}/retry-indexing` | Reviewer, when `search_state` is `failed` | Prepares the approved article for the AI again. Otherwise `409 INDEXING_NOT_FAILED` |
 | `GET /ai/status` | Signed in | `live`, `simulated` or `not_configured` |
 | `POST /dev/ai-test` | Admin, not in production | Sends a fixed test message to the model |
 | `GET /admin/health/ai` | Admin | AI model, search and the latest saved evaluation. Never shows addresses or keys |
@@ -178,6 +187,8 @@ For messages of a conversation and replies on a ticket, `offset=0` returns the n
 
 The text of an answer is Markdown. `[S1]` in it belongs to the source with `citation_number` 1. Other numbers in brackets, such as "choose [1] Repair", are normal text. In code, `[S1]` is not a source either, so read the Markdown first.
 
+Each source has `citation_number`, `source_title`, `page_or_section` and `excerpt`, and either `source_id` (a company document, see `GET /knowledge/sources/{id}/file`) or `article_id` (an approved article, see `GET /knowledge/articles/{id}`, which the interface labels "Knowledge-base approved"). The other one is `null`. Both are `null` when the document or article was deleted later; title and excerpt are copies, so they stay. Copies in tickets and reports have the same fields.
+
 An AI reply also has these fields (spec §13.2). Other messages have them empty.
 
 | Field | Meaning |
@@ -206,7 +217,7 @@ The ticket's assigned mentor can say whether a shared AI answer was right (spec 
 | `verdict` | `correct`, `partially_correct`, `incorrect`, `insufficient` (not enough evidence) or `not_applicable` (decision D1) |
 | `corrected_answer` | Markdown, up to 8,000 characters. Required for `partially_correct` and `incorrect`. Dropped for `correct` |
 | `explanation` | What was missing or wrong, up to 4,000 characters. Required for every verdict except `correct` |
-| `suitable_for_reuse` | `true` or `false` (default). Only noted; nothing is published before Phase 4 |
+| `suitable_for_reuse` | `true` or `false` (default). Only noted: an article is still written, and approved, by people |
 
 Texts are trimmed. A missing required text gives `422 VALIDATION_ERROR`. Who may review: employees, reviewers and admins get `403`; a mentor who sees the ticket but is not its assigned mentor (for example in the queue, or on their own ticket) gets `403`; a ticket the mentor cannot see, or a message that is not an AI answer in this ticket's shared messages, gives `404`; a draft is `404` (only its author sees it); and a ticket that is not in progress, waiting for the employee, resolved or closed gives `409 INVALID_TICKET_STATUS`. `allowed_actions` holds `review_answer` exactly when the review is possible.
 
@@ -220,7 +231,59 @@ Labels are calculated from the review records, never stored:
 | `human_corrected` | The latest review has a corrected answer |
 | `human_reviewed` | The latest review has none |
 
-`ai_generated` only says that no person has reviewed the answer yet. A "Not enough evidence" reply (`evidence_status` `insufficient`) is a standard text, not written by the AI, so the interface shows no badge for it while its label is `ai_generated`; once reviewed, it shows "Human-reviewed" or "Human-corrected" like any other answer. `knowledge_base_approved` arrives with approved articles in slice 4.1. On a ticket, each shared AI answer's label comes from the reviews on that ticket. In `GET /conversations/{id}/messages`, every AI answer has `review_label` and `human_review`: the latest review of that answer on any of the owner's own tickets, with `verdict`, `corrected_answer`, `explanation`, `reviewer_name`, `created_at`, `ticket_id`, `ticket_number` and `label`, or `null`. Both are `null` for every other message. Reviews are never sent to the AI as context.
+`ai_generated` only says that no person has reviewed the answer yet. A "Not enough evidence" reply (`evidence_status` `insufficient`) is a standard text, not written by the AI, so the interface shows no badge for it while its label is `ai_generated`; once reviewed, it shows "Human-reviewed" or "Human-corrected" like any other answer. "Knowledge-base approved" is not a `review_label`: the interface shows it for a source with an `article_id`. On a ticket, each shared AI answer's label comes from the reviews on that ticket. In `GET /conversations/{id}/messages`, every AI answer has `review_label` and `human_review`: the latest review of that answer on any of the owner's own tickets, with `verdict`, `corrected_answer`, `explanation`, `reviewer_name`, `created_at`, `ticket_id`, `ticket_number` and `label`, or `null`. Both are `null` for every other message. Reviews are never sent to the AI as context.
+
+## Articles
+
+The mentor who resolved a ticket can write an article from it (slice 4.1). Mentors, reviewers and administrators can also write one without a ticket (slice 4.2). The AI uses an article once a reviewer has approved it, and only for the people it is shared with (spec section 7.9).
+
+| Field of `POST` and `PATCH` | Rules |
+|---|---|
+| `source_ticket_id` | Only in `POST`. `null` for an article without a ticket. A ticket you may not see gives `404`, one that is not assigned to you `403`, and one that is not resolved or closed `409 INVALID_TICKET_STATUS`. `allowed_actions` of the ticket holds `propose_article` exactly when this is possible |
+| `title` | 3 to 200 characters, made one line |
+| `summary` | 10 to 500 characters |
+| `body_markdown` | 20 to 20,000 characters |
+| `category_id` | An active category, or `null`. Otherwise `422 UNKNOWN_CATEGORY` |
+| `tags` | Up to 5, each up to 30 characters. Saved in lower case, without `#` and repeats. Tickets use the same tags |
+| `owner_user_id` | Who looks after the article: an active mentor, reviewer or administrator. `null` is the author. Otherwise `422 UNKNOWN_OWNER` |
+| `related_source_ids` | Up to 10 documents that the AI may use for you. Otherwise `422 TOO_MANY_DOCUMENTS`, or `422 UNKNOWN_DOCUMENT`, which is the same for a document that does not exist |
+| `access` | Who the article is for, as for a document: `scope` `organisation`, `team` (with `team_ids`) or `restricted` (with `team_ids`, `roles` or both). Otherwise `422 ACCESS_INVALID` |
+| `seen_updated_at` | Only in `PATCH`. The `updated_at` of the article that the form started from. If it has changed since, the answer is `409 ARTICLE_CHANGED`, because its author and its owner can have it open at the same time |
+| `seen_source_ids` | Only in `PATCH`. The IDs of the related documents that the form started with |
+
+Texts are trimmed. Every field is required in both, so that one that was forgotten never opens an article to more people or changes its owner. A category or an owner that the article has already can stay when it is no longer offered, and a new article can take the category of its ticket in any case. A form removes only documents that are in `seen_source_ids`. Others on the article stay: the writer may not open them, or they were out of use when the form was opened. An article can therefore have more than 10 documents, when its author and its owner do not see each other's. Whoever sees them all can still save it, but not add more.
+
+| `status` | Who may open it | What can happen next |
+|---|---|---|
+| `draft` | The author and the owner | One of them changes it or sends it |
+| `pending_review` | The author, the owner and reviewers | A reviewer decides |
+| `approved` | Everyone it is shared with, the author, the owner and reviewers | The AI uses it once it is prepared. Changes come with slice 4.4 |
+| `rejected` | The author, the owner and reviewers | The author or owner changes it, which makes it a draft again |
+
+Everyone else gets `404`. The wrong person gets `403` for a change, and the right person at the wrong moment `409 INVALID_ARTICLE_STATUS`. The status `archived` is used from slice 4.6.
+
+Reviewers can open an article for a team that they are not in, because somebody has to decide on it. The AI still uses it only for the people it is shared with, so neither for that reviewer nor for an author outside the group.
+
+`POST /knowledge/articles/{id}/review` takes:
+
+| Field | Rules |
+|---|---|
+| `decision` | `approved` or `rejected` |
+| `comments` | Up to 2,000 characters. Required for `rejected` |
+| `seen_updated_at` | The `updated_at` of the article that the reviewer read, with its time zone. If the article has changed since, the answer is `409 ARTICLE_CHANGED` |
+
+Nobody decides on an article that they wrote, own or ever changed, whatever other roles they have (`403`, decision D16). Administrators do not decide either. When two reviewers decide at once, the first one counts and the second gets `409`. While the ticket of the article is open again, approving gives `409 TICKET_REOPENED`, because the solution may have changed; rejecting is still possible.
+
+An article has `title`, `summary`, `body_markdown`, `id`, `status`, `category`, `tags`, `author`, `owner`, `access` (as for a document), `created_at`, `updated_at`, `published_at` (when it was approved), `version` (always 1 before slice 4.4), `approved_by`, `allowed_actions` (`edit`, `submit`, `review`, `retry_indexing`) and:
+
+| Field | Meaning |
+|---|---|
+| `source_ticket` | `id` and `ticket_number`, only for readers who may open that ticket. Otherwise `null`, so usually also for the reviewer |
+| `related_documents` | `id` and `title` of the related documents that this reader may open too. When a new version of a document is approved, the article names that version |
+| `reviews` | Every decision, newest first: `id`, `decision`, `comments`, `reviewer`, `created_at`. Only for the author, the owner and reviewers; empty for others |
+| `search_state` | Whether the AI can find it: `preparing`, `ready` or `failed`. It stays `preparing` for up to about two minutes while the worker waits for a search index that is away. `null` before the approval, and for other readers than the author, the owner and reviewers |
+
+The steps are in the audit log as `article.created`, `article.updated`, `article.submitted`, `article.approved`, `article.rejected` and `article.indexing_retried`, with IDs, statuses and the scope only. Nobody is notified before slice 4.3, also not a new owner, and the employee who asked gets no sign of an article before it is approved.
 
 ## Tickets in the conversation
 

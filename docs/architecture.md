@@ -1,6 +1,6 @@
 # Architecture
 
-Written for developers who work on ExpertBridge AI. It describes what exists now (Phases 1 to 3).
+Written for developers who work on ExpertBridge AI. It describes what exists now (Phases 1 to 3, and slice 4.1).
 
 ## Overview
 
@@ -10,12 +10,12 @@ Browser
 Next.js website ── forwards /api/* to the backend
   │
 FastAPI backend ── PostgreSQL   the system of record
-  │            ├── ChromaDB     search index for document passages
+  │            ├── ChromaDB     search index for passages of documents and articles
   │            ├── Redis        job queue and sign-in limits
   │            ├── File storage private folder for uploaded documents
   │            └── AI model     own server, through an adapter
   │
-Celery worker ──── reads uploaded documents, splits them and indexes them
+Celery worker ──── splits and indexes uploaded documents and approved articles
 ```
 
 The backend is a modular monolith: one program with separate modules. This is enough for the expected size and much easier to run than several services.
@@ -30,7 +30,9 @@ The backend is a modular monolith: one program with separate modules. This is en
 | `backend/app/services` | Business rules, one module per area |
 | `backend/app/services/ai` | Model adapters, and the checks on model answers |
 | `backend/app/services/rag` | Search model, search index and retrieval rules |
-| `backend/app/services/ingestion` | Splitting and indexing documents |
+| `backend/app/services/ingestion` | Splitting and indexing documents and articles |
+| `backend/app/services/articles.py` | Writing, reviewing and opening articles. The fields of the form are in `article_form.py` |
+| `backend/app/services/access.py` | Who a document or an article is for: the choice and its checks |
 | `backend/app/services/tickets` | Ticket rules, the status table, and who is notified of a change |
 | `backend/app/prompts` | Versioned prompts. Never edit a version in use: add a new one |
 | `backend/app/workers` | Background jobs |
@@ -60,14 +62,14 @@ Code that talks to an outside system is behind a small interface, so it can be r
 ## How a question is answered
 
 1. The question is saved first, so it is never lost. The earlier part of the same conversation is made small (`services/ai/history.py`): the latest messages nearly as they are, older ones as one line from the summary each answer already has, without another model call. Fixed rules (`services/ai/safety.py`) then look for high-risk topics, a request for a mentor, and the question's category.
-2. The question is turned into a vector, and ChromaDB returns the most similar passages. Exact terms in the question, such as error codes, commands, options and file names (`services/rag/keywords.py`), are also looked up with PostgreSQL full-text search, in the section names and text of the same permitted passages. Error codes are often section headings, so both are searched. The two lists are combined by reciprocal rank fusion: a passage high in either list comes first. A passage found only by its exact term counts as relevant enough. Questions without such terms are searched exactly as before. For a follow-up, the previous question and the new one are also searched together, and the best passages of both searches are kept (`retrieve_follow_up`). The search is limited to documents that PostgreSQL says are indexed and approved.
+2. The question is turned into a vector, and ChromaDB returns the most similar passages. Exact terms in the question, such as error codes, commands, options and file names (`services/rag/keywords.py`), are also looked up with PostgreSQL full-text search, in the section names and text of the same permitted passages. Error codes are often section headings, so both are searched. The two lists are combined by reciprocal rank fusion: a passage high in either list comes first. A passage found only by its exact term counts as relevant enough. Questions without such terms are searched exactly as before. For a follow-up, the previous question and the new one are also searched together, and the best passages of both searches are kept (`retrieve_follow_up`). The search is limited to documents and articles that PostgreSQL says are indexed and approved. Both kinds are searched together and ranked in one list.
 3. Passages below `AI_MIN_RELEVANCE` are dropped. If none are left, the model is still asked, but with no documents: it may only give general knowledge or say that it cannot answer. The page then shows "No relevant internal source found".
 4. PostgreSQL is asked again whether each passage may be used. ChromaDB is never trusted for this.
 5. The model gets a versioned prompt (`assistant_v5`, covering every rule in spec §13.1), the passages (marked as data, not as instructions) and the question. It must reply with the §13.2 fields in a fixed JSON format: answer, summary, general explanation, evidence status, source IDs, clarifying question, escalation recommendation, risk level and next steps. Titles, sections and excerpts are never taken from the model.
 6. The backend checks the reply (`check_answer` in `services/ai/answering.py`):
    - Sources that were not supplied are removed.
    - "Supported", "partially supported" and "conflicting" need at least one valid source, otherwise the reply becomes the fixed "insufficient evidence" text and nothing else the model wrote is kept.
-   - "Conflicting" needs sources from two different documents, otherwise it becomes "partially supported".
+   - "Conflicting" needs sources from two different documents or articles, otherwise it becomes "partially supported".
    - General explanation, summary and next steps never carry a source mark. A "general knowledge only" answer has no company sources.
    - A reply in the wrong format is asked for once more; after that the page says that the AI could not answer, and only the length of the reply is logged.
 7. The rules and the model's own signals are combined into a mentor recommendation with reasons and a risk level (spec §13.3). The model can raise the risk and add reasons, never lower or remove them. For a high-risk question, the model also gets a program note, after the question in a tag that no document or question can imitate, asking for safe, general guidance only. A clarifying question or next step that asks for a secret is removed. Nothing here changes permissions or tickets; it only recommends.
@@ -155,6 +157,32 @@ The welcome steps (slice 5.3, `services/onboarding.py`) save interests (`user_in
 
 The mentor directory and mentor requests (slice 5.8) are in `services/mentoring.py`. The directory reads `mentor_profiles` and returns only the fields in `MentorProfileOut`. A junior (`mentors.request`) has at most one open row in `mentor_requests` (a partial unique index); a mentor (`mentoring.provide`) accepts or declines it. Accepting ends the junior's active `mentor_assignments` row, starts one with the accepting mentor, and withdraws any open `learning_shares` with others, all in one transaction. A decline reason is kept on the request and is never written into a notification.
 
+## Articles
+
+The mentor of a resolved or closed ticket can write one article from it (slice 4.1, spec §7.9). Mentors, reviewers and administrators can also write one without a ticket (slice 4.2). `services/articles.py` holds the rules:
+
+```text
+draft → pending review → approved → prepared for search by the worker
+                       → rejected → draft again, once the author or owner changes it
+```
+
+- **Who does what:** one table (`_RULES`), as for tickets, gives both the checks and the article's `allowed_actions`. Only the author and the owner change and send an article. Only the reviewer role decides (`articles.review`), not mentors or administrators, and never on an article that this person wrote, owns or ever changed, whatever other roles they have (D16). `article_contributors` remembers everyone who saved the text; otherwise a reviewer could rewrite an article, pass it on and approve it. Nobody changes an article while it waits for a decision or once it is approved; versions come in slice 4.4 (D10).
+- **Who may open it:** `visible_to` is the one rule. Articles you wrote or own; approved ones that are shared with you; and for reviewers everything that was sent to them, also for another team, but never someone else's draft. The ticket shows its article by the same rule, so the employee who asked gets no sign of a draft. The article shows its ticket, and each related document, only to people who may open that too.
+- **The owner** looks after the article and is its author until somebody else is chosen: an active person with a role that may write articles. After a ticket was reopened and solved by another mentor, that mentor cannot write a second article, so the ticket tells them, and nobody else, who owns the first one.
+- **The form** (`services/article_form.py`) is always saved as a whole, and every field is required, so a field that was forgotten never opens an article to more people. Each choice is checked before anything is saved. What the form cannot offer stays as it is: a category that was closed (for a new article, the one of its ticket), an owner who left, and a related document that the writer may not open or that was out of use. The form therefore also names the documents that it showed. Access that was given to a single person stays as long as the scope, teams and roles do not change.
+- **At the same moment:** creating locks the ticket, and every later step locks the article, so two requests give one success and one clear conflict. Saving, sending and deciding all name the `updated_at` of the article that the person saw. So the author and the owner never undo each other's work or send a text that they have not read, and a text that was rejected, changed and sent again is never approved unread. Only people's changes set `updated_at`; the worker's do not.
+- **A reopened ticket:** an article cannot be sent or approved while its ticket is open again, because the solution may have been wrong (`409 TICKET_REOPENED`). The reviewer cannot open the ticket, so nothing else would tell them. An article that is approved already stays in use.
+- **What the reviewer sees:** the AI gets the text exactly as it was written. Articles are therefore shown with the Markdown rules switched off that hide or change text (`NOTHING_HIDDEN` in `components/markdown.tsx`), such as link definitions, and reviewers can also open the text as written.
+- **Records:** each decision is a row in `knowledge_article_reviews` and is never changed. The audit log holds IDs and statuses, never a text or comment.
+
+**Preparing it for search.** The approval is saved first and then queues the task `index_article` (`services/ingestion/articles.py`) with the same retries and time limits as documents. The text is split by its headings like a Markdown document. The title and summary form a passage of their own, because they often hold the words that people search for. A passage in `knowledge_chunks` belongs to exactly one document or one article (D9), which a check in the database ensures. The worker looks at the article again under a lock just before it saves the passages, so an article that is no longer approved never gets any. When ChromaDB is away, the worker tries up to six more times within about two minutes. If that fails too, or the queue is away, the article stays approved and readable, its `search_state` is `failed`, and a reviewer can start the work again. A worker that starts also tries failed articles once more. `python -m app.reindex` prepares approved articles again too.
+
+**Using it in answers.** `usable_articles(viewer)` in `services/rag/retrieval.py` is the counterpart of `usable_sources(viewer)`: approved, prepared, and readable by the person who asks. It decides where the search may look, and PostgreSQL checks every result again, so a leftover in ChromaDB is never used. In ChromaDB the ID of an article stands where that of a document would. The prompt is the same, and the text of an article gets the same protection as that of a document. A citation stores `knowledge_article_id` instead of `knowledge_source_id`, with the same copied title and excerpt, and the interface labels it "Knowledge-base approved". The evaluation searches only the documents it names, so articles never change its results.
+
+**Who an article is for** (slice 4.2, D8). An article is for the whole organisation, for teams, or for a restricted group of teams and roles, like a document. Both use the same table (`knowledge_access_grants`, where a check in the database ensures that a grant belongs to exactly one document or article), the same checks (`services/access.py`) and the same condition in the search (`_shared_with` in `retrieval.py`). A category can narrow a search too, but never widens who may read. Someone outside gets no answer from the article, and the same `404` as for one that does not exist. A team or restricted article without any grant, for example after its only team was deleted, is closed to everyone but its author, owner and reviewers.
+
+**Related documents** are links to company documents. When a new version of a document is approved, which archives the one before (D7), the links move to the new version in the same transaction. Saving an article and approving a version can happen at the same moment, so both lock the documents first and then the links.
+
 ## Rating and reporting answers
 
 The person who asked can rate an AI answer as helpful or not helpful, and report it as inaccurate, unsafe or outdated (`services/feedback.py`). Both are saved in their own tables (`message_feedback`, `answer_reports`), never in the answer. A report copies that one question and answer, with the same function that tickets use (`shared_pair`). Reviewers read only that copy, on their home page, without the reporter's name (decision D15). Administrators do not see reports (D17).
@@ -168,7 +196,7 @@ A "not helpful" rating or a report counts as an unanswered question for the ment
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
 - **Administrators** cannot open other people's conversations or tickets, or reported answers.
 - **Internal notes** never reach the employee who asked: they are filtered in the database query, not on the page, and leave no other trace (slice 3.6).
-- **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too.
+- **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too. `usable_articles(viewer)` is the same for approved articles.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. Each person may ask `RATE_LIMIT_CHAT_PER_MINUTE` questions a minute, of at most `MAX_QUESTION_CHARS` characters; a refused question is not saved, and the page keeps the text. If Redis is down, each backend process counts in its own memory instead.
 - **Size of requests:** the backend refuses a request above the upload limit (`MAX_UPLOAD_SIZE_MB`, at most 20), also before sign-in is checked. Up to 25 MB, which is the most that the website passes on, it first reads the rest and throws it away, so that the website can show the reason.
 - **Uploaded files:** the file name never decides the type. Text must be UTF-8 without binary content, a PDF must have a PDF header, and a Word file must be a ZIP archive with a Word document inside, unpacking to at most 200 MB. PDF and Word files are opened once during the upload (PyMuPDF and python-docx), so that a damaged, protected or empty file is refused at once; the worker reads them again in the background. Each person may upload 10 files a minute (`RATE_LIMIT_UPLOAD_PER_MINUTE`).
@@ -176,16 +204,16 @@ A "not helpful" rating or a report counts as an unanswered question for the ment
 - **Text from people, documents and the AI:** HTML in it is shown as plain text and never runs. Text typed by people is shown as typed, except code blocks, lists, quotes, links and tables.
 - **Uploads:** type, size and content are checked. Files are stored under random names outside the website.
 - **Logs:** they hold IDs, sizes and durations. They never hold passwords, questions, answers or document text. Database errors are logged without the values.
-- **Audit records:** sign-ins, uploads, approvals, ticket changes and reported answers are recorded, also without any text.
+- **Audit records:** sign-ins, uploads, approvals, ticket changes, every step of an article and reported answers are recorded, also without any text.
 
 ## When something is down
 
 | Part | What happens |
 |---|---|
 | AI model | Questions are saved, with an explanation and the button to ask a senior employee. Connecting is tried three times within a few seconds; then, for `AI_OUTAGE_PAUSE_SECONDS`, further questions get the explanation at once instead of waiting. A slow or wrong answer does not start this pause. No answer is ever made up. Tickets work |
-| ChromaDB | No AI answers, and new documents fail with a clear reason. A search is given up after 15 seconds. Tickets work |
-| Redis | New documents are marked as failed, with a request to upload them again. Everything else works |
-| Worker | New documents wait. When the worker starts again, it continues with unfinished documents. Everything else works |
+| ChromaDB | No AI answers, and new documents fail with a clear reason. An article can still be approved: the worker tries again for about two minutes, and after that a reviewer can repeat it. A search is given up after 15 seconds. Tickets work |
+| Redis | New documents are marked as failed, with a request to upload them again. An article can still be approved; the AI finds it after a reviewer repeats the preparation or the worker restarts. Everything else works |
+| Worker | New documents and newly approved articles wait. When the worker starts again, it continues with unfinished ones. Everything else works |
 | PostgreSQL | The site shows an error message and recovers by itself |
 
 **Waiting times.** One call to the model may take `LLM_TIMEOUT_SECONDS` (at most 140). The model is asked a second time when its first reply has the wrong format, and the website ends every request after 300 seconds. At most 20 model calls run at once in one backend process, so that signing in and tickets keep working while many people wait for the AI.

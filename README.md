@@ -6,6 +6,7 @@ ExpertBridge AI helps junior software developers get reliable answers at work.
 2. The AI answers from approved company documents and shows its sources. If the documents do not cover the question, it says so instead of guessing.
 3. The junior can send the question to a senior employee with one form.
 4. A mentor sees the question and the AI answer, replies, and resolves it.
+5. The mentor can write an article from the solution. Once a reviewer has approved it, the AI uses it too.
 
 The full specification is in [spec.md](spec.md), and the build plan is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). What works today, and what does not yet, is listed in [docs/implementation-status.md](docs/implementation-status.md).
 
@@ -86,6 +87,9 @@ Mentors: Meera Iyer for Arun Kumar and Nora Patel, Tomas Silva for Lena Fischer.
 5. Sign in as **mentor1**. The bell or the mentor queue leads to the ticket: accept or claim it, reply, and resolve it.
 6. Sign in as **junior1** again. The bell shows the news; open the ticket from there to read the answer. It is also in the original chat.
 
+7. To reuse the solution, choose **Propose article** on the resolved ticket as **mentor1**, check the text for private details, and submit it. Sign in as the **reviewer**, open **Articles**, read it and approve it. When its page says "The AI can use this article", another junior who asks a related question gets an answer that cites it, with the label "Knowledge-base approved".
+8. Mentors, reviewers and administrators can also write an article without a ticket: choose **New article** on the **Articles** page. Under **Who can read it**, choose a team: once the article is approved, the AI uses it only for people in that team.
+
 A private browser window lets you stay signed in as two people at once. You then see replies and notifications arrive without reloading the page.
 
 ## Notifications and the home page
@@ -100,7 +104,7 @@ Notifications are only in the application. There is no email yet.
 
 Administrators and reviewers can add documents on the **Company documents** page. This version reads PDF, Word (`.docx`), `.txt` and `.md` files up to 20 MB. PDF passages remember their page and Word passages their headings, so a source says where to look. Scanned PDFs without selectable text cannot be read yet. The same file cannot be uploaded twice; a document that failed can be processed again with **Reprocess**. Open a document to change its category, description or expiry date, reject it, upload a new version, or archive it. A new version replaces the old one only once it is approved.
 
-Each document is shared with everyone, with selected teams, or with a restricted group of teams and roles. People outside get no answers from it and see no sign of it, and only people it is shared with can open a cited document. This applies to administrators too. The demo data includes one Payments team document (`data/team_documents`): ask "How many days do we have to respond to a card dispute?" as junior1 and as junior2 to see the difference.
+Each document is shared with everyone, with selected teams, or with a restricted group of teams and roles. People outside get no answers from it and see no sign of it, and only people it is shared with can open a cited document. This applies to administrators too. Articles are shared in the same way; reviewers can also open the ones that they decide on. The demo data includes one Payments team document (`data/team_documents`): ask "How many days do we have to respond to a card dispute?" as junior1 and as junior2 to see the difference.
 
 A document is used in answers only after it has been processed **and** approved. Every signed-in user can receive answers based on it.
 
@@ -129,7 +133,7 @@ To share a new document with the team, add the `.md` file to `data/knowledge_bas
 4. The backend checks the model's answer. Any source that was not really supplied is removed. Company facts without a valid source are never shown: the reply is then "Not enough evidence". General knowledge is labelled as such and never carries a company source.
 5. The answer appears on the page while the model writes it, marked "Not checked yet". The sources are added, and become clickable, only when the checked answer is complete. HTML in answers is shown as text and never runs.
 
-Each answer has one of five labels: **Supported by company documents**, **Partly supported**, **Sources disagree**, **General knowledge only** and **Not enough evidence**. Two demo documents, `deployment-policy.md` and `release-team-handbook.md`, disagree on purpose: ask "Am I allowed to deploy to production on a Friday?" to see the "Sources disagree" label.
+Each answer has one of five labels: **Supported by company documents**, **Partly supported**, **Sources disagree**, **General knowledge only** and **Not enough evidence**. When an answer also uses an approved article, the first label is **Supported by company sources**. Two demo documents, `deployment-policy.md` and `release-team-handbook.md`, disagree on purpose: ask "Am I allowed to deploy to production on a Friday?" to see the "Sources disagree" label.
 
 **Risky questions.** Fixed rules in the backend recognise questions about production data, passwords and keys, security incidents, deleting shared work, and exceptions to rules. Those answers are marked **High risk**, the model is told to give only safe, general guidance, and the page recommends asking a mentor with the reasons. A mentor is also recommended when no document answers the question, when documents disagree or answer only part of it, when the AI is unsure, and when the junior asks for one. The model can add reasons, but never remove one that a rule found. The **Ask a senior employee** button is always there, and a ticket from a high-risk answer starts with high priority.
 
@@ -152,7 +156,7 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` | Address and name of the AI model |
 | `LOCAL_LLM_REASONING_EFFORT` | `off`, `low`, `high` or `xhigh`. Lower is faster. Some servers, such as Ollama, may ignore it |
 | `LLM_TIMEOUT_SECONDS` | How long to wait for the model. At most 140 |
-| `EMBEDDING_MODEL` | The search model. After changing it, run `docker compose exec backend python -m app.reindex`, or the AI finds nothing in documents that were added before |
+| `EMBEDDING_MODEL` | The search model. After changing it, run `docker compose exec backend python -m app.reindex`, or the AI finds nothing in documents and articles that were added before |
 | `AI_MIN_RELEVANCE` | How similar a passage must be to count as evidence |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`, `SESSION_MAX_HOURS` | The login cookie lasts 30 minutes and is renewed while you work. A session ends after 8 hours without activity, and always after 7 days. An open page counts as activity until 30 minutes after the last input |
 | `MAX_QUESTION_CHARS`, `RATE_LIMIT_CHAT_PER_MINUTE` | The longest question (4,000 characters) and the questions each person may ask per minute (10) |
@@ -213,12 +217,12 @@ After both ways, start again with the second and third command from [Start the p
 | "Not enough evidence", although a document covers the question | On **Company documents**, check the file name and that the document shows **Used by the AI**. The line below the answer says whether the AI model was asked |
 | AI answers are slow | Set `LOCAL_LLM_REASONING_EFFORT=off` |
 | "The AI assistant is not available" after a long wait | Raise `LLM_TIMEOUT_SECONDS`, to 140 at most |
-| A document stays on "Waiting to be processed" | The worker may be stopped. Check `docker compose ps` and `docker compose logs worker` |
+| A document stays on "Waiting to be processed", or an article on "Being prepared for the AI" | The worker may be stopped. Check `docker compose ps` and `docker compose logs worker` |
 | Something else | `docker compose logs backend worker` shows recent errors. An error that belongs to a request has its request ID, which is also in the response header `X-Request-ID` |
 
 ## Known limitations
 
-Phases 1 to 3 of the plan are built: documents, the AI assistant, and the work between juniors and mentors. There is no registration, password reset, email, reusable knowledge articles, learning modules or analytics yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
+Phases 1 to 3 of the plan are built: documents, the AI assistant, and the work between juniors and mentors. Phase 4 has started: mentors can write articles from resolved tickets or without one, share them with everyone, a team or a restricted group, and reviewers approve or reject them. Articles cannot be browsed, searched, changed after approval or archived yet. There is no registration, password reset, email, learning modules or analytics yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
 
 ## Deployment
 
@@ -229,6 +233,7 @@ The Docker Compose setup is for development on one computer. It is not ready for
 - [Architecture](docs/architecture.md)
 - [Detailed notes on Phase 1](docs/phase-1-notes.md): every feature, with its steps and files
 - [Detailed notes on Phase 2](docs/phase-2-notes.md): trustworthy AI help, with its steps and files
+- [Detailed notes on Phase 3](docs/phase-3-notes.md): full mentor collaboration, with its steps and files
 - [API](docs/api.md)
 - [Decisions](docs/decisions/)
 - [Implementation status](docs/implementation-status.md)

@@ -39,6 +39,7 @@ const empty: Dashboard = {
     notifications: { unread: 0, latest: [] },
   },
   mentor: null,
+  reviewer: null,
   knowledge: null,
 };
 
@@ -109,6 +110,7 @@ test("the quick links open things that exist", async () => {
       .map((link) => [link.textContent?.trim(), link.getAttribute("href")]),
   ).toEqual([
     ["Ask the AI", "/assistant"],
+    ["Knowledge base", "/articles"],
     ["My tickets", "/tickets"],
     ["Notifications", "/notifications"],
     ["Find a mentor", "/mentors"],

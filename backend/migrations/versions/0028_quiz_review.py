@@ -1,15 +1,15 @@
 """Keep each quiz attempt's questions and answers for later review (slice 5.5)
 
-Revision ID: 0021
-Revises: 0020
+Revision ID: 0028
+Revises: 0027
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0021"
-down_revision = "0020"
+revision = "0028"
+down_revision = "0027"
 branch_labels = None
 depends_on = None
 

@@ -10,7 +10,11 @@ export type Permission =
   | "learning.manage"
   | "learning.assign"
   | "mentors.request"
-  | "mentoring.provide";
+  | "mentoring.provide"
+  /** Write articles: from a ticket they resolved, or without a ticket. */
+  | "articles.propose"
+  /** Approve or reject articles, never one they wrote, own or changed (decision D16). */
+  | "articles.review";
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -106,6 +110,8 @@ export type Source = {
   citation_number: number;
   /** Opens the document, if the reader may still use it. */
   source_id?: string | null;
+  /** Set instead of `source_id` for an approved article: the source is "Knowledge-base approved". */
+  article_id?: string | null;
   source_title: string;
   page_or_section: string | null;
   excerpt: string;
@@ -153,17 +159,14 @@ export type ReviewVerdict =
   "correct" | "partially_correct" | "incorrect" | "insufficient" | "not_applicable";
 
 /**
- * Calculated from the review records, never stored. "Knowledge-base approved" arrives in slice
- * 4.1.
+ * Calculated from the review records, never stored. "Knowledge-base approved" is the label of a
+ * source, see `Source`.
  */
 export type ReviewLabel = "ai_generated" | "human_reviewed" | "human_corrected";
 
-/** One mentor's review of a shared AI answer. The answer itself is never changed. */
-export type AnswerReview = {
+/** One person's review of an AI answer. The answer itself is never changed. */
+export type Review = {
   id: string;
-  /** Null if the answer was deleted later. */
-  message_id: string | null;
-  ticket_id: string;
   verdict: ReviewVerdict;
   corrected_answer: string | null;
   /** What was missing or wrong. Optional only for a correct answer. */
@@ -174,14 +177,28 @@ export type AnswerReview = {
   label: ReviewLabel;
 };
 
+/** A review as the API takes it. Empty texts are sent as null. */
+export type NewReview = Pick<
+  Review,
+  "verdict" | "corrected_answer" | "explanation" | "suitable_for_reuse"
+>;
+
+/** By the mentor of a ticket, of an AI answer that the employee shared on it. */
+export type AnswerReview = Review & {
+  /** Null if the answer was deleted later. */
+  message_id: string | null;
+  ticket_id: string;
+};
+
 /** The latest review of an AI answer, as the asker sees it under the answer in the chat. */
 export type HumanReview = Pick<
-  AnswerReview,
+  Review,
   "verdict" | "corrected_answer" | "explanation" | "created_at" | "label"
 > & {
   reviewer_name: string;
-  ticket_id: string;
-  ticket_number: string;
+  /** The ticket of the mentor. Null for a reviewer, who checked it because the asker reported it. */
+  ticket_id: string | null;
+  ticket_number: string | null;
 };
 
 export type Rating = "helpful" | "not_helpful";
@@ -198,6 +215,8 @@ export type AnswerReport = {
   created_at: string;
   question: string | null;
   answer: SharedAnswer | null;
+  /** The latest one. An open report has none. */
+  review: Review | null;
 };
 
 export type EvidenceStatus =
@@ -257,7 +276,9 @@ export type TicketAction =
   /** Add an internal note that only mentors see. */
   | "note"
   /** Review a shared AI answer. Only the assigned mentor, once they work on the ticket. */
-  | "review_answer";
+  | "review_answer"
+  /** Write an article from a resolved or closed ticket that has none yet. Only its mentor. */
+  | "propose_article";
 
 export type TicketSummary = {
   id: string;
@@ -342,6 +363,203 @@ export type Ticket = TicketSummary & {
   allowed_actions: TicketAction[];
   /** Mentors' reviews of the shared AI answers, newest first. */
   answer_reviews: AnswerReview[];
+  /** The article written from this ticket, if the reader may open it. */
+  article: ArticleLink | null;
+  /**
+   * Only for the ticket's mentor, when its article is not open to them: whom to ask for it.
+   * A ticket has at most one article, so this mentor cannot write another one.
+   */
+  article_owner: Person | null;
+};
+
+/** "archived" is used from slice 4.6. */
+export type ArticleStatus = "draft" | "pending_review" | "approved" | "rejected" | "archived";
+
+export type ArticleSummary = {
+  id: string;
+  title: string;
+  summary: string;
+  status: ArticleStatus;
+  /** A draft that a reviewer sent back. False again once somebody has changed it. */
+  changes_requested: boolean;
+  /** Counts the approved texts. A draft has the number that it gets when it is approved. */
+  version: number;
+  /** Replaces the text of an approved article, once it is approved itself. */
+  is_new_version: boolean;
+  category: Category | null;
+  tags: string[];
+  author: Person;
+  /** Looks after the article, and can change and submit it like the author. */
+  owner: Person;
+  /** Who may read it and get AI answers from it, once it is approved. */
+  access: Access;
+  created_at: string;
+  updated_at: string;
+  /** When it was approved. */
+  published_at: string | null;
+};
+
+/** An article in a list. */
+export type ArticleListItem = ArticleSummary & {
+  /** False for a waiting article that the user wrote, owns or changed: another reviewer decides. */
+  can_review: boolean;
+  /** How many readers reported it. Only in the list of reported articles, otherwise null. */
+  open_flags: number | null;
+};
+
+/** "changes_requested" makes the article a draft again, which its author changes and sends again. */
+export type ArticleDecision = "approved" | "rejected" | "changes_requested";
+
+/** One decision about an article. The last two take an approved article out of use, and back. */
+export type ArticleReview = {
+  id: string;
+  decision: ArticleDecision | "archived" | "restored";
+  /** Only an approved or restored article can be without. */
+  comments: string | null;
+  reviewer: Person;
+  created_at: string;
+};
+
+export type ArticleAction =
+  | "edit"
+  | "submit"
+  | "new_version"
+  | "review"
+  | "retry_indexing"
+  | "rate"
+  | "flag"
+  | "close_flags"
+  | "archive"
+  | "restore";
+
+/** POST /knowledge/articles/{id}/feedback. A comment is only kept for "not helpful". */
+export type ArticleFeedback = { helpful: boolean; comment: string | null };
+
+/** POST /knowledge/articles/{id}/flag. The comment says what is wrong. */
+export type ArticleProblem = "outdated" | "incorrect";
+export type NewArticleFlag = { reason: ArticleProblem; comment: string };
+
+/** A report of a reader. It does not say who it was. */
+export type ArticleFlag = NewArticleFlag & { id: string; version: number; created_at: string };
+
+export type ArticleQuality = {
+  /** Ratings of the current version. */
+  helpful: number;
+  not_helpful: number;
+  /** What readers missed, the newest first. */
+  comments: { comment: string; created_at: string }[];
+  /** How often readers opened the article, and in how many AI answers it was cited. */
+  views: number;
+  citations: number;
+};
+
+export type ArticleLink = { id: string; title: string; status: ArticleStatus };
+
+export type Article = ArticleSummary & {
+  body_markdown: string;
+  /** What is different in a new version. Null for every other article. */
+  change_summary: string | null;
+  /** For a new version: the approved article it belongs to, if the reader may open that one. */
+  revises: ArticleLink | null;
+  /** The version of this article that nobody approved yet, if the reader may open it. */
+  next_version: (ArticleLink & { version: number; changes_requested: boolean }) | null;
+  approved_by: Person | null;
+  /** Only when the reader may open that ticket. */
+  source_ticket: { id: string; ticket_number: string } | null;
+  /** Only documents that the reader may open too. */
+  related_documents: RelatedDocument[];
+  /** Approved articles about the same topic that the reader may open, the closest first. */
+  related_articles: ArticleLink[];
+  /** The reader's own rating of the current version. */
+  own_feedback: ArticleFeedback | null;
+  /** The reader's own report, until it is closed. */
+  own_flag: (NewArticleFlag & { created_at: string }) | null;
+  /**
+   * The rest is empty for everybody but the people who look after the article: its author and
+   * owner, reviewers and knowledge managers. First the decisions, newest first.
+   */
+  reviews: ArticleReview[];
+  /** Whether the AI can find the article. It uses the article only when it is "ready". */
+  search_state: "preparing" | "ready" | "failed" | null;
+  /** Reports that nobody has dealt with yet, the longest waiting first. */
+  open_flags: ArticleFlag[];
+  /** Null before approval. */
+  quality: ArticleQuality | null;
+  allowed_actions: ArticleAction[];
+};
+
+/** GET /knowledge/articles/topics. Counts only the approved articles that the reader may open. */
+export type ArticleTopics = {
+  total: number;
+  /** By name. */
+  categories: { category: Category; articles: number }[];
+  /** The most used ones first. */
+  tags: { name: string; articles: number }[];
+};
+
+/** GET /knowledge/articles/{id}/versions: an approved version. Newest first. */
+export type ArticleVersion = {
+  version: number;
+  title: string;
+  /** Null for the first version. */
+  change_summary: string | null;
+  changed_by: Person;
+  approved_by: Person | null;
+  approved_at: string;
+  /** The text, only for the author, the owner and reviewers. */
+  summary: string | null;
+  body_markdown: string | null;
+};
+
+export type RelatedDocument = { id: string; title: string };
+
+/** Who an article or document is for, as the API takes it. */
+export type AccessInput = { scope: AccessScope; team_ids: string[]; roles: string[] };
+
+/** The whole form of an article. Every field is sent with every save. */
+export type ArticleInput = {
+  title: string;
+  summary: string;
+  body_markdown: string;
+  category_id: string | null;
+  /** At most 5, each up to 30 characters. The API removes "#", capitals and repeats. */
+  tags: string[];
+  /** One of `ArticleFormOptions.owners`. Null is the author. */
+  owner_user_id: string | null;
+  /** At most 10 can be chosen, from GET /knowledge/articles/documents. */
+  related_source_ids: string[];
+  access: AccessInput;
+  /** What is different in a new version, where it is required. Null for every other article. */
+  change_summary: string | null;
+};
+
+/** POST /knowledge/articles. Without a ticket, `source_ticket_id` is null. */
+export type NewArticleInput = ArticleInput & { source_ticket_id: string | null };
+
+/**
+ * PATCH /knowledge/articles/{id}, and POST /knowledge/articles/{id}/versions for the first text of a
+ * new version. 409 ARTICLE_CHANGED when somebody changed the article since.
+ */
+export type ArticleChange = ArticleInput & {
+  /** `updated_at` of the article that the form started from. */
+  seen_updated_at: string;
+  /** The related documents that the form started with. It cannot remove any others. */
+  seen_source_ids: string[];
+};
+
+/** POST /knowledge/articles/{id}/submit-review. 409 ARTICLE_CHANGED as for a change. */
+export type ArticleSubmission = {
+  /** `updated_at` of the article that the writer saw. */
+  seen_updated_at: string;
+};
+
+/** GET /knowledge/articles/form-options. Only for people who may write articles. */
+export type ArticleFormOptions = {
+  categories: Category[];
+  teams: Team[];
+  roles: string[];
+  /** Everyone who may look after an article. */
+  owners: Person[];
 };
 
 /** One line of the activity timeline. `actor` is null for changes made by the system. */
@@ -390,19 +608,24 @@ export type NotificationType =
   | "ticket_status_changed"
   | "ticket_resolved"
   | "ticket_reopened"
+  | "article_submitted"
+  | "article_reviewed"
+  | "article_assigned"
+  | "article_flagged"
+  | "answer_reviewed"
   | "learning_assigned"
   | "mentor_request_received"
   | "mentor_request_accepted"
   | "mentor_request_declined";
 
-/** Never holds the text of a reply or note: only the ticket's number, its title and who acted. */
+/** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
   id: string;
   type: NotificationType;
   title: string;
   body: string;
   /** What opens on a click. The page checks access again. */
-  target_type: "ticket" | "learning_module" | "mentor_request";
+  target_type: "ticket" | "article" | "conversation" | "learning_module" | "mentor_request";
   target_id: string;
   /** Null while unread. */
   read_at: string | null;
@@ -460,6 +683,13 @@ export type Dashboard = {
     queue_counts: TicketCounts;
     /** With the workload and response time. */
     own_counts: TicketCounts;
+  } | null;
+  reviewer: {
+    /** Of all employees and all AI answers together. */
+    ratings: { helpful: number; not_helpful: number };
+    /** The longest waiting first. */
+    awaiting_review: Page<ArticleListItem>;
+    reported_articles: number;
   } | null;
   knowledge: { in_use: number; awaiting_approval: Page<KnowledgeSource>; failed: number } | null;
 };

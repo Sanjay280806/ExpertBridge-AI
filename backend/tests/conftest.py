@@ -45,6 +45,7 @@ from app.models import Base, User  # noqa: E402
 from app.services import registry  # noqa: E402
 from app.services.ai.fake_provider import FakeProvider, meaningful_words  # noqa: E402
 from app.services.ai.outage import outage  # noqa: E402
+from app.services.ingestion.articles import index_article  # noqa: E402
 from app.services.ingestion.service import ingest_source  # noqa: E402
 from app.services.rag.vector_store import VectorHit, VectorRecord  # noqa: E402
 from app.workers import queue  # noqa: E402
@@ -131,14 +132,20 @@ def db() -> Iterator[Session]:
 
 @pytest.fixture(autouse=True)
 def adapters(monkeypatch) -> Iterator[MemoryVectorStore]:
-    """Replace external services, and process documents at once instead of in the worker."""
+    """Replace external services, and prepare documents and articles at once instead of in the
+    worker."""
     store = MemoryVectorStore()
 
     def run_now(source_id) -> None:
         with session_scope() as session:
             ingest_source(session, source_id)
 
+    def index_now(article_id) -> None:
+        with session_scope() as session:
+            index_article(session, article_id)
+
     monkeypatch.setattr(queue, "enqueue_ingestion", run_now)
+    monkeypatch.setattr(queue, "enqueue_article", index_now)
     with registry.override(llm=FakeProvider(), embeddings=WordEmbeddings(), vector_store=store):
         yield store
 

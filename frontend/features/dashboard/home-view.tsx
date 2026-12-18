@@ -2,8 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
-  ClipboardList,
   Bell,
+  BookText,
+  ClipboardList,
   FileText,
   GraduationCap,
   MessageCircleQuestion,
@@ -30,6 +31,7 @@ import type { Conversation, Dashboard } from "@/types/api";
 import { MentorFeedbackRows } from "./mentor-feedback";
 import { MentorPart } from "./mentor-part";
 import { ReportedAnswers } from "./reported-answers";
+import { ReviewerPart } from "./reviewer-part";
 import { Columns, Section } from "./section";
 
 /** One home page built from parts. The API sends only the parts that the user's roles allow. */
@@ -72,8 +74,9 @@ export function HomeView() {
       {dashboard.data && (
         <div className="space-y-10">
           {dashboard.data.mentor && <MentorPart mentor={dashboard.data.mentor} />}
-          {dashboard.data.knowledge && <KnowledgePart knowledge={dashboard.data.knowledge} />}
+          {dashboard.data.reviewer && <ReviewerPart reviewer={dashboard.data.reviewer} />}
           {user.permissions.includes("answers.review") && <ReportedAnswers />}
+          {dashboard.data.knowledge && <KnowledgePart knowledge={dashboard.data.knowledge} />}
           <EmployeePart employee={dashboard.data.employee} />
         </div>
       )}
@@ -96,6 +99,13 @@ function QuickLinks() {
         </li>
         <li>
           <EscalateDialog label="Ask a senior employee" variant="outline" />
+        </li>
+        <li>
+          <Button asChild variant="outline">
+            <Link href="/articles">
+              <BookText aria-hidden /> Knowledge base
+            </Link>
+          </Button>
         </li>
         <li>
           <Button asChild variant="outline">

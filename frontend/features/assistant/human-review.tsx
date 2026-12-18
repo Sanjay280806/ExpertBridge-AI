@@ -7,9 +7,9 @@ import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { AnswerReview, ReviewLabel, ReviewVerdict } from "@/types/api";
+import type { Review, ReviewLabel, ReviewVerdict } from "@/types/api";
 
-/** The five verdicts of decision D1, in the order mentors choose from. */
+/** The five verdicts of decision D1, in the order in which they are offered. */
 export const VERDICTS: Record<ReviewVerdict, { label: string; description: string }> = {
   correct: { label: "Correct", description: "Right and complete. Nothing needs to change." },
   partially_correct: {
@@ -28,7 +28,7 @@ export const VERDICTS: Record<ReviewVerdict, { label: string; description: strin
   },
 };
 
-/** "Knowledge-base approved" arrives with approved articles in slice 4.1. */
+/** "Knowledge-base approved" is the label of a source: an article, never an AI answer. */
 const LABELS: Record<ReviewLabel, { text: string; icon: typeof Bot; className: string }> = {
   ai_generated: { text: "AI-generated", icon: Bot, className: "border-ai/30 bg-card text-ai" },
   human_reviewed: {
@@ -54,7 +54,7 @@ export function ReviewLabelBadge({ label }: { label: ReviewLabel }) {
 }
 
 type Shown = Pick<
-  AnswerReview,
+  Review,
   "verdict" | "corrected_answer" | "explanation" | "created_at" | "label"
 > & {
   reviewer: string;
@@ -63,10 +63,18 @@ type Shown = Pick<
 };
 
 /**
- * A mentor's review, shown under the AI answer it is about. The answer above stays exactly as the
+ * A person's review, shown under the AI answer it is about. The answer above stays exactly as the
  * AI wrote it; this block is written by a person and looks like it.
  */
-export function HumanReviewCard({ review, className }: { review: Shown; className?: string }) {
+export function HumanReviewCard({
+  review,
+  by = "senior employee",
+  className,
+}: {
+  review: Shown;
+  by?: "senior employee" | "reviewer";
+  className?: string;
+}) {
   return (
     <section
       aria-label="Human review"
@@ -81,7 +89,7 @@ export function HumanReviewCard({ review, className }: { review: Shown; classNam
         </time>
       </header>
       <p className="mt-1 text-xs text-muted-foreground">
-        Written by a senior employee, not by the AI. The AI answer above is unchanged.
+        Written by a {by}, not by the AI. The AI answer above is unchanged.
       </p>
       <p className="mt-2 text-sm">
         Verdict: <strong>{VERDICTS[review.verdict].label}</strong>

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 
@@ -33,6 +34,22 @@ export const mentor: Me = {
     "tickets.work",
     "learning.assign",
     "mentoring.provide",
+    "articles.propose",
+  ],
+};
+
+export const reviewer: Me = {
+  ...junior,
+  id: "reviewer-1",
+  name: "Priya Nair",
+  roles: ["reviewer"],
+  permissions: [
+    "assistant.use",
+    "tickets.create",
+    "knowledge.manage",
+    "answers.review",
+    "articles.propose",
+    "articles.review",
   ],
 };
 
@@ -137,6 +154,8 @@ export const ticket: Ticket = {
   first_response_at: null,
   allowed_actions: ["reply"],
   answer_reviews: [],
+  article: null,
+  article_owner: null,
 };
 
 /** An error as the API sends it. */
@@ -218,4 +237,13 @@ export function show(
       {user ? <SessionProvider>{element}</SessionProvider> : element}
     </QueryClientProvider>,
   );
+}
+
+/**
+ * Puts a whole text into a field at once. Typing waits after every key, on Windows about 15 ms, and
+ * with a long text a test can run out of time on a busy computer.
+ */
+export async function fill(field: HTMLElement, text: string) {
+  await userEvent.clear(field);
+  await userEvent.paste(text);
 }

@@ -3,11 +3,11 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { FilterChip } from "@/components/filter-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { cn } from "@/lib/utils";
 import type { TicketCounts as Counts, TicketPriority, TicketStatus } from "@/types/api";
 
 import {
@@ -198,7 +198,7 @@ export function TicketCounts({ view, label, value, onChange, showStatus = true }
     <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2 text-sm">
       <span className="text-muted-foreground">{counts.data.total} in total:</span>
       {PRIORITIES.filter((priority) => by_priority[priority]).map((priority) => (
-        <CountButton
+        <FilterChip
           key={priority}
           text={`${PRIORITY_LABEL[priority]}: ${by_priority[priority]}`}
           pressed={value.priority === priority}
@@ -211,7 +211,7 @@ export function TicketCounts({ view, label, value, onChange, showStatus = true }
         (Object.keys(STATUS) as TicketStatus[])
           .filter((status) => by_status[status])
           .map((status) => (
-            <CountButton
+            <FilterChip
               key={status}
               text={`${STATUS[status].label}: ${by_status[status]}`}
               pressed={value.status === status}
@@ -221,30 +221,6 @@ export function TicketCounts({ view, label, value, onChange, showStatus = true }
             />
           ))}
     </div>
-  );
-}
-
-function CountButton({
-  text,
-  pressed,
-  onClick,
-}: {
-  text: string;
-  pressed: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        "rounded-full border px-2.5 py-0.5 text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        pressed ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted",
-      )}
-    >
-      {text}
-    </button>
   );
 }
 

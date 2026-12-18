@@ -1,14 +1,14 @@
 """First-login onboarding: interests, learning goals and mentor assignments (slice 5.3)
 
-Revision ID: 0020
-Revises: 0019
+Revision ID: 0027
+Revises: 0026
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0020"
-down_revision = "0019"
+revision = "0027"
+down_revision = "0026"
 branch_labels = None
 depends_on = None
 

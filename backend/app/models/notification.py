@@ -17,6 +17,11 @@ NOTIFICATION_TYPES = (
     "ticket_status_changed",
     "ticket_resolved",
     "ticket_reopened",
+    "article_submitted",
+    "article_reviewed",
+    "article_assigned",
+    "article_flagged",
+    "answer_reviewed",
     # A mentor or administrator recommends or assigns a learning module (slice 5.6).
     "learning_assigned",
     # Asking a mentor to become yours, and their answer (slice 5.8).
@@ -42,7 +47,8 @@ class Notification(Base):
     type: Mapped[str] = mapped_column(String(40))
     title: Mapped[short_text]
     body: Mapped[str] = mapped_column(Text)
-    # What opens on a click. No foreign key, because later types open other things than tickets.
+    # What opens on a click: a ticket, an article or a conversation. No foreign key, because these
+    # are different tables.
     target_type: Mapped[str] = mapped_column(String(30))
     target_id: Mapped[uuid.UUID]
     read_at: Mapped[datetime | None]

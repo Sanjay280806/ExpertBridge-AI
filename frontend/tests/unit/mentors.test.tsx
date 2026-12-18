@@ -71,6 +71,7 @@ function home(employee: Partial<Dashboard["employee"]> = {}): Dashboard {
       ...employee,
     },
     mentor: null,
+    reviewer: null,
     knowledge: null,
   };
 }

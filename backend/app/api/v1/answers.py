@@ -1,5 +1,5 @@
-"""Rating and reporting AI answers, the reviewers' list of reported answers (slice 2.9), and
-mentors' reviews of AI answers shared on their tickets (slice 3.7)."""
+"""Rating and reporting AI answers (slice 2.9), mentors' reviews of AI answers shared on their
+tickets (slice 3.7), and reviewers' reviews of reported answers (slice 4.7)."""
 
 import uuid
 from typing import Annotated, Literal
@@ -17,9 +17,11 @@ from app.schemas import (
     PageOf,
     ReportIn,
     ReportOut,
+    ReportReviewIn,
 )
 from app.services import feedback
 from app.services.auth import CurrentUser
+from app.services.tickets import reviews
 from app.services.tickets import service as tickets
 
 router = APIRouter(tags=["answers"])
@@ -60,19 +62,17 @@ def review_answer(
 def list_reports(
     db: Db, current: Reviewer, page: Paging, status: Literal["open", "closed"] = "open"
 ) -> PageOf[ReportOut]:
+    """Reported answers, newest first: only the question and the answer, and nothing else from the
+    conversation or about who reported it (D15)."""
     items, total = feedback.list_reports(db, page.limit, page.offset, status)
-    return PageOf(
-        items=[
-            ReportOut(
-                id=item.id,
-                reason=item.reason,
-                details=item.details,
-                status=item.status,
-                created_at=item.created_at,
-                question=item.shared_json.get("question"),
-                answer=item.shared_json.get("answer"),
-            )
-            for item in items
-        ],
-        total=total,
-    )
+    latest = reviews.latest_by_report(db, [item.id for item in items])
+    return PageOf(items=[ReportOut.of(item, latest.get(item.id)) for item in items], total=total)
+
+
+@router.post("/reports/{report_id}/review")
+def review_report(
+    report_id: uuid.UUID, body: ReportReviewIn, db: Db, current: Reviewer
+) -> ReportOut:
+    """A reviewer's verdict on a reported answer. It closes the report, and the person who reported
+    the answer sees the review under it. Each review is a new record and the latest counts."""
+    return ReportOut.of(*feedback.review(db, current, report_id, body))

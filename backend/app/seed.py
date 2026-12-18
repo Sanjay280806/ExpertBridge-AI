@@ -1,4 +1,4 @@
-"""Adds fictional demo accounts and documents. Safe to run again. Refused in production.
+"""Adds fictional demo accounts, documents and articles. Safe to run again. Refused in production.
 
 Run with: docker compose exec backend python -m app.seed
 Also the knowledge base: docker compose exec backend python -m app.seed --knowledge-base
@@ -10,29 +10,36 @@ import time
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.db import session_scope
-from app.core.permissions import ROLE_DESCRIPTIONS, RoleName
+from app.core.permissions import ROLE_DESCRIPTIONS, RoleName, permissions_for
 from app.core.security import hash_password
+from app.demo_articles import DEMO_ARTICLES, DEMO_TAG, DemoArticle
 from app.models import (
     Category,
     Department,
+    KnowledgeArticle,
+    KnowledgeArticleVersion,
     KnowledgeSource,
     LearningAssignment,
     LearningModule,
     MentorAssignment,
     MentorProfile,
+    Notification,
     Role,
     Team,
     User,
     UserRole,
+    utcnow,
 )
 from app.models.knowledge import DEFAULT_CATEGORIES
+from app.schemas import AccessIn, ArticleIn
 from app.seed_learning import seed_learning
-from app.services import audit, knowledge
+from app.services import articles, audit, knowledge
+from app.services.auth import CurrentUser
 from app.services.files import check_upload
 from app.workers import queue
 
@@ -304,8 +311,51 @@ def approve_when_indexed(
     return not waiting and bool(deadline)
 
 
+def _signed_in(users: dict[str, User], key: str) -> CurrentUser:
+    roles = [role for name, *_, role in DEMO_USERS if name == key]
+    return CurrentUser(users[key], uuid.uuid4(), roles, permissions_for(roles))
+
+
+def seed_articles(db: Session, users: dict[str, User]) -> int:
+    """Uses the same steps as a real article. Returns how many were added."""
+    # The first title of an approved article stays in its versions, also after it was changed.
+    known = set(db.scalars(select(KnowledgeArticle.title)))
+    known |= set(db.scalars(select(KnowledgeArticleVersion.title)))
+    added = [_add_article(db, users, demo) for demo in DEMO_ARTICLES if demo.title not in known]
+    # Nothing to do for the people who were told about articles that are approved already.
+    decided = [article.id for article in added if article.status == "approved"]
+    db.execute(
+        update(Notification).where(Notification.target_id.in_(decided)).values(read_at=utcnow())
+    )
+    db.commit()
+    return len(added)
+
+
+def _add_article(db: Session, users: dict[str, User], demo: DemoArticle) -> KnowledgeArticle:
+    writer, reviewer = _signed_in(users, demo.author), _signed_in(users, "reviewer")
+    teams = db.scalars(select(Team.id).where(Team.name == demo.team)).all() if demo.team else []
+    form = ArticleIn(
+        title=demo.title,
+        summary=demo.summary,
+        body_markdown=demo.body,
+        category_id=db.scalar(select(Category.id).where(Category.name == demo.category)),
+        tags=[*demo.tags, DEMO_TAG],
+        owner_user_id=None,
+        related_source_ids=[],
+        access=AccessIn(scope="team" if demo.team else "organisation", team_ids=list(teams)),
+        source_ticket_id=None,
+    )
+    article = articles.create(db, writer, form)
+    if demo.status != "draft":
+        article = articles.submit(db, writer, article.id, article.updated_at)
+    if demo.status == "approved":
+        seen = article.updated_at
+        article = articles.review(db, reviewer, article.id, "approved", None, seen)
+    return article
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Adds fictional demo accounts and documents.")
+    parser = argparse.ArgumentParser(description="Adds fictional demo data.")
     parser.add_argument(
         "--knowledge-base",
         action="store_true",
@@ -337,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         if not approve_when_indexed(db, users["admin"].id, ids, timeout=900):
             print("Some documents are not ready. Check: docker compose logs worker")
             return 1
+        print(f"Demo articles added: {seed_articles(db, users)}")
     print("Done. Sign-in details are in the README.")
     return 0
 

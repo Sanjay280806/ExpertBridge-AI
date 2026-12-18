@@ -210,7 +210,8 @@ def test_notes_can_still_be_added_to_a_finished_ticket(sign_in):
     ticket = escalate(junior)["id"]
     meera.post(f"{URL}/{ticket}/claim")
     meera.post(f"{URL}/{ticket}/resolve", json={"summary": "Restart the service."})
-    assert meera.get(f"{URL}/{ticket}").json()["allowed_actions"] == ["close", "reopen", "note"]
+    seen = meera.get(f"{URL}/{ticket}").json()["allowed_actions"]
+    assert seen == ["close", "reopen", "propose_article", "note"]
     assert junior.get(f"{URL}/{ticket}").json()["allowed_actions"] == ["close", "reopen"]
     assert _note(meera, ticket, "For next time: check the logs first.").status_code == 201
 

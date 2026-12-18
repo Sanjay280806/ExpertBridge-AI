@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, aliased, joinedload
 from app.core.permissions import Permission
 from app.models import AIAnswerReview, KnowledgeSource, Ticket, TicketMessage, User
 from app.schemas import (
+    ArticleListItem,
     DashboardOut,
     JuniorPanel,
     KnowledgePanel,
@@ -19,10 +20,21 @@ from app.schemas import (
     NotificationPanel,
     PageOf,
     Person,
+    RatingTotals,
+    ReviewerPanel,
     TicketCounts,
     TicketSummary,
 )
-from app.services import conversations, mentoring, notifications, onboarding
+from app.services import (
+    article_lists,
+    article_quality,
+    articles,
+    conversations,
+    feedback,
+    mentoring,
+    notifications,
+    onboarding,
+)
 from app.services.auth import CurrentUser
 from app.services.excerpts import plain_excerpt
 from app.services.learning import present as learning
@@ -53,6 +65,7 @@ def build(db: Session, current: CurrentUser) -> DashboardOut:
             **_mentor_of(db, current),
         ),
         mentor=_mentor(db, current) if current.can(Permission.WORK_TICKETS) else None,
+        reviewer=_reviewer(db, current) if current.can(Permission.REVIEW_ARTICLES) else None,
         knowledge=_knowledge(db) if current.can(Permission.MANAGE_KNOWLEDGE) else None,
     )
 
@@ -185,6 +198,25 @@ def _mentor(db: Session, current: CurrentUser) -> MentorPanel:
         waiting_for_employee=own_counts.by_status.get("waiting_for_employee", 0),
         queue_counts=TicketCounts.of(*tickets.counts(db, current, "unassigned")),
         own_counts=own_counts,
+    )
+
+
+def _reviewer(db: Session, current: CurrentUser) -> ReviewerPanel:
+    waiting, total = article_lists.find(
+        db, current, "review", article_lists.Filters(), _PANEL_SIZE, 0
+    )
+    return ReviewerPanel(
+        ratings=RatingTotals(**feedback.rating_totals(db)),
+        awaiting_review=PageOf(
+            items=[
+                ArticleListItem.build(
+                    article, can_review=articles.can_review(current, article), open_flags=None
+                )
+                for article in waiting
+            ],
+            total=total,
+        ),
+        reported_articles=article_quality.flagged_total(db),
     )
 
 

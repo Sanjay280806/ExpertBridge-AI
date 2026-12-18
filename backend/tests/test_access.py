@@ -59,6 +59,33 @@ RESTRICTED = {
     ("GET", "/api/v1/knowledge/sources/{source_id}/versions"): {"admin", "reviewer"},
     ("POST", "/api/v1/knowledge/sources/{source_id}/replace"): {"admin", "reviewer"},
     ("POST", "/api/v1/knowledge/sources/{source_id}/reject"): {"admin", "reviewer"},
+    # Juniors read articles. The others also write them (slice 4.2), but only reviewers decide on
+    # them: not administrators (slice 4.1).
+    ("POST", "/api/v1/knowledge/articles"): {"mentor1", "reviewer", "admin"},
+    ("PATCH", "/api/v1/knowledge/articles/{article_id}"): {"mentor1", "reviewer", "admin"},
+    ("POST", "/api/v1/knowledge/articles/{article_id}/submit-review"): {
+        "mentor1",
+        "reviewer",
+        "admin",
+    },
+    ("GET", "/api/v1/knowledge/articles/form-options"): {"mentor1", "reviewer", "admin"},
+    ("GET", "/api/v1/knowledge/articles/documents"): {"mentor1", "reviewer", "admin"},
+    ("POST", "/api/v1/knowledge/articles/{article_id}/review"): {"reviewer"},
+    ("POST", "/api/v1/knowledge/articles/{article_id}/retry-indexing"): {"reviewer"},
+    ("POST", "/api/v1/knowledge/articles/{article_id}/close-flags"): {"reviewer"},
+    # A new version comes from the author or the owner. They can also archive the article, like
+    # the people who manage knowledge, and only those restore it (slices 4.4 and 4.6).
+    ("POST", "/api/v1/knowledge/articles/{article_id}/versions"): {
+        "mentor1",
+        "reviewer",
+        "admin",
+    },
+    ("POST", "/api/v1/knowledge/articles/{article_id}/archive"): {
+        "mentor1",
+        "reviewer",
+        "admin",
+    },
+    ("POST", "/api/v1/knowledge/articles/{article_id}/restore"): {"reviewer", "admin"},
     ("POST", "/api/v1/tickets/{ticket_id}/claim"): {"mentor1"},
     ("POST", "/api/v1/tickets/{ticket_id}/resolve"): {"mentor1"},
     ("POST", "/api/v1/tickets/{ticket_id}/request-information"): {"mentor1"},
@@ -79,15 +106,23 @@ RESTRICTED = {
     ("GET", "/api/v1/admin/health/ingestion"): {"admin"},
     # Reported answers go to reviewers only. Admins may not read private content (D17).
     ("GET", "/api/v1/reports"): {"reviewer"},
+    ("POST", "/api/v1/reports/{report_id}/review"): {"reviewer"},
 }
 
 # Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
-# which the tests for conversations, tickets and notifications check.
+# which the tests for conversations, tickets, articles and notifications check.
 SIGNED_IN = {
     ("POST", "/api/v1/auth/logout"),
     ("GET", "/api/v1/users/me"),
     ("GET", "/api/v1/ai/status"),
     ("GET", "/api/v1/knowledge/sources/{source_id}/file"),
+    ("GET", "/api/v1/knowledge/articles"),
+    ("GET", "/api/v1/knowledge/articles/topics"),
+    ("GET", "/api/v1/knowledge/articles/{article_id}"),
+    ("GET", "/api/v1/knowledge/articles/{article_id}/versions"),
+    ("POST", "/api/v1/knowledge/articles/{article_id}/feedback"),
+    ("POST", "/api/v1/knowledge/articles/{article_id}/flag"),
+    ("POST", "/api/v1/knowledge/articles/{article_id}/views"),
     ("GET", "/api/v1/dashboard"),
     ("GET", "/api/v1/conversations"),
     ("POST", "/api/v1/conversations"),

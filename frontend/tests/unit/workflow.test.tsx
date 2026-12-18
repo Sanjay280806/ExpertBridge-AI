@@ -66,11 +66,16 @@ const admin: Me = {
     "learning.manage",
     "learning.assign",
     "system.view",
+    "articles.propose",
   ],
 };
 
 test.each([
-  ["a junior", junior, ["Home", "AI assistant", "My tickets", "Learning", "Find a mentor"]],
+  [
+    "a junior",
+    junior,
+    ["Home", "AI assistant", "My tickets", "Learning", "Find a mentor", "Knowledge base"],
+  ],
   [
     "a mentor",
     mentor,
@@ -80,6 +85,7 @@ test.each([
       "My tickets",
       "Learning",
       "Mentor queue",
+      "Knowledge base",
       "Mentoring",
       "Assign learning",
     ],
@@ -92,6 +98,7 @@ test.each([
       "AI assistant",
       "My tickets",
       "Learning",
+      "Knowledge base",
       "Assign learning",
       "Company documents",
       "Learning content",
@@ -209,7 +216,7 @@ test("the source panel shows a passage word for word", async () => {
 });
 
 test.each([
-  [false, "No approved document fits this question, so the AI model was not asked."],
+  [false, "No approved document or article fits this question, so the AI model was not asked."],
   [true, "The AI model read the closest passages but gave no answer with a valid source."],
 ])("a fixed text is not presented as AI-generated (model asked: %s)", async (asked, reason) => {
   const reply = { ...answer, content: "I do not know.", model_asked: asked, sources: [] };

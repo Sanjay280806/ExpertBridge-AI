@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import (
     admin,
     answers,
+    articles,
     auth,
     conversations,
     knowledge,
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
         system,
         auth,
         knowledge,
+        articles,
         conversations,
         answers,
         tickets,

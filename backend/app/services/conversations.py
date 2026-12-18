@@ -14,7 +14,7 @@ from app.core.errors import AppError, conflict, not_found
 from app.core.rate_limit import check_rate_limit
 from app.models import Conversation, Message, MessageSource, Ticket, utcnow
 from app.schemas import ConversationOut
-from app.services import feedback, registry
+from app.services import article_quality, feedback, registry
 from app.services.ai import history
 from app.services.ai.answering import PROMPT_VERSION, Answer, Restart, stream_answer
 from app.services.ai.outage import outage
@@ -307,6 +307,7 @@ def answer(db: Session, asked: Asked, emit: Emit | None = None) -> Message:
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }
     db.add(reply)
+    article_quality.record_citations(db, (s.knowledge_article_id for s in reply.sources))
     conversation = db.get(Conversation, asked.conversation_id)
     if conversation is not None:
         conversation.updated_at = utcnow()
@@ -349,13 +350,18 @@ def _answer_message(answer: Answer, chunks: list[RetrievedChunk], mode: str) -> 
             "prompt_version": PROMPT_VERSION,
             "simulated": mode == "simulated",
             "retrieved": [
-                {"source_id": str(c.source_id), "chunk_id": str(c.chunk_id), "score": c.score}
+                {
+                    "article_id" if c.article_id else "source_id": str(c.parent_id),
+                    "chunk_id": str(c.chunk_id),
+                    "score": c.score,
+                }
                 for c in chunks
             ],
         },
         sources=[
             MessageSource(
                 knowledge_source_id=citation.chunk.source_id,
+                knowledge_article_id=citation.chunk.article_id,
                 chunk_id=citation.chunk.chunk_id,
                 citation_number=citation.number,
                 source_title=citation.chunk.title,

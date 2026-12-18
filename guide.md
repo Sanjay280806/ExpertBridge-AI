@@ -175,7 +175,7 @@ The password for everyone is `ExpertBridge-demo-1`. Open <http://localhost:3000>
 
 ### End
 
-> **Say:** "This is the complete workflow, from the document to the solved question. The next phases add reusable knowledge articles, learning modules and administration."
+> **Say:** "This is the complete workflow, from the document to the solved question. The next phases complete the reusable knowledge articles, and add learning modules and administration."
 
 ## 4. Questions you may get
 

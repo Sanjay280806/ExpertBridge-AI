@@ -5,7 +5,7 @@ import { formatMinutes } from "@/features/tickets/ticket-filters";
 import { PRIORITY_LABEL, STATUS, TicketRows } from "@/features/tickets/ticket-list";
 import type { Dashboard, TicketCounts, TicketPriority, TicketStatus } from "@/types/api";
 
-import { Columns, Section } from "./section";
+import { Columns, Figure, Section } from "./section";
 
 type Mentor = NonNullable<Dashboard["mentor"]>;
 
@@ -134,14 +134,5 @@ function Workload({ mentor }: { mentor: Mentor }) {
         </dl>
       )}
     </Section>
-  );
-}
-
-function Figure({ name, value }: { name: string; value: number | string }) {
-  return (
-    <div className="flex min-w-0 flex-col-reverse justify-end">
-      <dt className="text-xs text-muted-foreground">{name}</dt>
-      <dd className="text-lg font-semibold tabular-nums">{value}</dd>
-    </div>
   );
 }

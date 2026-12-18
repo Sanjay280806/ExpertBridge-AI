@@ -1,14 +1,14 @@
 """Profile: onboarding date and an uploaded picture (slice 5.2)
 
-Revision ID: 0019
-Revises: 0018
+Revision ID: 0026
+Revises: 0025
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0019"
-down_revision = "0018"
+revision = "0026"
+down_revision = "0025"
 branch_labels = None
 depends_on = None
 
