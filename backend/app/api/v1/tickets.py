@@ -29,6 +29,7 @@ from app.schemas import (
     TicketResolveIn,
     TicketSummary,
 )
+from app.services import articles
 from app.services.auth import CurrentUser
 from app.services.tickets import reviews
 from app.services.tickets import service as tickets
@@ -39,9 +40,18 @@ Mentor = Annotated[CurrentUser, Depends(require(Permission.WORK_TICKETS))]
 
 
 def _out(db: Db, current: CurrentUser, ticket: Ticket) -> TicketOut:
-    """With the reviews of its shared AI answers (slice 3.7), for everyone who may see it."""
-    actions = tickets.allowed_actions(current, ticket)
-    return TicketOut.of(ticket, actions, current.id, reviews.on_ticket(db, ticket))
+    """With the reviews of its shared AI answers (slice 3.7), for everyone who may see it, and the
+    article written from it (slice 4.1), for those who may open that."""
+    found = articles.of_ticket(db, current, ticket)
+    actions = tickets.allowed_actions(current, ticket, has_article=found.exists)
+    return TicketOut.of(
+        ticket,
+        actions,
+        current.id,
+        reviews.on_ticket(db, ticket),
+        article=found.article,
+        article_owner=found.ask,
+    )
 
 
 Statuses = Literal[

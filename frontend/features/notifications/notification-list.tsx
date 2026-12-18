@@ -2,11 +2,16 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  BadgeCheck,
   Bell,
+  BookText,
   Check,
   ChevronsUp,
   CircleCheck,
   CircleQuestionMark,
+  ClipboardCheck,
+  Flag,
+  Inbox,
   type LucideIcon,
   RefreshCw,
   Reply,
@@ -17,6 +22,7 @@ import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isAnswering } from "@/features/assistant/queries";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { AppNotification, NotificationType } from "@/types/api";
@@ -31,6 +37,18 @@ const TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
   ticket_status_changed: { label: "Status changed", icon: RefreshCw },
   ticket_resolved: { label: "Ticket resolved", icon: CircleCheck },
   ticket_reopened: { label: "Ticket reopened", icon: RotateCcw },
+  article_submitted: { label: "Article to review", icon: Inbox },
+  article_reviewed: { label: "Article reviewed", icon: BadgeCheck },
+  article_assigned: { label: "Article given to you", icon: BookText },
+  article_flagged: { label: "Article reported", icon: Flag },
+  answer_reviewed: { label: "AI answer reviewed", icon: ClipboardCheck },
+};
+
+/** The page that each one opens, and the name of its data. */
+const TARGETS: Record<AppNotification["target_type"], { page: string; data: string }> = {
+  ticket: { page: "/tickets", data: "tickets" },
+  article: { page: "/articles", data: "articles" },
+  conversation: { page: "/assistant", data: "conversations" },
 };
 
 type Props = {
@@ -41,25 +59,31 @@ type Props = {
   unreadOnly?: boolean;
 };
 
-/** One row for each notification. A click opens its ticket and marks it as read. */
+/** One row for each notification. A click opens what it is about and marks it as read. */
 export function NotificationRows({ notifications, onOpen, unreadOnly = false }: Props) {
   const queryClient = useQueryClient();
   const markRead = useMarkRead();
   return (
     <ul className="divide-y rounded-xl border bg-card">
       {notifications.map((notification) => {
-        const { id, title, body, target_id, created_at } = notification;
+        const { id, title, body, target_type, target_id, created_at } = notification;
         const unread = notification.read_at === null;
         const { label, icon: Icon } = TYPES[notification.type] ?? { label: "Update", icon: Bell };
+        const { page, data } = TARGETS[target_type];
         return (
           <li key={id} className="flex items-start gap-1 pr-2">
             <Link
-              href={`/tickets/${target_id}`}
+              href={`${page}/${target_id}`}
               className="min-w-0 flex-1 rounded-xl px-4 py-3 text-sm outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
               onClick={() => {
                 if (unread) markRead.mutate(id);
-                // The ticket may be the page that is open already, which a link does not reload.
-                void queryClient.invalidateQueries({ queryKey: ["tickets", target_id] });
+                // It may be the page that is open already, which a link does not reload. A chat is
+                // left alone while an answer is written, and is read again when that ends.
+                if (target_type !== "conversation" || !isAnswering(queryClient)) {
+                  void queryClient.invalidateQueries({
+                    queryKey: target_type === "article" ? [data] : [data, target_id],
+                  });
+                }
                 onOpen?.();
               }}
             >

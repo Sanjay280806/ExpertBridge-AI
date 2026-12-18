@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.errors import AppError, conflict, not_found
@@ -20,11 +20,11 @@ from app.models import (
     Category,
     KnowledgeAccessGrant,
     KnowledgeSource,
-    Role,
-    Team,
+    article_related_sources,
     utcnow,
 )
-from app.services import audit, registry
+from app.services import access, audit, registry
+from app.services.access import AccessScope
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile
 from app.services.rag.retrieval import usable_sources, viewer_of
@@ -33,7 +33,6 @@ from app.workers import queue
 
 logger = logging.getLogger("app.knowledge")
 
-AccessScope = Literal["organisation", "team", "restricted"]
 # Loads what KnowledgeSourceOut shows, in a fixed number of queries.
 _SHOWN = (
     joinedload(KnowledgeSource.owner),
@@ -103,12 +102,6 @@ def list_sources(
 
 def list_categories(db: Session) -> list[Category]:
     return list(db.scalars(select(Category).where(Category.active).order_by(Category.name)))
-
-
-def access_options(db: Session) -> tuple[list[Team], list[str]]:
-    """The teams and roles a document can be shared with."""
-    teams = db.scalars(select(Team).options(joinedload(Team.department)).order_by(Team.name))
-    return list(teams), list(db.scalars(select(Role.name).order_by(Role.name)))
 
 
 def get_source(db: Session, source_id: uuid.UUID, *, lock: bool = False) -> KnowledgeSource:
@@ -181,7 +174,7 @@ def add_source(
     _refuse_duplicate(db, file)
     _check_category(db, category_id)
     expires_at = _check_expiry(expires_at)
-    grants = _grants(db, access_scope, team_ids, roles, owner_id)
+    grants = access.new_grants(db, "document", access_scope, team_ids, roles, owner_id)
     storage = registry.storage()
     key = storage.save("knowledge", file.extension, file.data)
     source = KnowledgeSource(
@@ -258,35 +251,6 @@ def replace(
     return source
 
 
-def _grants(
-    db: Session,
-    scope: AccessScope,
-    team_ids: Sequence[uuid.UUID],
-    roles: Sequence[str],
-    actor_id: uuid.UUID,
-) -> list[KnowledgeAccessGrant]:
-    """Checks an access choice. Team documents name teams; restricted ones teams or roles."""
-
-    def invalid(message: str) -> AppError:
-        return AppError(422, "ACCESS_INVALID", message)
-
-    team_ids, roles = list(dict.fromkeys(team_ids)), list(dict.fromkeys(roles))
-    if scope == "organisation" and (team_ids or roles):
-        raise invalid("A document for the whole organisation is not limited to teams or roles.")
-    if scope == "team" and (not team_ids or roles):
-        raise invalid("Choose at least one team, and no roles, for a team document.")
-    if scope == "restricted" and not (team_ids or roles):
-        raise invalid("Choose at least one team or role that may use this document.")
-
-    known_teams = set(db.scalars(select(Team.id).where(Team.id.in_(team_ids))))
-    role_ids = dict(db.execute(select(Role.name, Role.id).where(Role.name.in_(roles))).all())
-    if len(known_teams) != len(team_ids) or len(role_ids) != len(roles):
-        raise invalid("Choose from the listed teams and roles.")
-    return [KnowledgeAccessGrant(team_id=id_, created_by=actor_id) for id_ in team_ids] + [
-        KnowledgeAccessGrant(role_id=role_ids[name], created_by=actor_id) for name in roles
-    ]
-
-
 def set_access(
     db: Session,
     actor_id: uuid.UUID,
@@ -298,13 +262,7 @@ def set_access(
     """Replaces who may use the document. Takes effect on the next question."""
     source = get_source(db, source_id, lock=True)
     _refuse_archived(source, "changed")
-    grants = _grants(db, scope, team_ids, roles, actor_id)
-    db.execute(
-        delete(KnowledgeAccessGrant).where(KnowledgeAccessGrant.knowledge_source_id == source.id)
-    )
-    db.expire(source, ["grants"])
-    source.access_scope = scope
-    source.grants = grants
+    access.share(db, source, scope, team_ids, roles, actor_id)
     audit.record(
         db, "document.access_changed", "knowledge_source", source.id, actor_id, scope=scope
     )
@@ -431,9 +389,29 @@ def approve(db: Session, actor_id: uuid.UUID, source_id: uuid.UUID) -> Knowledge
         earlier = get_source(db, earlier_id, lock=True)
         if earlier.status != "archived":
             _archive(db, earlier, actor_id, replaced_by=str(source.id))
+        _relate_to_newer(db, earlier.id, source.id)
         earlier_id = earlier.replaces_source_id
     db.commit()
     return source
+
+
+def _relate_to_newer(db: Session, earlier_id: uuid.UUID, newer_id: uuid.UUID) -> None:
+    """Articles that name the earlier version as a related document now name the newer one.
+
+    The links are changed, not written again. New ones would need a lock on every article, and
+    somebody who saves one can be waiting for this document (`article_form._checked_documents`).
+    """
+    link, other = article_related_sources.c, article_related_sources.alias().c
+    names_newer = exists().where(
+        other.article_id == link.article_id, other.knowledge_source_id == newer_id
+    )
+    db.execute(
+        article_related_sources.update()
+        .where(link.knowledge_source_id == earlier_id, ~names_newer)
+        .values(knowledge_source_id=newer_id)
+    )
+    # Only where the article names the newer version already.
+    db.execute(delete(article_related_sources).where(link.knowledge_source_id == earlier_id))
 
 
 def reject(db: Session, actor_id: uuid.UUID, source_id: uuid.UUID, reason: str) -> KnowledgeSource:

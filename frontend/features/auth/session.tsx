@@ -44,16 +44,21 @@ export function useCurrentUser(): Me {
   return user;
 }
 
+/** With a list, one of the permissions is enough. */
+export function isAllowed(user: Me, permission: Permission | Permission[]): boolean {
+  return [permission].flat().some((item) => user.permissions.includes(item));
+}
+
 /** Explains why a page is closed. The backend makes the real decision for every request. */
 export function RequirePermission({
   permission,
   children,
 }: {
-  permission: Permission;
+  permission: Permission | Permission[];
   children: ReactNode;
 }) {
   const user = useCurrentUser();
-  if (user.permissions.includes(permission)) return children;
+  if (isAllowed(user, permission)) return children;
   return (
     <div className="mx-auto max-w-lg pt-12">
       <h1 className="sr-only">Access denied</h1>

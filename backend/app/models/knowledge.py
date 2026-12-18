@@ -114,16 +114,28 @@ class KnowledgeSource(Base):
 
 
 class KnowledgeChunk(Base):
+    """One passage of a document or of an approved article (D9): always exactly one of the two."""
+
     __tablename__ = "knowledge_chunks"
     __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(knowledge_source_id, knowledge_article_id) = 1",
+            name="exactly_one_parent",
+        ),
         UniqueConstraint("knowledge_source_id", "chunk_index"),
+        UniqueConstraint("knowledge_article_id", "chunk_index"),
         Index(None, "search_vector", postgresql_using="gin"),
     )
 
     id: Mapped[uuid_pk]
-    knowledge_source_id: Mapped[uuid.UUID] = mapped_column(
+    knowledge_source_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("knowledge_sources.id", ondelete="CASCADE")
     )
+    knowledge_article_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_articles.id", ondelete="CASCADE")
+    )
+    # The version of the article that this passage is from. Empty for documents.
+    article_version: Mapped[int | None]
     chunk_index: Mapped[int]
     content: Mapped[str] = mapped_column(Text)
     page_or_section: Mapped[str | None] = mapped_column(String(300))
@@ -142,20 +154,25 @@ class KnowledgeChunk(Base):
         deferred=True,
     )
 
-    source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
+    source: Mapped[KnowledgeSource | None] = relationship(back_populates="chunks")
 
 
 class KnowledgeAccessGrant(Base):
-    """Who may use a team or restricted document: a team, a role or one person (D8).
+    """Who may use a team or restricted document or article: a team, a role or one person (D8).
 
-    An organisation document has no grants. Anyone matching any grant may use the document.
+    One for the whole organisation has no grants. Anyone matching any grant may use it.
     """
 
     __tablename__ = "knowledge_access_grants"
     __table_args__ = (
         CheckConstraint("num_nonnulls(team_id, role_id, user_id) = 1", name="exactly_one_grantee"),
+        CheckConstraint(
+            "num_nonnulls(knowledge_source_id, knowledge_article_id) = 1",
+            name="exactly_one_parent",
+        ),
         UniqueConstraint(
             "knowledge_source_id",
+            "knowledge_article_id",
             "team_id",
             "role_id",
             "user_id",
@@ -165,9 +182,16 @@ class KnowledgeAccessGrant(Base):
     )
 
     id: Mapped[uuid_pk]
-    knowledge_source_id: Mapped[uuid.UUID] = mapped_column(
+    knowledge_source_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "knowledge_sources.id", ondelete="CASCADE", name="fk_knowledge_access_grants_source"
+        ),
+        index=True,
+    )
+    # Set instead for an article (slice 4.2).
+    knowledge_article_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "knowledge_articles.id", ondelete="CASCADE", name="fk_knowledge_access_grants_article"
         ),
         index=True,
     )

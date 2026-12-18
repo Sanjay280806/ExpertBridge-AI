@@ -1,5 +1,6 @@
 """Slice 2.4: team and restricted documents are used and opened only by the people they are for."""
 
+import json
 import uuid
 from pathlib import Path
 
@@ -126,6 +127,27 @@ def test_access_change_takes_effect_on_the_next_question(sign_in, team_document,
 def test_wrong_access_choices_are_refused(sign_in, team_document, body):
     response = sign_in("admin").put(f"{URL}/{team_document['id']}/access", json=body)
     assert (response.status_code, response.json()["error"]["code"]) == (422, "ACCESS_INVALID")
+
+
+@pytest.mark.parametrize("role", ["\x00", "\ud800"])
+def test_a_role_that_postgresql_cannot_read_is_refused(sign_in, team_document, role):
+    admin, choice = sign_in("admin"), {"scope": "restricted", "roles": [role]}
+    # Written here, because the test client refuses to send half a character.
+    response = admin.put(
+        f"{URL}/{team_document['id']}/access",
+        content=json.dumps(choice),
+        headers={"Content-Type": "application/json"},
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+
+
+def test_the_upload_form_checks_the_roles_too(sign_in):
+    response = sign_in("admin").post(
+        URL,
+        files={"file": ("new.md", DISPUTES)},
+        data={"access_scope": "restricted", "roles": ["\x00"]},
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
 
 
 def test_new_version_is_shared_like_the_old_one(sign_in, team_document, db):

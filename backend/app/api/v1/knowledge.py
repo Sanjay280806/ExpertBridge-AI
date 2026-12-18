@@ -18,9 +18,10 @@ from app.schemas import (
     KnowledgeSourceUpdate,
     PageOf,
     RejectIn,
+    RoleName,
     TeamOut,
 )
-from app.services import knowledge
+from app.services import access, knowledge
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile, check_upload
 
@@ -48,7 +49,7 @@ def list_categories(db: Db, _: Manager) -> list[CategoryOut]:
 
 @router.get("/access-options")
 def access_options(db: Db, _: Manager) -> AccessOptionsOut:
-    teams, roles = knowledge.access_options(db)
+    teams, roles = access.options(db)
     return AccessOptionsOut(teams=[TeamOut.of(team) for team in teams], roles=roles)
 
 
@@ -76,9 +77,9 @@ def upload_source(
     description: Annotated[str, Form(max_length=2000)] = "",
     category_id: Annotated[uuid.UUID | None, Form()] = None,
     expires_at: Annotated[datetime | None, Form()] = None,
-    access_scope: Annotated[knowledge.AccessScope, Form()] = "organisation",
+    access_scope: Annotated[access.AccessScope, Form()] = "organisation",
     team_ids: Annotated[list[uuid.UUID], Form(max_length=50)] = [],  # noqa: B006 - FastAPI copies it
-    roles: Annotated[list[str], Form(max_length=10)] = [],  # noqa: B006 - FastAPI copies it
+    roles: Annotated[list[RoleName], Form(max_length=10)] = [],  # noqa: B006 - FastAPI copies it
 ) -> KnowledgeSourceOut:
     checked = checked_upload(current, file)
     source = knowledge.add_source(

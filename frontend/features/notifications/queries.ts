@@ -29,9 +29,9 @@ export function useUnreadCount(): number | undefined {
 }
 
 /**
- * A new notification means that something changed on a ticket, so everything on the page that
- * shows tickets is read again. Used once, in the app shell. Returns the sentence that tells people
- * who cannot see the number at the bell. It is empty until something new arrives.
+ * A new notification means that something changed on a ticket or an article, so everything on the
+ * page that shows them is read again. Used once, in the app shell. Returns the sentence that tells
+ * people who cannot see the number at the bell. It is empty until something new arrives.
  */
 export function useRefreshOnNotification(): string {
   const queryClient = useQueryClient();
@@ -47,7 +47,7 @@ export function useRefreshOnNotification(): string {
     const isNew = before.current !== undefined && unread > before.current;
     before.current = unread;
     if (!isNew) return;
-    const keys = [LISTS, ["tickets"], ["dashboard"]];
+    const keys = [LISTS, ["tickets"], ["articles"], ["dashboard"]];
     // While an answer is being written the chat is left alone. It is read again when that ends.
     if (!isAnswering(queryClient)) keys.push(["conversations"]);
     for (const queryKey of keys) {

@@ -2,16 +2,17 @@
 
 import logging
 import uuid
+from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import KnowledgeChunk, KnowledgeSource, utcnow
 from app.services import registry
-from app.services.ingestion.chunking import chunk_document
+from app.services.ingestion.chunking import Chunk, chunk_document
 from app.services.ingestion.readers import UnreadableDocument
 from app.services.rag.embeddings import EmbeddingError
 from app.services.rag.vector_store import VectorRecord, VectorStoreError
@@ -79,33 +80,57 @@ def _index(db: Session, source: KnowledgeSource) -> int:
     if not chunks:
         raise IngestionFailed("No readable text was found in this document.")
 
-    # The title and section are embedded too, so a short passage keeps its topic.
-    vectors = registry.embeddings().embed_documents(
-        [f"{source.title}. {chunk.location or ''}\n{chunk.text}" for chunk in chunks]
+    vectors = embed_passages(source.title, chunks)
+    save_passages(db, chunks, vectors, source.id, knowledge_source_id=source.id)
+
+    source.status = "indexed"
+    source.processed_at = utcnow()
+    db.commit()
+    return len(chunks)
+
+
+def embed_passages(title: str, chunks: list[Chunk]) -> list[list[float]]:
+    """The title and section are embedded too, so a short passage keeps its topic."""
+    return registry.embeddings().embed_documents(
+        [f"{title}. {chunk.location or ''}\n{chunk.text}" for chunk in chunks]
     )
 
-    db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.knowledge_source_id == source.id))
+
+def save_passages(
+    db: Session,
+    chunks: list[Chunk],
+    vectors: list[list[float]],
+    parent_id: uuid.UUID,
+    **parent: Any,
+) -> None:
+    """Replaces every passage of one document or article, in PostgreSQL and in the search index.
+
+    `parent` holds the columns that name it, such as `knowledge_source_id`. The caller commits.
+    """
+    db.execute(
+        delete(KnowledgeChunk).where(
+            or_(
+                KnowledgeChunk.knowledge_source_id == parent_id,
+                KnowledgeChunk.knowledge_article_id == parent_id,
+            )
+        )
+    )
     records = []
     for chunk, vector in zip(chunks, vectors, strict=True):
         chunk_id = uuid.uuid4()
         db.add(
             KnowledgeChunk(
                 id=chunk_id,
-                knowledge_source_id=source.id,
                 chunk_index=chunk.index,
                 content=chunk.text,
                 page_or_section=chunk.location,
                 vector_id=str(chunk_id),
+                **parent,
             )
         )
-        records.append(VectorRecord(str(chunk_id), vector, chunk.text, str(source.id)))
+        records.append(VectorRecord(str(chunk_id), vector, chunk.text, str(parent_id)))
     db.flush()
-    registry.vector_store().replace_source(str(source.id), records)
-
-    source.status = "indexed"
-    source.processed_at = utcnow()
-    db.commit()
-    return len(chunks)
+    registry.vector_store().replace_source(str(parent_id), records)
 
 
 def reindex(db: Session, source: KnowledgeSource) -> int:

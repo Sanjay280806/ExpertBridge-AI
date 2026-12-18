@@ -1,15 +1,16 @@
 "use client";
 
 import {
+  BookText,
   Bot,
   Copy,
-  Download,
   FileSearch,
   LifeBuoy,
   Lightbulb,
   MessageCircleQuestion,
   ShieldAlert,
 } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
@@ -22,7 +23,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { download, errorMessage } from "@/lib/api";
+import { APPROVED_LABEL, ApprovedBadge } from "@/features/articles/shared";
+import { OpenDocument } from "@/features/knowledge/open-document";
 import { formatDateTime } from "@/lib/format";
 import { markTerms, termsOf } from "@/lib/terms";
 import { cn } from "@/lib/utils";
@@ -44,6 +46,13 @@ const EVIDENCE: Record<EvidenceStatus, { label: string; className: string }> = {
   insufficient: { label: "Not enough evidence", className: "bg-warning-soft text-warning" },
 };
 
+/** The usual label names documents, so it needs another word when an article was used. */
+function evidenceLabel({ evidence_status, sources }: Answer): string {
+  const hasArticle = sources.some((source) => source.article_id);
+  if (evidence_status === "supported" && hasArticle) return "Supported by company sources";
+  return EVIDENCE[evidence_status ?? "insufficient"].label;
+}
+
 /** Says who wrote the text, because "not enough evidence" is a fixed text and not from the AI. */
 function originOf({ evidence_status, model_asked, no_internal_source }: Answer): string {
   if (evidence_status === "general_knowledge_only") {
@@ -52,10 +61,10 @@ function originOf({ evidence_status, model_asked, no_internal_source }: Answer):
   if (evidence_status !== "insufficient") return "AI-generated; verify important guidance.";
   if (model_asked === null) return "Standard text, not written by the AI.";
   if (!model_asked) {
-    return "Standard text, not written by the AI. No approved document fits this question, so the AI model was not asked.";
+    return "Standard text, not written by the AI. No approved document or article fits this question, so the AI model was not asked.";
   }
   return no_internal_source
-    ? "Standard text, not written by the AI. No approved document fits this question."
+    ? "Standard text, not written by the AI. No approved document or article fits this question."
     : "Standard text, not written by the AI. The AI model read the closest passages but gave no answer with a valid source.";
 }
 
@@ -103,7 +112,7 @@ export function AIAnswer({
         {shownLabel && <ReviewLabelBadge label={shownLabel} />}
         {answer.simulated && <Badge variant="outline">Simulated</Badge>}
         <Badge variant="outline" className={evidence.className}>
-          {evidence.label}
+          {evidenceLabel(answer)}
         </Badge>
         {answer.no_internal_source && (
           <Badge variant="outline" className="bg-card text-muted-foreground">
@@ -141,7 +150,7 @@ export function AIAnswer({
         <div className="px-4 py-3">
           {status === "conflicting" && (
             <p className="mb-2 text-sm text-warning">
-              The company documents disagree. Ask a senior employee which one applies.
+              The sources disagree. Ask a senior employee which one applies.
             </p>
           )}
           <Markdown
@@ -166,11 +175,15 @@ export function AIAnswer({
                   <span className="font-semibold text-ai tabular-nums">
                     {source.citation_number}
                   </span>
-                  <span className="truncate">
-                    {source.source_title}
-                    {source.page_or_section && (
-                      <span className="text-muted-foreground"> · {source.page_or_section}</span>
-                    )}
+                  {/* On phones the label goes below the title, which would be cut off early. */}
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="max-w-full truncate">
+                      {source.source_title}
+                      {source.page_or_section && (
+                        <span className="text-muted-foreground"> · {source.page_or_section}</span>
+                      )}
+                    </span>
+                    {source.article_id && <ApprovedBadge />}
                   </span>
                 </button>
               </li>
@@ -249,6 +262,11 @@ export function AIAnswer({
   );
 }
 
+/** The title of a source where only text fits. An approved article is named as one. */
+export function sourceName({ source_title, article_id }: Source): string {
+  return article_id ? `${source_title} (${APPROVED_LABEL})` : source_title;
+}
+
 /** The answer as text, with its sources listed below, as a person would paste it. */
 export function answerAsText(answer: Answer): string {
   const parts = [answer.content.trim()];
@@ -258,7 +276,7 @@ export function answerAsText(answer: Answer): string {
   if (answer.sources.length > 0) {
     const lines = answer.sources.map(
       (s) =>
-        `[S${s.citation_number}] ${s.source_title}${s.page_or_section ? `, ${s.page_or_section}` : ""}`,
+        `[S${s.citation_number}] ${sourceName(s)}${s.page_or_section ? `, ${s.page_or_section}` : ""}`,
     );
     parts.push(`Sources:\n${lines.join("\n")}`);
   }
@@ -298,6 +316,16 @@ function GeneralExplanation({ text }: { text: string }) {
   );
 }
 
+/** Names only the kinds of sources that are in the list. */
+function panelText(sources: Source[]): string {
+  const articles = sources.filter((source) => source.article_id).length;
+  const kinds = [
+    ...(articles < sources.length ? ["company documents"] : []),
+    ...(articles > 0 ? ["approved articles"] : []),
+  ];
+  return `The passages from ${kinds.join(" and ")} that the AI used, word for word.`;
+}
+
 function SourcePanel({
   sources,
   terms,
@@ -324,9 +352,7 @@ function SourcePanel({
           <SheetTitle className="flex items-center gap-2">
             <FileSearch aria-hidden className="size-4 text-ai" /> Sources for this answer
           </SheetTitle>
-          <SheetDescription>
-            The passages from company documents that the AI used, word for word.
-          </SheetDescription>
+          <SheetDescription>{panelText(sources)}</SheetDescription>
         </SheetHeader>
         <ol className="space-y-3 px-4 pb-6">
           {sources.map((source) => {
@@ -351,12 +377,28 @@ function SourcePanel({
                     <Marked text={source.page_or_section} terms={terms} />
                   </p>
                 )}
+                {source.article_id && <ApprovedBadge className="mt-1.5" />}
                 {/* Not formatted: Markdown would change commands such as "cp *.conf /backup". */}
                 <p className="mt-2 border-t pt-2 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
                   <Marked text={source.excerpt} terms={terms} />
                 </p>
-                {source.source_id && (
-                  <OpenDocument sourceId={source.source_id} title={source.source_title} />
+                {source.article_id ? (
+                  <Button asChild variant="outline" size="sm" className="mt-2">
+                    <Link
+                      href={`/articles/${source.article_id}`}
+                      aria-label={`Open the article ${source.source_title}`}
+                    >
+                      <BookText aria-hidden /> Open article
+                    </Link>
+                  </Button>
+                ) : (
+                  source.source_id && (
+                    <OpenDocument
+                      sourceId={source.source_id}
+                      title={source.source_title}
+                      className="mt-2"
+                    />
+                  )
                 )}
               </li>
             );
@@ -377,32 +419,5 @@ function Marked({ text, terms }: { text: string; terms: string[] }) {
     ) : (
       part.text
     ),
-  );
-}
-
-/** Downloads the whole document. Works only while the reader may still use it. */
-function OpenDocument({ sourceId, title }: { sourceId: string; title: string }) {
-  const [busy, setBusy] = useState(false);
-  async function open() {
-    setBusy(true);
-    try {
-      await download(`/knowledge/sources/${sourceId}/file`);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="mt-2"
-      aria-label={`Open the document ${title}`}
-      disabled={busy}
-      onClick={open}
-    >
-      <Download aria-hidden /> Open document
-    </Button>
   );
 }

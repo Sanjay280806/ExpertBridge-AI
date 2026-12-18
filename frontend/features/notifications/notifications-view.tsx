@@ -25,7 +25,7 @@ export function NotificationsView() {
     <div tabIndex={-1} data-notifications className="outline-none">
       <PageHeader
         title="Notifications"
-        description="News about your tickets. Open one to go to its ticket."
+        description="News about your tickets and articles. Open one to go there."
         action={unread > 0 ? <MarkAllRead /> : undefined}
       />
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -77,7 +77,7 @@ function NotificationList({ unreadOnly }: { unreadOnly: boolean }) {
       </EmptyState>
     ) : (
       <EmptyState icon={BellOff} title="No notifications yet">
-        When something happens on one of your tickets, you see it here.
+        When something happens on one of your tickets or articles, you see it here.
       </EmptyState>
     );
   }

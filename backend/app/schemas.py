@@ -2,10 +2,12 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -18,7 +20,14 @@ from pydantic import (
 
 from app.models import (
     AIAnswerReview,
+    AnswerReport,
+    ArticleFeedback,
+    ArticleFlag,
     EvaluationRun,
+    KnowledgeAccessGrant,
+    KnowledgeArticle,
+    KnowledgeArticleReview,
+    KnowledgeArticleVersion,
     KnowledgeSource,
     Message,
     Team,
@@ -29,6 +38,7 @@ from app.models import (
     utcnow,
 )
 from app.models.review import NEEDS_CORRECTION
+from app.services.article_quality import Quality
 from app.services.auth import CurrentUser, is_demo_account
 from app.services.tickets import chat as ticket_chat
 from app.services.tickets import reviews as answer_reviews
@@ -45,6 +55,23 @@ def _text(max_length: int, min_length: int = 1) -> Any:
         StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length),
         BeforeValidator(_without_nul),
     ]
+
+
+MAX_TAGS = 5
+MAX_TAG_LENGTH = 30
+
+
+def _clean_tags(tags: list[str]) -> list[str]:
+    """Lower case, without "#" and repeats, in the order given."""
+    cleaned = [tag.lstrip("#").strip().lower() for tag in tags]
+    if any(len(tag) > MAX_TAG_LENGTH for tag in cleaned):  # a lower-case "İ" has two characters
+        raise ValueError(f"Keep each tag within {MAX_TAG_LENGTH} characters.")
+    return list(dict.fromkeys(tag for tag in cleaned if tag))
+
+
+Tags = Annotated[
+    list[_text(MAX_TAG_LENGTH)], Field(max_length=MAX_TAGS), AfterValidator(_clean_tags)
+]
 
 
 class Schema(BaseModel):
@@ -118,12 +145,24 @@ class CategoryOut(Schema):
 
 
 class AccessOut(BaseModel):
-    """Who may use a team or restricted document. Grants to single people are only counted."""
+    """Who may use a document or an article. Grants to single people are only counted."""
 
     scope: Literal["organisation", "team", "restricted"]
     teams: list[TeamOut]
     roles: list[str]
     people: int
+
+    @classmethod
+    def of(cls, scope: str, grants: list[KnowledgeAccessGrant]) -> "AccessOut":
+        return cls(
+            scope=scope,  # type: ignore[arg-type]
+            teams=sorted(
+                (TeamOut.of(grant.team) for grant in grants if grant.team),
+                key=lambda team: team.name,
+            ),
+            roles=sorted(grant.role.name for grant in grants if grant.role),
+            people=sum(1 for grant in grants if grant.user_id),
+        )
 
 
 class KnowledgeSourceOut(Schema):
@@ -152,25 +191,20 @@ class KnowledgeSourceOut(Schema):
     @classmethod
     def of(cls, source: KnowledgeSource) -> "KnowledgeSourceOut":
         expired = source.expires_at is not None and source.expires_at <= utcnow()
-        grants = source.grants
-        access = AccessOut(
-            scope=source.access_scope,  # type: ignore[arg-type]
-            teams=sorted(
-                (TeamOut.of(grant.team) for grant in grants if grant.team),
-                key=lambda team: team.name,
-            ),
-            roles=sorted(grant.role.name for grant in grants if grant.role),
-            people=sum(1 for grant in grants if grant.user_id),
-        )
+        access = AccessOut.of(source.access_scope, source.grants)
         return cls.model_validate(source).model_copy(
             update={"is_expired": expired, "access": access}
         )
 
 
+# Not just `str`, which would let characters through that PostgreSQL cannot read.
+RoleName = _text(50)
+
+
 class AccessIn(BaseModel):
     scope: Literal["organisation", "team", "restricted"]
     team_ids: Annotated[list[uuid.UUID], Field(max_length=50)] = []
-    roles: Annotated[list[str], Field(max_length=10)] = []
+    roles: Annotated[list[RoleName], Field(max_length=10)] = []
 
 
 class AccessOptionsOut(BaseModel):
@@ -189,6 +223,350 @@ class KnowledgeSourceUpdate(BaseModel):
 
 class RejectIn(BaseModel):
     reason: _text(1000)
+
+
+# --- Articles (slices 4.1 and 4.2) ---------------------------------------------------------------
+
+ArticleStatus = Literal["draft", "pending_review", "approved", "rejected", "archived"]
+# "changes_requested" makes the article a draft again (decision D4).
+ArticleDecision = Literal["approved", "rejected", "changes_requested"]
+# What readers report.
+ArticleProblem = Literal["outdated", "incorrect"]
+
+# The limit for an article is lower (`app.services.article_form`). This one keeps requests small.
+DocumentIds = Annotated[list[uuid.UUID], Field(max_length=100)]
+
+
+class ArticleForm(BaseModel):
+    """The whole form of an article. No field has a default: one that was left out by mistake must
+    never open the article to more people, or change its owner."""
+
+    title: _text(200, 3)
+    summary: _text(500, 10)
+    body_markdown: _text(20000, 20)
+    category_id: uuid.UUID | None
+    tags: Tags
+    # Null is the author.
+    owner_user_id: uuid.UUID | None
+    related_source_ids: DocumentIds
+    access: AccessIn
+    # What is different. Only used for a new version of an approved article, where it is required.
+    change_summary: _text(500, 3) | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _one_line(cls, title: Any) -> Any:
+        """A title is one line, also inside the prompt for the AI."""
+        return " ".join(title.split()) if isinstance(title, str) else title
+
+
+class ArticleIn(ArticleForm):
+    # Null for an article that is not written from a ticket.
+    source_ticket_id: uuid.UUID | None
+
+
+class ArticleUpdate(ArticleForm):
+    # `updated_at` of the article that the form started from. Its author and its owner can have it
+    # open at the same time.
+    seen_updated_at: AwareDatetime
+    # The related documents that the form started with. It cannot remove any others.
+    seen_source_ids: DocumentIds
+
+
+class ArticleVersionIn(ArticleUpdate):
+    """The first text of a new version. `seen_…` belong to the approved article."""
+
+    change_summary: _text(500, 3)
+
+
+class ArticleSubmitIn(BaseModel):
+    # `updated_at` of the article that the writer saw. The author and the owner can both change it,
+    # and neither should send a text that they have not read.
+    seen_updated_at: AwareDatetime
+
+
+class ArticleReviewIn(BaseModel):
+    decision: ArticleDecision
+    comments: _text(2000, 0) | None = None
+    # `updated_at` of the article as the reviewer read it.
+    seen_updated_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _rules(self) -> "ArticleReviewIn":
+        self.comments = self.comments or None
+        if self.decision != "approved" and not self.comments:
+            raise ValueError("Say what has to change, so that the author can improve the article.")
+        return self
+
+
+class ArticleFeedbackIn(BaseModel):
+    helpful: StrictBool
+    # What was missing. Only kept for "not helpful".
+    comment: _text(1000, 0) | None = None
+
+
+class ArticleFeedbackOut(Schema):
+    helpful: bool
+    comment: str | None
+
+
+class ArticleFlagIn(BaseModel):
+    reason: ArticleProblem
+    # What is wrong, so that the owner can correct it.
+    comment: _text(1000, 3)
+
+
+class OwnArticleFlag(Schema):
+    reason: ArticleProblem
+    comment: str
+    created_at: datetime
+
+
+class ArticleFlagOut(OwnArticleFlag):
+    """For the people who look after the article. It does not say who reported it."""
+
+    id: uuid.UUID
+    version: int = Field(validation_alias="article_version")
+
+
+class CloseFlagsIn(BaseModel):
+    # The reports that the reviewer has read.
+    flag_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=100)]
+
+
+class ArticleArchiveIn(BaseModel):
+    reason: _text(2000, 3)
+    # `updated_at` of the article as the person read it.
+    seen_updated_at: AwareDatetime
+
+
+class ArticleComment(Schema):
+    """What a reader missed. It does not say who wrote it."""
+
+    comment: str
+    created_at: datetime = Field(validation_alias="updated_at")
+
+
+class ArticleQuality(Schema):
+    # Ratings of the current version.
+    helpful: int
+    not_helpful: int
+    # The newest ones.
+    comments: list[ArticleComment]
+    # How often readers opened the article, and in how many AI answers it was cited.
+    views: int
+    citations: int
+
+
+class ArticleFormOptions(BaseModel):
+    """What the article form offers. Documents have a search of their own."""
+
+    categories: list[CategoryOut]
+    teams: list[TeamOut]
+    roles: list[str]
+    # Everyone who may look after an article.
+    owners: list[Person]
+
+
+class RelatedDocument(Schema):
+    id: uuid.UUID
+    title: str
+
+
+class ArticleSummary(BaseModel):
+    id: uuid.UUID
+    title: str
+    summary: str
+    status: ArticleStatus
+    # A draft that a reviewer sent back, until somebody changes it.
+    changes_requested: bool
+    # Counts the approved texts. A draft has the number that it gets when it is approved.
+    version: int
+    # Replaces the text of an approved article, once it is approved itself (decision D10).
+    is_new_version: bool
+    category: CategoryOut | None
+    tags: list[str]
+    author: Person
+    owner: Person
+    access: AccessOut
+    created_at: datetime
+    updated_at: datetime
+    # When it was approved.
+    published_at: datetime | None
+
+    @classmethod
+    def of(cls, article: KnowledgeArticle) -> "ArticleSummary":
+        return cls(
+            id=article.id,
+            title=article.title,
+            summary=article.summary,
+            status=article.status,  # type: ignore[arg-type]
+            changes_requested=article.changes_requested,
+            version=article.current_version,
+            is_new_version=article.revises_id is not None,
+            category=CategoryOut.model_validate(article.category) if article.category else None,
+            tags=[tag.name for tag in article.tags],
+            author=Person.model_validate(article.author),
+            owner=Person.model_validate(article.owner),
+            access=AccessOut.of(article.access_scope, article.grants),
+            created_at=article.created_at,
+            updated_at=article.updated_at,
+            published_at=article.published_at,
+        )
+
+
+class ArticleListItem(ArticleSummary):
+    # False for a waiting article that you wrote, own or changed: another reviewer decides (D16).
+    can_review: bool
+    # Only in the list of reported articles.
+    open_flags: int | None
+
+    @classmethod
+    def build(
+        cls, article: KnowledgeArticle, *, can_review: bool, open_flags: int | None
+    ) -> "ArticleListItem":
+        summary = ArticleSummary.of(article).model_dump()
+        return cls(**summary, can_review=can_review, open_flags=open_flags)
+
+
+class CategoryCount(BaseModel):
+    category: CategoryOut
+    articles: int
+
+
+class TagCount(BaseModel):
+    name: str
+    articles: int
+
+
+class ArticleTopics(BaseModel):
+    """What the knowledge base holds. Only articles that the reader may open are counted."""
+
+    total: int
+    categories: list[CategoryCount]
+    # The most used ones.
+    tags: list[TagCount]
+
+
+class ArticleReviewOut(Schema):
+    id: uuid.UUID
+    decision: ArticleDecision | Literal["archived", "restored"]
+    comments: str | None
+    reviewer: Person
+    created_at: datetime
+
+
+class ArticleTicket(Schema):
+    id: uuid.UUID
+    ticket_number: str
+
+
+class ArticleLink(Schema):
+    """An article as another page links to it, such as the ticket that it was written from."""
+
+    id: uuid.UUID
+    title: str
+    status: ArticleStatus
+
+
+class NextVersion(ArticleLink):
+    version: int = Field(validation_alias="current_version")
+    changes_requested: bool
+
+
+class ArticleVersionOut(BaseModel):
+    """An approved version. Its text is only for people who write or review the article."""
+
+    version: int
+    title: str
+    change_summary: str | None
+    changed_by: Person
+    approved_by: Person | None
+    approved_at: datetime
+    summary: str | None
+    body_markdown: str | None
+
+    @classmethod
+    def of(cls, version: KnowledgeArticleVersion, *, with_text: bool) -> "ArticleVersionOut":
+        return cls(
+            version=version.version_number,
+            title=version.title,
+            change_summary=version.change_summary,
+            changed_by=Person.model_validate(version.changed_by),
+            approved_by=Person.model_validate(version.approver) if version.approver else None,
+            approved_at=version.created_at,
+            summary=version.summary if with_text else None,
+            body_markdown=version.body_markdown if with_text else None,
+        )
+
+
+class ArticleOut(ArticleSummary):
+    body_markdown: str
+    # What is different in a new version. Empty for every other article.
+    change_summary: str | None
+    # The approved article that a new version belongs to, if the reader may open it.
+    revises: ArticleLink | None
+    # The version of an approved article that nobody approved yet, if the reader may open it.
+    next_version: NextVersion | None
+    approved_by: Person | None
+    # Only for readers who may open that ticket.
+    source_ticket: ArticleTicket | None
+    # Only those that the reader may open too.
+    related_documents: list[RelatedDocument]
+    # Approved articles about the same topic that the reader may open, the closest first.
+    related_articles: list[ArticleLink]
+    # What the reader said about the current version, and reported.
+    own_feedback: ArticleFeedbackOut | None
+    own_flag: OwnArticleFlag | None
+    # The rest is only for the people who look after the article: its author and owner, reviewers
+    # and knowledge managers. First every decision, newest first.
+    reviews: list[ArticleReviewOut]
+    # Whether the AI can find it. Empty before approval.
+    search_state: Literal["preparing", "ready", "failed"] | None
+    open_flags: list[ArticleFlagOut]
+    # Empty before approval.
+    quality: ArticleQuality | None
+    allowed_actions: list[str]
+
+    @classmethod
+    def build(
+        cls,
+        article: KnowledgeArticle,
+        *,
+        actions: list[str],
+        ticket: Ticket | None,
+        documents: list[KnowledgeSource],
+        related: list[KnowledgeArticle],
+        reviews: list[KnowledgeArticleReview] | None,
+        revises: KnowledgeArticle | None,
+        next_version: KnowledgeArticle | None,
+        own_feedback: ArticleFeedback | None,
+        own_flag: ArticleFlag | None,
+        open_flags: list[ArticleFlag],
+        quality: Quality | None,
+    ) -> "ArticleOut":
+        """Every part is already limited to what the reader may see. `reviews` is None for a reader
+        who may not see how the article was reviewed."""
+        states = {"pending": "preparing", "indexed": "ready", "failed": "failed"}
+        shown = article.status == "approved" and reviews is not None
+        return cls(
+            **ArticleSummary.of(article).model_dump(),
+            body_markdown=article.body_markdown,
+            change_summary=article.change_summary,
+            revises=ArticleLink.model_validate(revises) if revises else None,
+            next_version=NextVersion.model_validate(next_version) if next_version else None,
+            approved_by=Person.model_validate(article.approver) if article.approver else None,
+            source_ticket=ArticleTicket.model_validate(ticket) if ticket else None,
+            related_documents=[RelatedDocument.model_validate(item) for item in documents],
+            related_articles=[ArticleLink.model_validate(item) for item in related],
+            reviews=[ArticleReviewOut.model_validate(review) for review in reviews or []],
+            search_state=states.get(article.index_status) if shown else None,
+            own_feedback=ArticleFeedbackOut.model_validate(own_feedback) if own_feedback else None,
+            own_flag=OwnArticleFlag.model_validate(own_flag) if own_flag else None,
+            open_flags=[ArticleFlagOut.model_validate(flag) for flag in open_flags],
+            quality=ArticleQuality.model_validate(quality) if quality else None,
+            allowed_actions=actions,
+        )
 
 
 # --- Conversations -----------------------------------------------------------------------------
@@ -242,6 +620,11 @@ class SourceOut(Schema):
     # Opens the document, if the reader may still use it. Null after the document was deleted.
     source_id: uuid.UUID | None = Field(
         default=None, validation_alias=AliasChoices("knowledge_source_id", "source_id")
+    )
+    # Set instead for an approved article (slice 4.1), which the interface labels "Knowledge-base
+    # approved". Copies on tickets and reports from before that do not have it.
+    article_id: uuid.UUID | None = Field(
+        default=None, validation_alias=AliasChoices("knowledge_article_id", "article_id")
     )
     source_title: str
     page_or_section: str | None
@@ -305,14 +688,14 @@ class OwnReportOut(Schema):
 
 # All five verdicts (decision D1). "insufficient": the documents held too little to answer.
 Verdict = Literal["correct", "partially_correct", "incorrect", "insufficient", "not_applicable"]
-# Calculated from the review records, never stored. "knowledge_base_approved" arrives in slice 4.1.
+# Calculated from the review records, never stored. "Knowledge-base approved" is not one of them: it
+# belongs to a source, see SourceOut.article_id.
 ReviewLabel = Literal["ai_generated", "human_reviewed", "human_corrected"]
 
 
-class AnswerReviewIn(BaseModel):
-    """A mentor's review of one AI answer shared on a ticket (spec section 7.8)."""
+class ReviewIn(BaseModel):
+    """A person's review of one AI answer (spec section 7.8)."""
 
-    ticket_id: uuid.UUID
     verdict: Verdict
     corrected_answer: _text(8000) | None = None
     # What was missing or wrong.
@@ -320,7 +703,7 @@ class AnswerReviewIn(BaseModel):
     suitable_for_reuse: bool = False
 
     @model_validator(mode="after")
-    def _rules(self) -> "AnswerReviewIn":
+    def _rules(self) -> "ReviewIn":
         if self.verdict in NEEDS_CORRECTION and not self.corrected_answer:
             raise ValueError("Write the corrected answer: the AI answer was not fully correct.")
         if self.verdict != "correct" and not self.explanation:
@@ -331,13 +714,23 @@ class AnswerReviewIn(BaseModel):
         return self
 
 
-class AnswerReviewOut(BaseModel):
-    """One review, as everyone who may see the ticket sees it. The AI answer stays unchanged."""
+class AnswerReviewIn(ReviewIn):
+    """By the mentor of a ticket, of an AI answer that the employee shared on it."""
+
+    ticket_id: uuid.UUID
+
+
+class ReportReviewIn(ReviewIn):
+    """By a reviewer, of a reported AI answer (slice 4.7)."""
+
+    # The latest review that the reviewer saw. Empty for an open report, which has none.
+    seen_review_id: uuid.UUID | None = None
+
+
+class ReviewOut(BaseModel):
+    """One review. The AI answer stays unchanged."""
 
     id: uuid.UUID
-    # Empty if the answer was deleted later.
-    message_id: uuid.UUID | None
-    ticket_id: uuid.UUID
     verdict: Verdict
     corrected_answer: str | None
     explanation: str | None
@@ -347,11 +740,9 @@ class AnswerReviewOut(BaseModel):
     label: ReviewLabel
 
     @classmethod
-    def of(cls, review: AIAnswerReview) -> "AnswerReviewOut":
+    def of(cls, review: AIAnswerReview, **more: Any) -> Self:
         return cls(
             id=review.id,
-            message_id=review.message_id,
-            ticket_id=review.ticket_id,
             verdict=review.verdict,
             corrected_answer=review.corrected_answer,
             explanation=review.explanation or None,
@@ -359,32 +750,45 @@ class AnswerReviewOut(BaseModel):
             reviewer=Person.model_validate(review.reviewer),
             created_at=review.created_at,
             label=answer_reviews.label_of(review),
+            **more,
         )
+
+
+class AnswerReviewOut(ReviewOut):
+    """A review on a ticket, as everyone who may see the ticket sees it."""
+
+    # Empty if the answer was deleted later.
+    message_id: uuid.UUID | None
+    ticket_id: uuid.UUID
+
+    @classmethod
+    def of(cls, review: AIAnswerReview, **more: Any) -> Self:
+        return super().of(review, message_id=review.message_id, ticket_id=review.ticket_id, **more)
 
 
 class HumanReviewOut(BaseModel):
     """The latest review of an AI answer, shown under it in the asker's own chat, with a link to
-    the ticket it was made on."""
+    the ticket it was made on. Without a ticket, the asker had reported the answer."""
 
     verdict: Verdict
     corrected_answer: str | None
     explanation: str | None
     reviewer_name: str
     created_at: datetime
-    ticket_id: uuid.UUID
-    ticket_number: str
+    ticket_id: uuid.UUID | None
+    ticket_number: str | None
     label: ReviewLabel
 
     @classmethod
-    def of(cls, review: AIAnswerReview, ticket: Ticket) -> "HumanReviewOut":
+    def of(cls, review: AIAnswerReview, ticket: Ticket | None) -> "HumanReviewOut":
         return cls(
             verdict=review.verdict,
             corrected_answer=review.corrected_answer,
             explanation=review.explanation or None,
             reviewer_name=review.reviewer.name,
             created_at=review.created_at,
-            ticket_id=ticket.id,
-            ticket_number=ticket.ticket_number,
+            ticket_id=ticket.id if ticket else None,
+            ticket_number=ticket.ticket_number if ticket else None,
             label=answer_reviews.label_of(review),
         )
 
@@ -414,8 +818,8 @@ class MessageOut(AnswerFacts):
     ticket_status: str | None = None
     # For a mentor's resolution: the mentor's name. Mentor messages are written by a person.
     sender_name: str | None = None
-    # For AI answers: the label calculated from mentors' reviews, and the latest review on one of
-    # the asker's own tickets (slice 3.7). Empty for every other message.
+    # For AI answers: the label calculated from the reviews, and the latest review on one of the
+    # asker's own tickets (slice 3.7) or of their report (slice 4.7). Empty for other messages.
     review_label: ReviewLabel | None = None
     human_review: HumanReviewOut | None = None
 
@@ -425,7 +829,7 @@ class MessageOut(AnswerFacts):
         message: Message,
         feedback: Any = None,
         report: Any = None,
-        review: tuple[AIAnswerReview, Ticket] | None = None,
+        review: tuple[AIAnswerReview, Ticket | None] | None = None,
     ) -> "MessageOut":
         facts = message.metadata_json
         is_answer = message.sender_type == "assistant"
@@ -470,7 +874,6 @@ class AskOut(BaseModel):
 # --- Tickets -----------------------------------------------------------------------------------
 
 
-MAX_TAGS = 5
 MAX_SHARED_MESSAGES = 20
 
 
@@ -483,7 +886,7 @@ class TicketIn(BaseModel):
     # Urgent needs a reason, and is not a promise of an immediate answer (D18).
     urgent_reason: _text(1000, 3) | None = None
     category_id: uuid.UUID | None = None
-    tags: list[_text(30)] = Field(default_factory=list, max_length=MAX_TAGS)
+    tags: Tags = []
     attempted_steps: _text(5000) | None = None
     expected_outcome: _text(2000) | None = None
     preferred_mentor_id: uuid.UUID | None = None
@@ -493,13 +896,6 @@ class TicketIn(BaseModel):
     message_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_SHARED_MESSAGES)
     # False saves a draft that only its author sees.
     submit: bool = True
-
-    @field_validator("tags")
-    @classmethod
-    def _tags(cls, tags: list[str]) -> list[str]:
-        """Lower case, without "#" and repeats, in the order given."""
-        cleaned = (tag.lstrip("#").strip().lower() for tag in tags)
-        return list(dict.fromkeys(tag for tag in cleaned if tag))
 
     @model_validator(mode="after")
     def _rules(self) -> "TicketIn":
@@ -610,6 +1006,21 @@ class ReportOut(BaseModel):
     created_at: datetime
     question: str | None
     answer: SharedAnswer | None
+    # The latest one. An open report has none.
+    review: ReviewOut | None
+
+    @classmethod
+    def of(cls, report: AnswerReport, review: AIAnswerReview | None) -> "ReportOut":
+        return cls(
+            id=report.id,
+            reason=report.reason,
+            details=report.details,
+            status=report.status,
+            created_at=report.created_at,
+            question=report.shared_json.get("question"),
+            answer=report.shared_json.get("answer"),
+            review=ReviewOut.of(review) if review else None,
+        )
 
 
 class TicketSummary(Schema):
@@ -674,6 +1085,10 @@ class TicketOut(TicketSummary):
     allowed_actions: list[str]
     # Mentors' reviews of the shared AI answers, newest first, for everyone who may see the ticket.
     answer_reviews: list[AnswerReviewOut] = []
+    # The article written from this ticket, only if the reader may open it (slice 4.1).
+    article: ArticleLink | None = None
+    # Only for the ticket's mentor, when its article is not open to them: whom to ask for it.
+    article_owner: Person | None = None
 
     @classmethod
     def of(
@@ -682,6 +1097,8 @@ class TicketOut(TicketSummary):
         actions: list[str],
         viewer_id: uuid.UUID,
         reviews: list[AIAnswerReview] | None = None,
+        article: KnowledgeArticle | None = None,
+        article_owner: User | None = None,
     ) -> "TicketOut":
         """`reviews` are the ticket's reviews, newest first."""
         summary = TicketSummary.model_validate(ticket)
@@ -710,6 +1127,8 @@ class TicketOut(TicketSummary):
             else None,
             allowed_actions=actions,
             answer_reviews=[AnswerReviewOut.of(review) for review in reviews],
+            article=ArticleLink.model_validate(article) if article else None,
+            article_owner=Person.model_validate(article_owner) if article_owner else None,
         )
 
 
@@ -799,6 +1218,11 @@ NotificationType = Literal[
     "ticket_status_changed",
     "ticket_resolved",
     "ticket_reopened",
+    "article_submitted",
+    "article_reviewed",
+    "article_assigned",
+    "article_flagged",
+    "answer_reviewed",
 ]
 
 
@@ -808,7 +1232,7 @@ class NotificationOut(Schema):
     title: str
     body: str
     # What opens on a click. Opening it checks access again.
-    target_type: Literal["ticket"]
+    target_type: Literal["ticket", "article", "conversation"]
     target_id: uuid.UUID
     read_at: datetime | None
     created_at: datetime
@@ -887,11 +1311,27 @@ class KnowledgePanel(BaseModel):
     failed: int
 
 
+class RatingTotals(BaseModel):
+    helpful: int
+    not_helpful: int
+
+
+class ReviewerPanel(BaseModel):
+    """What waits for a reviewer. Reported AI answers have their own list, `GET /reports`."""
+
+    # Of all employees and all AI answers together, so nobody is named.
+    ratings: RatingTotals
+    # The longest waiting first.
+    awaiting_review: PageOf[ArticleListItem]
+    reported_articles: int
+
+
 class DashboardOut(BaseModel):
     """Each part is present only when the signed-in user's roles allow it."""
 
     employee: JuniorPanel
     mentor: MentorPanel | None
+    reviewer: ReviewerPanel | None
     knowledge: KnowledgePanel | None
 
 

@@ -19,7 +19,6 @@ from app.models import (
     MentorProfile,
     Message,
     Role,
-    Tag,
     Team,
     Ticket,
     TicketAttachment,
@@ -32,8 +31,8 @@ from app.models import (
 )
 from app.models.review import NEEDS_CORRECTION
 from app.models.ticket import TICKET_STATUSES
-from app.schemas import AnswerFacts, AnswerReviewIn, TicketIn
-from app.services import audit, registry
+from app.schemas import AnswerFacts, AnswerReviewIn, ReviewIn, TicketIn
+from app.services import audit, registry, tags
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile
 from app.services.tickets import chat, notices, reviews, routing
@@ -129,6 +128,10 @@ def _may_review(current: CurrentUser, ticket: Ticket) -> bool:
     return _is_assigned(current, ticket) and bool(reviews.shared_answer_ids(ticket))
 
 
+def _may_propose_article(current: CurrentUser, ticket: Ticket) -> bool:
+    return current.can(Permission.PROPOSE_ARTICLES) and _is_assigned(current, ticket)
+
+
 def _may_reject(current: CurrentUser, ticket: Ticket) -> bool:
     """A mentor, for a ticket in the queue or assigned to them, never for their own ticket."""
     return (
@@ -164,6 +167,8 @@ _RULES: dict[str, tuple[Callable[[CurrentUser, Ticket], bool], frozenset[str]]] 
         _may_review,
         frozenset({"in_progress", "waiting_for_employee", "resolved", "closed"}),
     ),
+    # One article per ticket (slice 4.1). Whether there is one already is checked in articles.py.
+    "propose_article": (_may_propose_article, frozenset({"resolved", "closed"})),
     # Last, so that it follows the changes of status in `allowed_actions`.
     "note": (may_read_notes, frozenset(TICKET_STATUSES) - {"draft"}),
 }
@@ -172,7 +177,9 @@ _CREATOR_REPLIES = frozenset({"open", "assigned", "in_progress", "waiting_for_em
 _MENTOR_REPLIES = frozenset({"in_progress", "waiting_for_employee"})
 
 
-def allowed_actions(current: CurrentUser, ticket: Ticket) -> list[str]:
+def allowed_actions(
+    current: CurrentUser, ticket: Ticket, *, has_article: bool = False
+) -> list[str]:
     """What the user may do now. The interface shows exactly these buttons."""
     actions = []
     in_queue = ticket.status == "open" and ticket.assigned_to_user_id is None
@@ -190,6 +197,8 @@ def allowed_actions(current: CurrentUser, ticket: Ticket) -> list[str]:
         for action, (who, statuses) in _RULES.items()
         if ticket.status in statuses and who(current, ticket)
     ]
+    if has_article and "propose_article" in actions:
+        actions.remove("propose_article")
     return actions
 
 
@@ -213,6 +222,14 @@ def get_visible(
     ticket = db.scalar(query.where(visible_to(current)))
     if ticket is None:
         raise not_found("ticket")
+    return ticket
+
+
+def lock_for_article(db: Session, current: CurrentUser, ticket_id: uuid.UUID) -> Ticket:
+    """The ticket that its mentor writes an article from (slice 4.1). Locked until the article is
+    saved."""
+    ticket = get_visible(db, current, ticket_id, lock=True)
+    _require(current, ticket, "propose_article")
     return ticket
 
 
@@ -565,7 +582,7 @@ def _fill(db: Session, current: CurrentUser, ticket: Ticket, form: TicketIn) -> 
     ticket.expected_outcome = form.expected_outcome
     ticket.preferred_mentor_id = form.preferred_mentor_id
     ticket.preferred_team_id = form.preferred_team_id
-    ticket.tags = _tags(db, form.tags)
+    ticket.tags = tags.named(db, form.tags)
 
     if form.message_id is not None:
         ids = _with_question(db, own_message(db, current, form.message_id))
@@ -578,18 +595,6 @@ def _fill(db: Session, current: CurrentUser, ticket: Ticket, form: TicketIn) -> 
     ticket.visibility_context_json = (
         {"messages": [_copy(message) for message in messages]} if messages else None
     )
-
-
-def _tags(db: Session, names: list[str]) -> list[Tag]:
-    """Existing tags are reused. New ones are added; slice 6.4 lets admins tidy them."""
-    if not names:
-        return []
-    found = {tag.name: tag for tag in db.scalars(select(Tag).where(Tag.name.in_(names)))}
-    for name in names:
-        if name not in found:
-            found[name] = Tag(name=name)
-            db.add(found[name])
-    return [found[name] for name in names]
 
 
 def _with_question(db: Session, message: Message) -> list[uuid.UUID]:
@@ -710,6 +715,9 @@ def _answer_copy(message: Message) -> dict[str, Any]:
                 "citation_number": source.citation_number,
                 "source_id": str(source.knowledge_source_id)
                 if source.knowledge_source_id
+                else None,
+                "article_id": str(source.knowledge_article_id)
+                if source.knowledge_article_id
                 else None,
                 "source_title": source.source_title,
                 "page_or_section": source.page_or_section,
@@ -853,7 +861,7 @@ MAX_CORRECTION_CHARS = 8000
 MAX_EXPLANATION_CHARS = 4000
 
 
-def _checked_review(form: AnswerReviewIn) -> tuple[str | None, str]:
+def checked_review(form: ReviewIn) -> tuple[str | None, str]:
     """The rules of the form, checked again so that no caller can save a review it would refuse."""
     corrected = (form.corrected_answer or "").strip() or None
     explanation = (form.explanation or "").strip()
@@ -892,7 +900,7 @@ def review_answer(
     Each review is a new record: the latest counts, and the history stays. The AI answer itself is
     never changed. The timeline and the audit log get the verdict, never the text.
     """
-    corrected, explanation = _checked_review(form)
+    corrected, explanation = checked_review(form)
     ticket = get_visible(db, current, form.ticket_id, lock=True)
     if not _is_assigned(current, ticket):
         raise permission_denied()

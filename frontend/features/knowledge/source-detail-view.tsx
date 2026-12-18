@@ -27,9 +27,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { dayOf, endOfDay, formatDateTime, formatFileSize } from "@/lib/format";
-import type { KnowledgeSource } from "@/types/api";
+import type { AccessInput, KnowledgeSource } from "@/types/api";
 
-import { type AccessChoice, AccessFields, accessProblem, choiceOf } from "./access-fields";
+import { accessProblem, choiceOf, DocumentAccessFields } from "./access-fields";
 import {
   ACCEPT,
   canApprove,
@@ -486,10 +486,10 @@ function NewVersionForm({ source }: { source: KnowledgeSource }) {
 
 function AccessForm({ source, disabled }: { source: KnowledgeSource; disabled: boolean }) {
   const saved = choiceOf(source.access);
-  const [choice, setChoice] = useState<AccessChoice>(saved);
+  const [choice, setChoice] = useState<AccessInput>(saved);
   const [checked, setChecked] = useState(false);
   const save = useMutation({
-    mutationFn: (value: AccessChoice) =>
+    mutationFn: (value: AccessInput) =>
       api<KnowledgeSource>(`/knowledge/sources/${source.id}/access`, {
         method: "PUT",
         body: value,
@@ -516,7 +516,7 @@ function AccessForm({ source, disabled }: { source: KnowledgeSource; disabled: b
       <fieldset disabled={disabled || save.isPending}>
         <FieldGroup className="gap-4">
           {save.error && <ErrorState error={save.error} />}
-          <AccessFields
+          <DocumentAccessFields
             id="detail-access"
             value={choice}
             onChange={setChoice}

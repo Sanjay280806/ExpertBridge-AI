@@ -1,20 +1,22 @@
-"""Reading mentors' reviews of AI answers, and the labels calculated from them (slice 3.7).
+"""Reading the reviews of AI answers, and the labels calculated from them (slices 3.7 and 4.7).
 
 A label is never stored: it follows from the review records, so it can never say more than they
 do. Without a review an answer is "ai_generated", and the assistant never claims a human review that
-has no record. "knowledge_base_approved" arrives with approved articles in slice 4.1.
+has no record. "Knowledge-base approved" belongs to a source and not to an answer: the interface
+shows it for a citation with an `article_id` (slice 4.1).
 
-Reviews are written by `service.review_answer`, next to the other changes to a ticket.
+Reviews are written by `service.review_answer`, next to the other changes to a ticket, and for a
+reported answer by `feedback.review`.
 """
 
 import uuid
 from collections.abc import Iterable
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import AIAnswerReview, Ticket
+from app.models import AIAnswerReview, AnswerReport, Ticket
 
 Label = Literal["ai_generated", "human_reviewed", "human_corrected"]
 
@@ -64,25 +66,46 @@ def latest_by_message(reviews: Iterable[AIAnswerReview]) -> dict[uuid.UUID, AIAn
     return latest
 
 
+def latest_by_report(
+    db: Session, report_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, AIAnswerReview]:
+    """The latest review of each of these reports. An open report has none."""
+    rows = db.scalars(
+        select(AIAnswerReview)
+        .where(AIAnswerReview.report_id.in_(list(report_ids)))
+        .options(joinedload(AIAnswerReview.reviewer))
+        .order_by(AIAnswerReview.created_at.desc(), AIAnswerReview.id.desc())
+    )
+    latest: dict[uuid.UUID, AIAnswerReview] = {}
+    for review in rows:
+        latest.setdefault(review.report_id, review)
+    return latest
+
+
 def latest_for_owner(
     db: Session, owner_id: uuid.UUID, message_ids: Iterable[uuid.UUID]
-) -> dict[uuid.UUID, tuple[AIAnswerReview, Ticket]]:
-    """For the owner's own chat: the latest review of each of these answers, with its ticket.
+) -> dict[uuid.UUID, tuple[AIAnswerReview, Ticket | None]]:
+    """For the owner's own chat: the latest review of each of these answers, with its ticket. A
+    review of the owner's report has no ticket.
 
-    Only reviews on tickets the owner created count, so nobody learns about other people's tickets.
-    One query for the whole page of messages. An answer has a few reviews at most.
+    Only reviews of what the owner shared count, so nobody learns about other people's tickets. One
+    query for the whole page of messages. An answer has a few reviews at most.
     """
     ids = list(message_ids)
     if not ids:
         return {}
     rows = db.execute(
         select(AIAnswerReview, Ticket)
-        .join(Ticket, Ticket.id == AIAnswerReview.ticket_id)
-        .where(AIAnswerReview.message_id.in_(ids), Ticket.created_by_user_id == owner_id)
+        .outerjoin(Ticket, Ticket.id == AIAnswerReview.ticket_id)
+        .outerjoin(AnswerReport, AnswerReport.id == AIAnswerReview.report_id)
+        .where(
+            AIAnswerReview.message_id.in_(ids),
+            or_(Ticket.created_by_user_id == owner_id, AnswerReport.reporter_user_id == owner_id),
+        )
         .options(joinedload(AIAnswerReview.reviewer))
         .order_by(AIAnswerReview.created_at.desc(), AIAnswerReview.id.desc())
     )
-    latest: dict[uuid.UUID, tuple[AIAnswerReview, Ticket]] = {}
+    latest: dict[uuid.UUID, tuple[AIAnswerReview, Ticket | None]] = {}
     for review, ticket in rows:
         latest.setdefault(review.message_id, (review, ticket))
     return latest

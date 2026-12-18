@@ -40,11 +40,11 @@ Work is divided into **phases**, and each phase into **slices**. A slice is one 
 Interface   chat page, answer, citation
 Backend     conversation and message API, permissions, database
 AI          retrieval, prompt, model call, source check
-Test        one automated test that runs through all of them
+Test        at the end of the phase: one automated test that runs through all of them
 ```
 
 1. **Build one slice at a time, across all its layers.** Never build all the screens, the whole backend or the whole AI part ahead of the others.
-2. **A slice is done only when its "Done when" line works in the running application** and its tests pass. Then tick its boxes.
+2. **Build all slices of a phase first, then test once at the end of the phase.** While a slice is being built, only check that the code compiles and starts. Tick its Interface, Backend, AI and Demo data boxes when they are built. Tick "Done when" only at the end of the phase, when it works in the running application and its tests pass. (Decided by the project owner on 18 December 2026 to build faster, from slice 4.3 on. Earlier slices were tested one by one.)
 3. **The application always runs end to end.** From the end of Phase 1, every slice leaves the core workflow working.
 4. **Finish a phase before starting the next.** Its Verify list must pass first.
 5. **In a team, divide work by slice, not by layer.** One person or pair takes a feature from screen to database to AI.
@@ -94,7 +94,7 @@ The spec's phases (§17) start with the foundation, then the AI, then escalation
 | 5. Learning and mentor discovery | Phase 5 | Phase 5, with scheduling in Phase 7 |
 | 6. Admin, analytics and hardening | Document administration, audit records and access tests from Phase 1 | Phase 6 |
 
-The §23 build order maps the same way. Steps 1 to 7 each get a first version in Phase 1 and are completed in Phases 2 and 3. Step 8 is completed in Phases 3 and 4, step 9 in Phase 5, and steps 10 to 12 in Phase 6, except that optional scheduling is in Phase 7 and tests are written with every slice.
+The §23 build order maps the same way. Steps 1 to 7 each get a first version in Phase 1 and are completed in Phases 2 and 3. Step 8 is completed in Phases 3 and 4, step 9 in Phase 5, and steps 10 to 12 in Phase 6, except that optional scheduling is in Phase 7 and tests are written at the end of each phase.
 
 Login and roles are in Phase 1. Registration, invitations, password reset, profile editing and onboarding are not in the spec's P0 list, so they come after the gate. Until then, seeded demo accounts are used.
 
@@ -188,16 +188,16 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 
 **Every slice**
 
-- [ ] The feature works in a running browser against the real backend. No mock data and no "connect it later"
-- [ ] It includes its database migration, permission rules, error handling, tests, and fictional demo data that is clearly labelled as demo data
-- [ ] The Phase 1 workflow test still passes
+- [ ] The feature is connected to the real backend. No mock data and no "connect it later"
+- [ ] It includes its database migration, permission rules, error handling, and fictional demo data that is clearly labelled as demo data
+- [ ] The code compiles and starts. Tests follow at the end of the phase
 
 **Backend**
 
 - [ ] Business logic is in services, not route handlers
 - [ ] Every schema change has an Alembic migration. Tables are never created at startup
 - [ ] UUID primary keys, UTC timestamps, deliberate foreign keys, cascades, unique constraints and indexes
-- [ ] Every endpoint has Pydantic validation, a permission check, an ownership check and tests for both allowed and denied access
+- [ ] Every endpoint has Pydantic validation, a permission check and an ownership check
 - [ ] List endpoints are paginated. Counts and suggestions exclude records the user cannot access
 - [ ] Errors use the §15 format. No stack traces reach users
 - [ ] Significant changes write an audit event
@@ -207,7 +207,7 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 
 - [ ] The model never decides permissions, ticket status, source identity or access. Backend code does
 - [ ] Prompts live in versioned files, never in route handlers
-- [ ] Any change to prompts, chunking, retrieval or model settings is checked against the evaluation set
+- [ ] Any change to prompts, chunking, retrieval or model settings is checked against the evaluation set, at the latest at the end of the phase
 
 **Interface**
 
@@ -221,6 +221,9 @@ FastAPI /api/v1 ── services: auth · users · conversations · ai · rag · 
 
 **Phase completion**
 
+- [ ] Every slice has automated tests: for what its "Done when" line says, and for both allowed and denied access to every endpoint
+- [ ] Every feature works in a running browser, and the Phase 1 workflow test still passes
+- [ ] The code of the whole phase was reviewed, and what the review found is fixed
 - [ ] `python scripts/verify.py` passes: migrations, Ruff, ESLint, Prettier, type checks, Pytest, Vitest, and the Playwright journeys built so far
 - [ ] `docs/implementation-status.md`, `docs/api.md` and the README are updated
 - [ ] The phase is demonstrated to the reviewer in the running application
@@ -518,54 +521,55 @@ Phase 1 proved that the workflow runs. This gate proves that it is complete. **N
 
 A simple version of the whole knowledge loop comes first. The other slices extend it.
 
-- [ ] **Interface:** "Propose article" on a resolved ticket, pre-filled from the resolution and correction, with a reminder to remove personal and confidential details. Basic editor, review page with approve and reject, and article page
-- [ ] **Backend:** articles with draft, pending review, approved and rejected statuses. Only authorised reviewers approve, and never their own article (D16)
-- [ ] **AI:** approval triggers indexing. Only approved, active and accessible articles are retrieved. Citations open the article and carry the "Knowledge-base approved" label
-- [ ] **Done when:** a resolved ticket becomes an approved article and the AI cites it for a related question, while an unapproved one is never used
+- [x] **Interface:** "Propose article" on a resolved ticket, pre-filled from the resolution and correction, with a reminder to remove personal and confidential details. Basic editor, review page with approve and reject, and article page
+- [x] **Backend:** articles with draft, pending review, approved and rejected statuses. Only authorised reviewers approve, and never their own article (D16)
+- [x] **AI:** approval triggers indexing. Only approved, active and accessible articles are retrieved. Citations open the article and carry the "Knowledge-base approved" label
+- [x] **Done when:** a resolved ticket becomes an approved article and the AI cites it for a related question, while an unapproved one is never used
 
 ### Slice 4.2: Full article editor `P1` (§7.9)
 
-- [ ] **Interface:** title, summary, Markdown body with preview, category and tags, author and owner, source ticket, related documents and access scope. Authorised users can also start an article without a ticket
-- [ ] **Backend:** validation of every field, and scope rules for organisation, team and restricted group. The source ticket link appears only to people allowed to open that ticket
-- [ ] **AI:** article scope and category are applied as retrieval filters
-- [ ] **Done when:** a team-only article is never used in an AI answer for, or opened by, someone in another team
+- [x] **Interface:** title, summary, Markdown body with preview, category and tags, author and owner, source ticket, related documents and access scope. Authorised users can also start an article without a ticket
+- [x] **Backend:** validation of every field, and scope rules for organisation, team and restricted group. The source ticket link appears only to people allowed to open that ticket
+- [x] **AI:** article scope and category are applied as retrieval filters
+- [x] **Done when:** a team-only article is never used in an AI answer for, or opened by, someone in another team
 
 ### Slice 4.3: Full review workflow `P1` (§5.3, §7.9, §7.12)
 
-- [ ] **Interface:** reviewer queue, request changes, and review comments shown to the author
-- [ ] **Backend:** request changes returns the article to draft (D4). Authors are notified of outcomes, and reviewers of new submissions
+- [x] **Interface:** reviewer queue, request changes, and review comments shown to the author
+- [x] **Backend:** request changes returns the article to draft (D4). Authors are notified of outcomes, and reviewers of new submissions
 - [ ] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
 
 ### Slice 4.4: Article versions `P1` (§7.9)
 
-- [ ] **Interface:** version history with change summaries
-- [ ] **Backend:** each version is reviewed separately. The approved version stays live until a newer one is approved (D10)
-- [ ] **AI:** the index switches to the new version only on approval
+- [x] **Interface:** version history with change summaries
+- [x] **Backend:** each version is reviewed separately. The approved version stays live until a newer one is approved (D10)
+- [x] **AI:** the index switches to the new version only on approval
 - [ ] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
 
 ### Slice 4.5: Browse and search the knowledge base `P1` (§7.3, §7.9, §7.13)
 
-- [ ] **Interface:** search, filters, category browsing, article detail with approval date and reviewer, related articles, and a quick link on the junior dashboard
-- [ ] **Backend:** search, counts and suggestions include only accessible, approved articles
-- [ ] **Demo data:** several approved articles, one pending and one draft
+- [x] **Interface:** search, filters, category browsing, article detail with approval date and reviewer, related articles, and a quick link on the junior dashboard
+- [x] **Backend:** search, counts and suggestions include only accessible, approved articles
+- [x] **Demo data:** several approved articles, one pending and one draft
 - [ ] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
 
 ### Slice 4.6: Keep articles accurate `P1` (§7.9, §7.15)
 
-- [ ] **Interface:** helpful or not helpful, flag as outdated or incorrect, and archive and restore
-- [ ] **Backend:** feedback, flags, and view and citation counts for later analytics
-- [ ] **AI:** archived articles stop being retrieved immediately, and restored ones return
+- [x] **Interface:** helpful or not helpful, flag as outdated or incorrect, and archive and restore
+- [x] **Backend:** feedback, flags, and view and citation counts for later analytics
+- [x] **AI:** archived articles stop being retrieved immediately, and restored ones return
 - [ ] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
 
 ### Slice 4.7: Reviewers check reported AI answers `P1` (§5.3, §7.8, §14)
 
-- [ ] **Interface:** reviewer dashboard with AI rating totals, reported answers and articles awaiting review
-- [ ] **Backend:** reviewers see only the reported question and answer (D15), and can record a review and close the report
-- [ ] **AI:** useful reported cases can be added to the evaluation set by hand, after removing private details
+- [x] **Interface:** reviewer dashboard with AI rating totals, reported answers and articles awaiting review
+- [x] **Backend:** reviewers see only the reported question and answer (D15), and can record a review and close the report
+- [x] **AI:** useful reported cases can be added to the evaluation set by hand, after removing private details
 - [ ] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
 
 ### Verify Phase 4
 
+- [ ] Slices 4.3 to 4.7 have their automated tests, and their "Done when" boxes are ticked
 - [ ] **Journey C** passes, and the reviewer part of **Journey E** is added
 - [ ] Draft, pending, rejected and archived articles never appear in employee search or AI answers
 - [ ] The core workflow still passes its automated tests
@@ -898,7 +902,7 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Kn
 | 1 | `GET /tickets/{id}/messages` | Ticket discussion |
 | 1 | `POST /dev/ai-test` | Test prompt on the development status page. Disabled in production |
 | 2 | `POST /auth/refresh` | Keep active users signed in |
-| 2 | `GET /reviews/queue` | Reported answers for reviewers, with articles added in Phase 4 |
+| 2 | `GET /reports` | Reported answers for reviewers. Articles that wait are in `GET /knowledge/articles?view=review` (Phase 4) |
 | 2 | `GET /categories`, `GET /teams` | Choices for all signed-in users |
 | 2 | `POST /conversations/{id}/messages/stream` | Streamed answer |
 | 2 | `POST /messages/{id}/retry` | Retry or edit the last prompt |
@@ -908,7 +912,7 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Kn
 | 3 | `GET /tickets/{id}/attachments/{attachmentId}` | Access-checked download |
 | 4 | `GET /knowledge/articles/{id}/versions` | Version history |
 | 4 | `POST /knowledge/articles/{id}/archive`, `/restore`, `/flag` | Lifecycle and quality |
-| 4 | `PATCH /reviews/reports/{id}` | Close a report |
+| 4 | `POST /reports/{id}/review` | Review a reported answer and close the report |
 | 5 | `GET /users/me/skills`, `PUT /users/me/skills/{skillId}` | Self-assessment and goals |
 | 5 | `PATCH /learning/modules/{id}`, plus skill, lesson and question management | Learning content |
 | 5 | `POST /learning/modules/{id}/recommend`, `PUT /learning/sharing`, `GET /learning/progress/{userId}` | Mentor recommendation, consent and shared progress |
@@ -952,7 +956,7 @@ Core screens appear in a simple, working form in Phase 1 and grow with their fea
 
 ## 17. Test plan
 
-Every slice includes its own tests. Automated tests use the fake AI provider, so they are repeatable and free. Checks with the real local model are run by hand at the end of Phases 1 and 2, at the core gate and for the final demonstration.
+The tests of a phase are written and run at its end, for every slice (section 1, rule 2). Automated tests use the fake AI provider, so they are repeatable and free. Checks with the real local model are run by hand at the end of Phases 1 and 2, at the core gate and for the final demonstration.
 
 | Type | Coverage required by §16 | Phase |
 |---|---|---|

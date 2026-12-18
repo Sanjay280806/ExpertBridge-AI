@@ -417,7 +417,10 @@ def test_no_text_from_the_ticket_is_in_any_notification(people, db):
     _post(junior, ticket, "reopen", reason=SECRET)
     _post(junior, ticket, "cancel", reason=SECRET)
     rows = db.scalars(select(Notification)).all()
-    assert {row.type for row in rows} == set(NOTIFICATION_TYPES)
+    # Those about articles and reviews are tested where they are sent.
+    others = {"article_submitted", "article_reviewed", "article_assigned", "article_flagged"}
+    others.add("answer_reviewed")
+    assert {row.type for row in rows} == set(NOTIFICATION_TYPES) - others
     assert not [row for row in rows if SECRET in row.title + row.body]
 
 

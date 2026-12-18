@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  BookText,
   FileText,
   FlaskConical,
   Gauge,
@@ -29,7 +30,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { useCurrentUser } from "@/features/auth/session";
+import { isAllowed, useCurrentUser } from "@/features/auth/session";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import { useRefreshOnNotification } from "@/features/notifications/queries";
 import { api, isSignedOut } from "@/lib/api";
@@ -38,7 +39,13 @@ import { announceUser } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import type { AIMode, Permission } from "@/types/api";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; permission?: Permission };
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** With a list, one of them is enough. */
+  permission?: Permission | Permission[];
+};
 
 const NAVIGATION: NavItem[] = [
   { href: "/", label: "Home", icon: House },
@@ -50,6 +57,7 @@ const NAVIGATION: NavItem[] = [
   },
   { href: "/tickets", label: "My tickets", icon: TicketCheck, permission: "tickets.create" },
   { href: "/queue", label: "Mentor queue", icon: Inbox, permission: "tickets.work" },
+  { href: "/articles", label: "Knowledge base", icon: BookText },
   {
     href: "/admin/knowledge",
     label: "Company documents",
@@ -124,10 +132,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const { permissions } = useCurrentUser();
-  const items = NAVIGATION.filter(
-    ({ permission }) => !permission || permissions.includes(permission),
-  );
+  const user = useCurrentUser();
+  const items = NAVIGATION.filter(({ permission }) => !permission || isAllowed(user, permission));
 
   return (
     <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">

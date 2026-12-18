@@ -70,7 +70,7 @@ function Newest({ onClose }: { onClose: () => void }) {
           <ErrorState error={notifications.error} onRetry={() => notifications.refetch()} />
         ) : data.items.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            No notifications yet. News about your tickets appears here.
+            No notifications yet. News about your tickets and articles appears here.
           </p>
         ) : (
           <NotificationRows notifications={data.items} onOpen={onClose} />

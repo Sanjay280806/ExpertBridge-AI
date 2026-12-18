@@ -52,6 +52,8 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { UnsentField } from "@/components/unsent-field";
+import { TicketArticle } from "@/features/articles/ticket-article";
 import { AIAnswer } from "@/features/assistant/ai-answer";
 import { HumanReviewCard, VERDICTS } from "@/features/assistant/human-review";
 import { useCurrentUser } from "@/features/auth/session";
@@ -178,35 +180,6 @@ export function TicketView({ id }: { id: string }) {
   );
 }
 
-/** Text that can no longer be sent, so that it can still be copied. */
-function UnsentField({
-  label,
-  text,
-  children,
-}: {
-  label: string;
-  text: string;
-  children: ReactNode;
-}) {
-  const id = `unsent-${label.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`;
-  return (
-    <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Textarea
-        id={id}
-        rows={4}
-        className="max-h-60"
-        readOnly
-        value={text}
-        aria-describedby={`${id}-help`}
-      />
-      <FieldDescription id={`${id}-help`} role="alert">
-        {children}
-      </FieldDescription>
-    </Field>
-  );
-}
-
 function TicketDetails({ ticket }: { ticket: Ticket }) {
   const user = useCurrentUser();
   useFollowStatus(ticket);
@@ -293,6 +266,7 @@ function TicketDetails({ ticket }: { ticket: Ticket }) {
               <Markdown keepLines>{ticket.resolution_summary}</Markdown>
             </section>
           )}
+        <TicketArticle ticket={ticket} />
 
         <section aria-labelledby="request" className="rounded-xl border bg-card p-4">
           <h2 id="request" className="mb-2 text-sm font-medium text-muted-foreground">

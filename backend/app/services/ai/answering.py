@@ -459,8 +459,8 @@ def check_answer(
             extra={"evidence_status": status},
         )
         return Answer(INSUFFICIENT_EVIDENCE, "insufficient", **risk, **escalation)
-    if status == "conflicting" and len({c.chunk.source_id for c in citations}) < 2:
-        # One document cannot disagree with another. The answer still has a valid source.
+    if status == "conflicting" and len({c.chunk.parent_id for c in citations}) < 2:
+        # One document or article cannot disagree with another. The answer still has a valid source.
         status = "partially_supported"
 
     general = _plain(parsed.general_explanation, 4000)
