@@ -623,7 +623,10 @@ export type NotificationType =
   /** For administrators: someone asked for a new password (slice 6.2). */
   | "password_reset_requested"
   /** Your password was changed with a reset link. */
-  | "password_changed";
+  | "password_changed"
+  /** An administrator chose your mentor, or made you someone's mentor (slice 6.3). */
+  | "mentor_assigned"
+  | "mentee_assigned";
 
 /** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
@@ -1104,6 +1107,12 @@ export type AdminUser = {
   experience_level: string | null;
   roles: string[];
   team: Team | null;
+  /** The team's department, or the person's own without a team. */
+  department: DepartmentRef | null;
+  /** A junior's active mentor. */
+  mentor: { id: string; name: string; job_title: string | null } | null;
+  /** A mentor's expertise. Empty for everyone else. */
+  expertise_tags: string[];
   is_active: boolean;
   is_demo: boolean;
   onboarding_completed: boolean;
@@ -1118,9 +1127,14 @@ export type AdminUserFields = {
   experience_level?: string | null;
 };
 
+export type DepartmentRef = { id: string; name: string };
+
 export type PeopleOptions = {
   roles: { name: RoleName; description: string }[];
   teams: Team[];
+  departments: DepartmentRef[];
+  /** Active people with the mentor role. */
+  mentors: { id: string; name: string; job_title: string | null }[];
 };
 
 export type InvitationStatus = "pending" | "expired" | "accepted" | "revoked";
@@ -1167,3 +1181,23 @@ export type ResetLink = { link: string; expires_at: string };
 
 /** What the person sees before choosing a new password. */
 export type ResetLookup = { name: string; email: string; expires_at: string };
+
+// --- Teams and departments (slice 6.3) ------------------------------------------------------
+
+export type AdminDepartment = {
+  id: string;
+  name: string;
+  description: string;
+  teams: number;
+  /** Active people in it. */
+  people: number;
+};
+
+export type AdminTeam = {
+  id: string;
+  name: string;
+  description: string;
+  department: DepartmentRef;
+  /** Active members. */
+  members: number;
+};

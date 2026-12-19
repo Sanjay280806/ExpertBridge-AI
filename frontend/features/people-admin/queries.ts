@@ -3,6 +3,8 @@ import { toast } from "sonner";
 
 import { api } from "@/lib/api";
 import type {
+  AdminDepartment,
+  AdminTeam,
   AdminUser,
   AdminUserFields,
   CreatedInvitation,
@@ -133,5 +135,67 @@ export function useIssueResetLink(id: string) {
   return useMutation({
     mutationFn: () => api<ResetLink>(`/admin/users/${id}/reset-link`, { method: "POST" }),
     meta: { showsOwnError: true },
+  });
+}
+
+// --- Roles, teams and mentors (slice 6.3) ---------------------------------------------------
+
+/** One change to a person: roles, team, mentor or expertise. Returns the updated person. */
+function usePersonChange<T>(id: string, part: string, done: string) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (body: T) => api<AdminUser>(`/admin/users/${id}/${part}`, { method: "PUT", body }),
+    meta: { showsOwnError: true },
+    onSuccess: async () => {
+      await refresh();
+      toast.success(done);
+    },
+  });
+}
+
+export function useSetRoles(id: string) {
+  return usePersonChange<{ roles: string[] }>(id, "roles", "Roles saved. They apply at once.");
+}
+
+export function useSetTeam(id: string) {
+  return usePersonChange<{ team_id: string | null; department_id: string | null }>(
+    id,
+    "team",
+    "Team saved. Team documents follow at once.",
+  );
+}
+
+export function useSetMentor(id: string) {
+  return usePersonChange<{ mentor_user_id: string | null }>(id, "mentor", "Mentor saved");
+}
+
+export function useSetExpertise(id: string) {
+  return usePersonChange<{ expertise_tags: string[] }>(id, "expertise", "Expertise saved");
+}
+
+export function useDepartments() {
+  return useQuery({
+    queryKey: ["people", "departments"],
+    queryFn: () => api<AdminDepartment[]>("/admin/departments"),
+  });
+}
+
+export function useTeams() {
+  return useQuery({
+    queryKey: ["people", "teams"],
+    queryFn: () => api<AdminTeam[]>("/admin/teams"),
+  });
+}
+
+/** Creates or changes a department or a team. Everything about people is fetched again. */
+export function useSaveOrg<T>(path: string, method: "POST" | "PATCH", done: string) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (body: T) => api<unknown>(path, { method, body }),
+    meta: { showsOwnError: true },
+    onSuccess: async () => {
+      await refresh();
+      toast.success(done);
+    },
   });
 }

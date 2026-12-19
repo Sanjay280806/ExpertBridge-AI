@@ -69,7 +69,11 @@ def list_users(db: Session, filters: UserFilter, limit: int, offset: int) -> tup
         query = query.where(User.is_active.is_(filters.status == "active"))
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     users = db.scalars(
-        query.options(selectinload(User.roles), selectinload(User.team).joinedload(Team.department))
+        query.options(
+            selectinload(User.roles),
+            selectinload(User.team).joinedload(Team.department),
+            selectinload(User.department),
+        )
         .order_by(func.lower(User.name), User.id)
         .limit(limit)
         .offset(offset)
@@ -142,7 +146,24 @@ def update_user(
     return user
 
 
-def _is_admin(db: Session, user_id: uuid.UUID) -> bool:
+def ensure_another_admin(db: Session, user_id: uuid.UUID, message: str) -> None:
+    """Refuses with `409 LAST_ADMIN` unless another active administrator remains.
+
+    Locks every active administrator, so two administrators removing each other at the same
+    moment cannot both succeed.
+    """
+    admins = db.scalars(
+        select(User.id)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(Role.name == RoleName.ADMIN, User.is_active.is_(True))
+        .with_for_update(of=User)
+    ).all()
+    if not set(admins) - {user_id}:
+        raise conflict("LAST_ADMIN", message)
+
+
+def is_admin(db: Session, user_id: uuid.UUID) -> bool:
     return bool(
         db.scalar(
             select(func.count())
@@ -169,21 +190,10 @@ def deactivate(db: Session, current: CurrentUser, user_id: uuid.UUID) -> User:
             "CANNOT_DEACTIVATE_SELF",
             "You cannot deactivate your own account. Ask another administrator.",
         )
-    if _is_admin(db, user_id):
-        # Locks every active administrator, so two administrators deactivating each other at
-        # the same moment cannot both succeed.
-        admins = db.scalars(
-            select(User.id)
-            .join(UserRole, UserRole.user_id == User.id)
-            .join(Role, Role.id == UserRole.role_id)
-            .where(Role.name == RoleName.ADMIN, User.is_active.is_(True))
-            .with_for_update(of=User)
-        ).all()
-        if not set(admins) - {user_id}:
-            raise conflict(
-                "LAST_ADMIN",
-                "This is the last active administrator, so the account stays active.",
-            )
+    if is_admin(db, user_id):
+        ensure_another_admin(
+            db, user_id, "This is the last active administrator, so the account stays active."
+        )
     user = _user(db, user_id, lock=True)
     if user.is_active:
         user.is_active = False

@@ -16,6 +16,7 @@ import {
   LogOut,
   type LucideIcon,
   Menu,
+  Network,
   MessageCircleQuestion,
   PlugZap,
   TicketCheck,
@@ -75,6 +76,7 @@ const NAVIGATION: NavItem[] = [
     permission: "learning.assign",
   },
   { href: "/admin/users", label: "People", icon: UserCog, permission: "users.manage" },
+  { href: "/admin/teams", label: "Teams", icon: Network, permission: "users.manage" },
   {
     href: "/admin/knowledge",
     label: "Company documents",

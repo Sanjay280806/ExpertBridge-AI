@@ -102,6 +102,7 @@ test.each([
       "Knowledge base",
       "Assign learning",
       "People",
+      "Teams",
       "Company documents",
       "Learning content",
       "AI health",

@@ -91,6 +91,14 @@ CHOICES: dict[str, tuple[str, str]] = {
         "Password changes",
         "Your password was changed with a reset link, so you know if it was not you.",
     ),
+    "mentor_assigned": (
+        "Your new mentor",
+        "An administrator chooses your mentor.",
+    ),
+    "mentee_assigned": (
+        "New mentees",
+        "For mentors: an administrator makes you the mentor of a junior.",
+    ),
 }
 
 

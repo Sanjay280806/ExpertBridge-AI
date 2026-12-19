@@ -677,10 +677,12 @@ A request notifies administrators at most once an hour per person. Using a link 
 
 ### Slice 6.3: Roles, teams and mentors `P1` (§5.4, §7.12, §7.14)
 
-- [ ] **Interface:** role assignment, department and team management, mentor assignments and expertise tags
-- [ ] **Backend:** explicit role changes with audit records, and a notification for a new mentor assignment
-- [ ] **AI:** moving a user to another team changes what the AI can retrieve for them at once
-- [ ] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
+- [x] **Interface:** role assignment, department and team management, mentor assignments and expertise tags
+- [x] **Backend:** explicit role changes with audit records, and a notification for a new mentor assignment
+- [x] **AI:** moving a user to another team changes what the AI can retrieve for them at once
+- [x] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
+
+Both sides of a new mentor assignment are notified (`mentor_assigned`, `mentee_assigned`). Nobody can remove their own administrator role, and the last active administrator keeps it. A mentor with open tickets keeps the mentor role until the tickets are passed on; losing it ends their mentorships. Departments and teams are created and renamed but not deleted, so earlier records and shares stay intact. Team leads (reviewers) assigning mentors in their own team, if permitted, follows in slice 6.4.
 
 ### Slice 6.4: Categories and escalation settings `P1` (§5.3, §5.4, §7.14)
 

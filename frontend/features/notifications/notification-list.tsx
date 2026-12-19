@@ -46,6 +46,8 @@ const TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
   mentor_request_declined: { label: "Mentor request", icon: Users },
   password_reset_requested: { label: "Password reset", icon: KeyRound },
   password_changed: { label: "Password changed", icon: KeyRound },
+  mentor_assigned: { label: "New mentor", icon: UserCheck },
+  mentee_assigned: { label: "New mentee", icon: Users },
   article_submitted: { label: "Article to review", icon: Inbox },
   article_reviewed: { label: "Article reviewed", icon: BadgeCheck },
   article_assigned: { label: "Article given to you", icon: BookText },
@@ -72,6 +74,8 @@ export function notificationHref({ type, target_type, target_id }: AppNotificati
   }
   // Administrators handle a reset request on People; a changed password is your own.
   if (target_type === "user") {
+    if (type === "mentor_assigned") return `/mentors/${target_id}`;
+    if (type === "mentee_assigned") return "/mentoring";
     return type === "password_reset_requested" ? "/admin/users" : "/profile";
   }
   return `${TARGETS[target_type].page}/${target_id}`;

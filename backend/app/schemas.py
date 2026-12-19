@@ -1384,6 +1384,8 @@ NotificationType = Literal[
     "mentor_request_declined",
     "password_reset_requested",
     "password_changed",
+    "mentor_assigned",
+    "mentee_assigned",
 ]
 
 
@@ -2048,6 +2050,11 @@ def _valid_email(value: str) -> str:
     return value.lower()
 
 
+class DepartmentRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
 class AdminUserOut(BaseModel):
     """What an administrator sees about a person: no conversations, tickets or progress (D17)."""
 
@@ -2058,6 +2065,11 @@ class AdminUserOut(BaseModel):
     experience_level: str | None
     roles: list[str]
     team: TeamOut | None
+    # The team's department, or the person's own without a team (slice 6.3).
+    department: DepartmentRef | None
+    # A junior's active mentor, and a mentor's expertise tags (slice 6.3).
+    mentor: Person | None
+    expertise_tags: list[str]
     is_active: bool
     is_demo: bool
     onboarding_completed: bool
@@ -2065,7 +2077,13 @@ class AdminUserOut(BaseModel):
     last_login_at: datetime | None
 
     @classmethod
-    def of(cls, user: User) -> "AdminUserOut":
+    def of(
+        cls,
+        user: User,
+        mentor: User | None = None,
+        expertise_tags: list[str] | None = None,
+    ) -> "AdminUserOut":
+        department = user.team.department if user.team else user.department
         return cls(
             id=user.id,
             name=user.name,
@@ -2074,6 +2092,11 @@ class AdminUserOut(BaseModel):
             experience_level=user.experience_level,
             roles=[role.name for role in user.roles],
             team=TeamOut.of(user.team) if user.team else None,
+            department=DepartmentRef(id=department.id, name=department.name)
+            if department
+            else None,
+            mentor=Person.model_validate(mentor) if mentor else None,
+            expertise_tags=expertise_tags or [],
             is_active=user.is_active,
             is_demo=is_demo_account(user.email),
             onboarding_completed=user.onboarding_completed,
@@ -2094,6 +2117,9 @@ class RoleOut(BaseModel):
 class PeopleOptionsOut(BaseModel):
     roles: list[RoleOut]
     teams: list[TeamOut]
+    departments: list[DepartmentRef]
+    # Active people with the mentor role, to choose a junior's mentor (slice 6.3).
+    mentors: list[Person]
 
 
 class AdminUserIn(BaseModel):
@@ -2253,3 +2279,97 @@ class ResetPasswordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     password: NewPassword
+
+
+# --- Roles, teams and mentors (slice 6.3) ------------------------------------------------------
+
+
+class RolesIn(BaseModel):
+    """The complete set of roles the person should have. At least one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: Annotated[list[RoleChoice], Field(min_length=1, max_length=4)]
+
+
+class PersonTeamIn(BaseModel):
+    """A team brings its department. Without a team, a department may be given on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    team_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+
+
+class MentorIn(BaseModel):
+    """`null` ends the junior's mentor relationship."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mentor_user_id: uuid.UUID | None
+
+
+class ExpertiseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expertise_tags: Annotated[list[_text(50)], Field(max_length=20)]
+
+
+class DepartmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100)
+    description: _text(1000, 0) = ""
+
+
+class DepartmentPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100) | None = None
+    description: _text(1000, 0) | None = None
+
+    @field_validator("name", "description")
+    @classmethod
+    def _not_null(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class DepartmentOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    teams: int
+    people: int
+
+
+class TeamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100)
+    department_id: uuid.UUID
+    description: _text(1000, 0) = ""
+
+
+class TeamPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100) | None = None
+    department_id: uuid.UUID | None = None
+    description: _text(1000, 0) | None = None
+
+    @field_validator("name", "department_id", "description")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class TeamAdminOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    department: DepartmentRef
+    members: int

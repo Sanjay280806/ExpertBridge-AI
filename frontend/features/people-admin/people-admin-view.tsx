@@ -33,6 +33,7 @@ import { Section } from "@/features/dashboard/section";
 import { formatDate, formatDateTime, roleNames } from "@/lib/format";
 import type { AdminUser, CreatedInvitation, Invitation, RoleName } from "@/types/api";
 
+import { AccessDialog } from "./access-dialog";
 import {
   PAGE_SIZE,
   type PeopleFilters,
@@ -209,6 +210,7 @@ function PersonRow({ person }: { person: AdminUser }) {
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [access, setAccess] = useState(false);
   // Demo accounts keep their public password, and a deactivated person cannot sign in anyway.
   const mayReset = person.is_active && !person.is_demo;
   return (
@@ -219,7 +221,15 @@ function PersonRow({ person }: { person: AdminUser }) {
         {person.job_title && <p className="text-sm text-muted-foreground">{person.job_title}</p>}
       </TableCell>
       <TableCell>{roleNames(person.roles) || "No role"}</TableCell>
-      <TableCell>{person.team ? person.team.name : "No team"}</TableCell>
+      <TableCell>
+        <p>{person.team ? person.team.name : "No team"}</p>
+        {!person.team && person.department && (
+          <p className="text-sm text-muted-foreground">{person.department.name}</p>
+        )}
+        {person.mentor && (
+          <p className="text-sm text-muted-foreground">Mentor: {person.mentor.name}</p>
+        )}
+      </TableCell>
       <TableCell className="tabular-nums">
         {person.last_login_at ? formatDateTime(person.last_login_at) : "Never"}
       </TableCell>
@@ -246,6 +256,14 @@ function PersonRow({ person }: { person: AdminUser }) {
           >
             Edit
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Roles and team of ${person.name}`}
+            onClick={() => setAccess(true)}
+          >
+            Roles and team
+          </Button>
           {mayReset && (
             <Button
               variant="outline"
@@ -269,6 +287,7 @@ function PersonRow({ person }: { person: AdminUser }) {
         </div>
         <EditDialog person={person} open={editing} onOpenChange={setEditing} />
         <ActiveDialog person={person} open={confirming} onOpenChange={setConfirming} />
+        <AccessDialog person={person} open={access} onOpenChange={setAccess} />
         {mayReset && <ResetDialog person={person} open={resetting} onOpenChange={setResetting} />}
       </TableCell>
     </TableRow>
@@ -318,8 +337,8 @@ function EditDialog({
         <DialogHeader>
           <DialogTitle className="text-lg">Edit {person.name}</DialogTitle>
           <DialogDescription>
-            Roles and teams are changed separately. Changes are recorded in the audit log by field
-            name only.
+            Roles and team are changed under “Roles and team”. Changes are recorded in the audit log
+            by field name only.
           </DialogDescription>
         </DialogHeader>
         <form

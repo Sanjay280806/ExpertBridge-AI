@@ -31,6 +31,9 @@ NOTIFICATION_TYPES = (
     # Password resets (slice 6.2): someone asks for one, and a person's password was changed.
     "password_reset_requested",
     "password_changed",
+    # An administrator chooses a junior's mentor (slice 6.3): one for each side.
+    "mentor_assigned",
+    "mentee_assigned",
 )
 
 
