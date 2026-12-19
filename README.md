@@ -283,6 +283,7 @@ For real use there is a separate production setup, `docker-compose.prod.yml`, wi
 - [Detailed notes on Phase 4](docs/phase-4-notes.md): reusable knowledge, reviews, versioning and search, with its steps and files
 - [Detailed notes on Phase 5](docs/phase-5-notes.md): learning, profiles and mentor discovery, with its steps and files
 - [Detailed notes on Phase 6](docs/phase-6-notes.md): administration, analytics, privacy and production deployment, with its steps and files
+- [Detailed notes on Phase 7](docs/phase-7-notes.md): mentoring sessions, live updates, routing, learning paths, languages and email, with their steps and files
 - [API](docs/api.md)
 - [Deployment](docs/deployment.md)
 - [Demo script](docs/demo-script.md): the 16-step demonstration
