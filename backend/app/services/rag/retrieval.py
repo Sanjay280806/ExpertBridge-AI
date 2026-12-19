@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.services import registry
 from app.services.rag.keywords import exact_terms, keyword_search
+from app.services.rag.rerank import RerankError
 
 logger = logging.getLogger("app.rag.retrieval")
 # How many more passages the vector search returns than are finally kept.
@@ -139,6 +140,40 @@ def retrieve(
 ) -> list[RetrievedChunk]:
     """Return relevant passages, best first. An empty list means there is no evidence.
 
+    With a reranker (slice 7.3), more candidates are found and it decides which come first.
+    """
+    found = _search(db, question, viewer=viewer, restrict_to=restrict_to, categories=categories)
+    return _best(found, [question])
+
+
+def _best(found: list[RetrievedChunk], questions: list[str]) -> list[RetrievedChunk]:
+    """The passages that are finally kept. With a reranker they are sorted again, each by the
+    question it fits best. If that fails, the order of the search stays."""
+    top_k = get_settings().ai_retrieval_top_k
+    reranker = registry.reranker()
+    if reranker is None or len(found) < 2:
+        return found[:top_k]
+    passages = [f"{chunk.title}\n{chunk.text}" for chunk in found]
+    try:
+        scores = [reranker.scores(question, passages) for question in questions]
+    except RerankError:
+        logger.warning("Reranking failed, so the order of the search is kept", exc_info=True)
+        return found[:top_k]
+    best = [max(each) for each in zip(*scores, strict=True)]
+    order = sorted(range(len(found)), key=lambda index: -best[index])
+    return [found[index] for index in order[:top_k]]
+
+
+def _search(
+    db: Session,
+    question: str,
+    *,
+    viewer: Viewer,
+    restrict_to: Collection[uuid.UUID] | None = None,
+    categories: Collection[uuid.UUID] | None = None,
+) -> list[RetrievedChunk]:
+    """The candidates, best first: as many as are kept, or more when a reranker chooses from them.
+
     Documents and approved articles are searched together, with one ranking. Only those the viewer
     may use are searched, and every result is checked again in PostgreSQL. `restrict_to` narrows
     the search to some documents, for example those an evaluation set was written for, so it leaves
@@ -161,6 +196,7 @@ def retrieve(
         return []
     allowed = [str(id_) for id_ in (*document_ids, *article_ids)]
     top_k = settings.ai_retrieval_top_k
+    wanted = top_k if registry.reranker() is None else top_k * _CANDIDATES
 
     # Exact terms, such as error codes, are looked up word for word in the same places.
     terms = exact_terms(question)
@@ -168,14 +204,14 @@ def retrieve(
         KnowledgeChunk.knowledge_source_id.in_(document_ids),
         KnowledgeChunk.knowledge_article_id.in_(article_ids),
     )
-    by_keyword = [chunk.id for chunk in keyword_search(db, terms, in_allowed, top_k)]
+    by_keyword = [chunk.id for chunk in keyword_search(db, terms, in_allowed, wanted)]
     db.commit()  # give the database connection back while searching
 
     vector = registry.embeddings().embed_query(question)
     # More candidates than needed, so that a passage found by its terms often has a score too.
     hits = registry.vector_store().search(vector, top_k * _CANDIDATES, allowed)
     similarity = {hit.id: hit.score for hit in hits}
-    by_meaning = [hit.id for hit in hits if hit.score >= settings.ai_min_relevance][:top_k]
+    by_meaning = [hit.id for hit in hits if hit.score >= settings.ai_min_relevance][:wanted]
     if not by_meaning and not by_keyword:
         logger.info(
             "No passage fits the question, so the AI model is not asked",
@@ -211,7 +247,7 @@ def retrieve(
             total += 1 / (_FUSION_K + keyword_rank[chunk.id])
         return total
 
-    ranked = sorted(rows, key=lambda row: (-fused(row[0]), row[0].id))[:top_k]
+    ranked = sorted(rows, key=lambda row: (-fused(row[0]), row[0].id))[:wanted]
     return [
         RetrievedChunk(
             chunk_id=chunk.id,
@@ -248,12 +284,13 @@ def retrieve_follow_up(
     searched together with it. The best passages of both searches are kept. Both searches follow
     the same access rules as `retrieve`.
     """
-    found = retrieve(db, question, viewer=viewer, restrict_to=restrict_to)
+    found = _search(db, question, viewer=viewer, restrict_to=restrict_to)
     if not previous:
-        return found
+        return _best(found, [question])
+    together = f"{previous}\n{question}"
     best = {chunk.chunk_id: chunk for chunk in found}
-    for chunk in retrieve(db, f"{previous}\n{question}", viewer=viewer, restrict_to=restrict_to):
+    for chunk in _search(db, together, viewer=viewer, restrict_to=restrict_to):
         if chunk.chunk_id not in best or chunk.score > best[chunk.chunk_id].score:
             best[chunk.chunk_id] = chunk
     ranked = sorted(best.values(), key=lambda chunk: chunk.score, reverse=True)
-    return ranked[: get_settings().ai_retrieval_top_k]
+    return _best(ranked, [question, together])

@@ -127,6 +127,56 @@ class LearningModule(Base):
     questions: Mapped[list["QuizQuestion"]] = relationship(order_by="QuizQuestion.sort_order")
 
 
+class ModulePrerequisite(Base):
+    """A module to complete before another one (slice 7.5). Advice, never a lock."""
+
+    __tablename__ = "module_prerequisites"
+    __table_args__ = (CheckConstraint("module_id <> prerequisite_id", name="not_itself"),)
+
+    module_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("learning_modules.id", ondelete="CASCADE"), primary_key=True
+    )
+    prerequisite_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("learning_modules.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
+class LearningPath(Base):
+    """Modules in a recommended order (slice 7.5). Progress follows from the modules completed, so
+    nothing about a person is stored here."""
+
+    __tablename__ = "learning_paths"
+    __table_args__ = (one_of("status", MODULE_STATUSES),)
+
+    id: Mapped[uuid_pk]
+    title: Mapped[short_text] = mapped_column(unique=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+    updated_at: Mapped[updated]
+
+    steps: Mapped[list["LearningPathStep"]] = relationship(
+        order_by="LearningPathStep.position", cascade="all, delete-orphan"
+    )
+
+
+class LearningPathStep(Base):
+    __tablename__ = "learning_path_steps"
+
+    path_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("learning_paths.id", ondelete="CASCADE"), primary_key=True
+    )
+    module_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("learning_modules.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    position: Mapped[int]
+
+    module: Mapped[LearningModule] = relationship()
+
+
 class LearningLesson(Base):
     __tablename__ = "learning_lessons"
     __table_args__ = (UniqueConstraint("module_id", "sort_order"),)

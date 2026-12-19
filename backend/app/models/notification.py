@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy import ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, created, one_of, short_text, uuid_pk
@@ -36,7 +36,16 @@ NOTIFICATION_TYPES = (
     "mentee_assigned",
     # An administrator's announcement starts (slice 6.5). Sent to everyone.
     "announcement",
+    # Mentoring sessions (slice 7.1).
+    "session_requested",
+    "session_proposed",
+    "session_confirmed",
+    "session_declined",
+    "session_cancelled",
 )
+
+# Waiting to be sent by email, sent, or given up (slice 7.7). Empty: not meant for email.
+EMAIL_STATUSES = ("pending", "sent", "failed")
 
 
 class Notification(Base):
@@ -46,7 +55,13 @@ class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
         one_of("type", NOTIFICATION_TYPES),
+        one_of("email_status", EMAIL_STATUSES),
         Index(None, "recipient_user_id", "read_at"),
+        Index(
+            "ix_notifications_email_pending",
+            "created_at",
+            postgresql_where=text("email_status = 'pending'"),
+        ),
         Index(None, "recipient_user_id", "created_at"),
     )
 
@@ -60,6 +75,7 @@ class Notification(Base):
     target_type: Mapped[str] = mapped_column(String(30))
     target_id: Mapped[uuid.UUID]
     read_at: Mapped[datetime | None]
+    email_status: Mapped[str | None] = mapped_column(String(10))
     created_at: Mapped[created]
 
 
@@ -74,3 +90,5 @@ class NotificationPreference(Base):
     )
     preference_key: Mapped[str] = mapped_column(String(40), primary_key=True)
     enabled: Mapped[bool]
+    # Also by email (slice 7.7). Empty: the default of the type.
+    email: Mapped[bool | None]

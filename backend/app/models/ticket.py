@@ -74,6 +74,8 @@ class MentorProfile(Base):
     availability_status: Mapped[str] = mapped_column(
         String(20), default="available", server_default="available"
     )
+    # {"text": "Mon-Fri, 9:00-17:00"} for people to read, and since slice 7.4 optionally
+    # "schedule": {"days": [0..6], "start": "09:00", "end": "17:00", "time_zone": "Asia/Kolkata"}.
     working_hours_json: Mapped[dict | None] = mapped_column(JSONB)
     accepting_requests: Mapped[bool] = mapped_column(default=True, server_default=true())
     updated_at: Mapped[updated]

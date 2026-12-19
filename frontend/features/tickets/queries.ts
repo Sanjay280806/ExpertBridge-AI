@@ -9,6 +9,7 @@ import {
 import { toast } from "sonner";
 
 import { api, errorMessage, nextOffset, oldestFirst } from "@/lib/api";
+import { unlessLive } from "@/lib/live";
 import { pollEvery, useOnChange } from "@/lib/polling";
 import type {
   AnswerReview,
@@ -61,7 +62,7 @@ export function useTickets(view: TicketView, offset: number, filters: TicketFilt
     queryKey: ["tickets", "list", view, offset, filters],
     queryFn: () => api<Page<TicketSummary>>(listPath(view, offset, filters)),
     placeholderData: keepPreviousData,
-    refetchInterval: pollEvery(() => LISTS_EVERY_MS),
+    refetchInterval: pollEvery(() => unlessLive(LISTS_EVERY_MS)),
   });
 }
 
@@ -69,7 +70,7 @@ export function useTicketCounts(view: TicketView) {
   return useQuery({
     queryKey: ["tickets", "counts", view],
     queryFn: () => api<TicketCounts>(`/tickets/summary?view=${view}`),
-    refetchInterval: pollEvery(() => LISTS_EVERY_MS),
+    refetchInterval: pollEvery(() => unlessLive(LISTS_EVERY_MS)),
   });
 }
 
@@ -96,7 +97,7 @@ export function useTicket(id: string) {
   return useQuery({
     queryKey: ["tickets", id],
     queryFn: () => api<Ticket>(`/tickets/${id}`),
-    refetchInterval: pollEvery<Ticket>((ticket) => newsInterval(ticket?.status)),
+    refetchInterval: pollEvery<Ticket>((ticket) => unlessLive(newsInterval(ticket?.status))),
   });
 }
 
@@ -119,7 +120,7 @@ export function useTicketMessages({ id, status }: Ticket) {
     initialPageParam: 0,
     getNextPageParam: nextOffset,
     select: oldestFirst,
-    refetchInterval: pollEvery(() => newsInterval(status)),
+    refetchInterval: pollEvery(() => unlessLive(newsInterval(status))),
   });
 }
 
@@ -128,7 +129,7 @@ export function useTicketAttachments(id: string, status?: TicketStatus) {
   return useQuery({
     queryKey: ["tickets", id, "attachments"],
     queryFn: () => api<TicketAttachment[]>(`/tickets/${id}/attachments`),
-    refetchInterval: pollEvery(() => newsInterval(status)),
+    refetchInterval: pollEvery(() => unlessLive(newsInterval(status))),
   });
 }
 
@@ -173,7 +174,7 @@ export function useTicketEvents({ id, status }: Ticket) {
   return useQuery({
     queryKey: ["tickets", id, "events"],
     queryFn: () => api<TicketEvent[]>(`/tickets/${id}/events`),
-    refetchInterval: pollEvery(() => newsInterval(status)),
+    refetchInterval: pollEvery(() => unlessLive(newsInterval(status))),
   });
 }
 

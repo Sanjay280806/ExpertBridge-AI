@@ -262,6 +262,9 @@ def test_without_a_saved_setting_the_built_in_limit_applies(sign_in, db):
         "unresolved_attempts": 3,
         "default_priority": "normal",
         "team_leads_manage": False,
+        "mentor_ticket_limit": 0,
+        "respect_working_hours": False,
+        "suggest_after_hours": 24,
     }
 
 

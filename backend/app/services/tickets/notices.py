@@ -153,3 +153,20 @@ def send(
         f"Urgent ticket {number} waits in the queue",
         f"{about} needs a mentor. You can claim it.",
     )
+
+
+def tell_earlier_mentor(
+    db: Session, ticket: Ticket, actor: User, earlier_id: uuid.UUID, mentor: User
+) -> None:
+    """When someone else moved the ticket (slice 7.4). Only the number: the ticket is closed to them
+    now. `notifications.create` leaves them out when they passed it on themselves."""
+    notifications.create(
+        db,
+        actor_id=actor.id,
+        recipients=[earlier_id],
+        type_="ticket_status_changed",
+        title=f"Ticket {ticket.ticket_number} has another mentor now",
+        body=f"{actor.name} gave it to {mentor.name}. You have nothing more to do.",
+        target_type="ticket",
+        target_id=ticket.id,
+    )

@@ -46,11 +46,12 @@ def main() -> int:
         "minio_password": secrets.token_hex(24),
         "local_llm_api_key": "",
         "gemini_api_key": "",
+        "smtp_password": "",
     }
     for name, value in values.items():
         created = _write(name, value)
         print(f"{'created' if created else 'kept   '} secrets/{name}")
-    print("Done. Put a model server key or Gemini key into its file if you need one.")
+    print("Done. Put a model server key, Gemini key or mail password into its file if you need one.")
     return 0
 
 

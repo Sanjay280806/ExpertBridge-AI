@@ -62,8 +62,9 @@ def get_preferences(db: Db, current: SignedIn) -> list[NotificationPreferenceOut
 def change_preferences(
     body: NotificationPreferencesIn, db: Db, current: SignedIn
 ) -> list[NotificationPreferenceOut]:
-    """Changes only the types sent, for notifications from now on."""
+    """Changes only the types sent, for notifications from now on. `email` says which are also
+    sent by email; a type that is off is not sent by email either."""
     return [
         NotificationPreferenceOut.model_validate(item)
-        for item in notifications.set_preferences(db, current, body.preferences)
+        for item in notifications.set_preferences(db, current, body.preferences, body.email)
     ]

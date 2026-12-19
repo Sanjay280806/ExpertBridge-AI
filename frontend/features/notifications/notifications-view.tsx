@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { EmptyState, ErrorState, LoadingRows, PageHeader, Pager } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { T, useT } from "@/lib/i18n";
 import type { NotificationPreference } from "@/types/api";
 
 import { MarkAllRead } from "./notification-bell";
@@ -21,6 +22,7 @@ import {
 export function NotificationsView() {
   const unread = useUnreadCount() ?? 0;
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const t = useT();
   return (
     <div tabIndex={-1} data-notifications className="outline-none">
       <PageHeader
@@ -36,14 +38,14 @@ export function NotificationsView() {
               aria-pressed={!unreadOnly}
               onClick={() => setUnreadOnly(false)}
             >
-              All
+              {t("All")}
             </Button>
             <Button
               variant={unreadOnly ? "secondary" : "outline"}
               aria-pressed={unreadOnly}
               onClick={() => setUnreadOnly(true)}
             >
-              Unread ({unread})
+              {t("Unread ({count})", { count: unread })}
             </Button>
           </div>
           {/* Another filter starts again on the first page. */}
@@ -96,13 +98,17 @@ function NotificationList({ unreadOnly }: { unreadOnly: boolean }) {
 
 function Preferences() {
   const preferences = usePreferences();
+  // Null when email is not set up, or cannot reach this account (slice 7.7).
+  const byEmail = preferences.data?.some((item) => typeof item.email === "boolean") ?? false;
   return (
     <section aria-labelledby="preferences" className="rounded-xl border bg-card p-4">
       <h2 id="preferences" className="font-semibold">
-        What you are told about
+        <T>What you are told about</T>
       </h2>
       <p className="mt-1 mb-3 text-sm text-muted-foreground">
-        Only for you, and only in ExpertBridge. A change is saved at once.
+        {byEmail
+          ? "Only for you. Tick “Also by email” for what should reach you outside ExpertBridge. A change is saved at once."
+          : "Only for you, and only in ExpertBridge. A change is saved at once."}
       </p>
       {preferences.isPending ? (
         <LoadingRows rows={3} />
@@ -121,7 +127,7 @@ function Preferences() {
 
 function PreferenceSwitch({ preference }: { preference: NotificationPreference }) {
   const save = useSavePreference();
-  const { key, label, description, enabled } = preference;
+  const { key, label, description, enabled, email } = preference;
   const id = `preference-${key}`;
   return (
     <li>
@@ -144,6 +150,20 @@ function PreferenceSwitch({ preference }: { preference: NotificationPreference }
           </span>
         </span>
       </label>
+      {typeof email === "boolean" && (
+        <label className="mt-1 ml-6 flex w-fit cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-4 shrink-0 accent-primary"
+            checked={enabled && email}
+            // The email is a copy of the notification, so without one there is nothing to send.
+            disabled={!enabled}
+            aria-label={`Also by email: ${label}`}
+            onChange={(event) => save.mutate({ key, enabled: event.target.checked, by: "email" })}
+          />
+          Also by email
+        </label>
+      )}
     </li>
   );
 }

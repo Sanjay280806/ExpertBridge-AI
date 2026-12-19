@@ -37,7 +37,7 @@ from app.models import (
 )
 from app.models.knowledge import DEFAULT_CATEGORIES
 from app.schemas import AccessIn, ArticleIn
-from app.seed_learning import seed_learning
+from app.seed_learning import seed_learning, seed_paths
 from app.services import articles, audit, knowledge
 from app.services.auth import CurrentUser
 from app.services.files import check_upload
@@ -372,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         users = seed_users(db)
         seed_categories(db)
         seed_learning(db)
+        seed_paths(db)
         seed_learning_assignments(db, users)
         print(f"Demo accounts ready: {len(users)}")
         for folder in folders:

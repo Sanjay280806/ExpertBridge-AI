@@ -98,6 +98,8 @@ class ModuleOption:
     difficulty: str
     completed: bool = False
     enrolled: bool = False
+    # Modules to complete before this one (slice 7.5).
+    prerequisites: tuple[uuid.UUID, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,8 @@ def recommend(
 
     4. A module recommended by a mentor (slice 5.6) is recommended too, unless it is completed,
        with that as the first reason. It comes before every gap.
+    5. If the module builds on one that is not completed (slice 7.5), that one is recommended
+       instead, and the reason says so. A mentor's own choice stays, with the same advice.
 
     The biggest gaps come first, then by skill name. A skill to develop counts as a gap of at least
     one, so it comes before an interest, which counts as no gap.
@@ -192,9 +196,43 @@ def recommend(
         gap = max(skill.target - base, 1) if below or skill.goal else 0
         gap += 1 if skill.failed_quiz else 0
         found.append(Recommendation(module.module_id, skill.skill_id, reasons, gap))
+    chosen = {item.module_id for item in endorsements or []}
     found = _endorsed(found, skills, modules, endorsements or [])
+    found = _prerequisites_first(found, modules, chosen)
     by_name = {skill.skill_id: skill.name for skill in skills}
     return sorted(found, key=lambda item: (-item.gap, by_name.get(item.skill_id, "")))
+
+
+def _prerequisites_first(
+    found: list[Recommendation], modules: list[ModuleOption], keep: set[uuid.UUID]
+) -> list[Recommendation]:
+    """Goes back to the first module that can be started now. Two modules may build on the same
+    one: it is then recommended once, with the reasons of both."""
+    by_id = {module.module_id: module for module in modules}
+
+    def first_open(module: ModuleOption, seen: frozenset[uuid.UUID]) -> ModuleOption:
+        for before in module.prerequisites:
+            earlier = by_id.get(before)
+            if earlier is not None and not earlier.completed and before not in seen:
+                return first_open(earlier, seen | {before})
+        return module
+
+    result: dict[uuid.UUID, Recommendation] = {}
+    for item in found:
+        module = by_id[item.module_id]
+        first = first_open(module, frozenset({module.module_id}))
+        if first is not module:
+            reason = f"Complete {first.title} first: {module.title} builds on it."
+            target = module if module.module_id in keep else first
+            item = Recommendation(
+                target.module_id, target.skill_id, [*item.reasons, reason], item.gap
+            )
+        same = result.get(item.module_id)
+        if same is not None:
+            reasons = list(dict.fromkeys([*same.reasons, *item.reasons]))
+            item = Recommendation(item.module_id, item.skill_id, reasons, max(same.gap, item.gap))
+        result[item.module_id] = item
+    return list(result.values())
 
 
 def _endorsed(

@@ -9,6 +9,7 @@ import { EmptyState, ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, isSignedOut } from "@/lib/api";
+import { LanguageProvider } from "@/lib/i18n";
 import { watchUser } from "@/lib/session-events";
 import type { Me, Permission } from "@/types/api";
 
@@ -20,7 +21,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const userId = me.data?.id;
   useEffect(() => (userId ? watchUser(userId) : undefined), [userId]);
 
-  if (me.data) return <CurrentUser value={me.data}>{children}</CurrentUser>;
+  if (me.data) {
+    return (
+      <CurrentUser value={me.data}>
+        <LanguageProvider language={me.data.language ?? "en"}>{children}</LanguageProvider>
+      </CurrentUser>
+    );
+  }
   if (me.error && !isSignedOut(me.error)) {
     return (
       <main className="mx-auto max-w-lg p-6 pt-24">

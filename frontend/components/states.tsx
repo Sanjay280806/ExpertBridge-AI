@@ -5,7 +5,13 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/api";
+import { T } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** Plain words are translated (slice 7.6); anything else stays as it is. */
+function translated(content: ReactNode): ReactNode {
+  return typeof content === "string" ? <T>{content}</T> : content;
+}
 
 export function PageHeader({
   title,
@@ -19,8 +25,10 @@ export function PageHeader({
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-muted-foreground">{description}</p>}
+        <h1 className="text-2xl font-semibold tracking-tight">{translated(title)}</h1>
+        {description && (
+          <p className="mt-1 max-w-2xl text-muted-foreground">{translated(description)}</p>
+        )}
       </div>
       {action}
     </header>
@@ -41,8 +49,8 @@ export function EmptyState({
   return (
     <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed px-6 py-10 text-center">
       <Icon aria-hidden className="mb-2 size-6 text-muted-foreground" />
-      <p className="font-medium">{title}</p>
-      <p className="max-w-sm text-sm text-muted-foreground">{children}</p>
+      <p className="font-medium">{translated(title)}</p>
+      <p className="max-w-sm text-sm text-muted-foreground">{translated(children)}</p>
       {action && <div className="mt-3">{action}</div>}
     </div>
   );
@@ -59,7 +67,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
       {onRetry && (
         // A button without a type would send the form that it stands in.
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-          <RotateCw aria-hidden /> Try again
+          <RotateCw aria-hidden /> <T>Try again</T>
         </Button>
       )}
     </div>
@@ -69,7 +77,9 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
 export function LoadingRows({ rows = 3, className }: { rows?: number; className?: string }) {
   return (
     <div role="status" className={cn("space-y-3", className)}>
-      <span className="sr-only">Loading</span>
+      <span className="sr-only">
+        <T>Loading</T>
+      </span>
       {Array.from({ length: rows }, (_, index) => (
         <Skeleton key={index} className="h-12 w-full" />
       ))}
@@ -135,7 +145,7 @@ export function Pager({
           disabled={offset === 0}
           onClick={() => onChange(Math.max(0, offset - limit))}
         >
-          Previous
+          <T>Previous</T>
         </Button>
         <Button
           variant="outline"
@@ -143,7 +153,7 @@ export function Pager({
           disabled={offset + limit >= total}
           onClick={() => onChange(offset + limit)}
         >
-          Next
+          <T>Next</T>
         </Button>
       </div>
     </nav>

@@ -9,10 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Columns, Section } from "@/features/dashboard/section";
+import { T } from "@/lib/i18n";
 import type { Skill } from "@/types/api";
 
 import { FromMentor, InterestChoices } from "./choices";
 import { LearningPrivacyNote, ModuleRows, RecommendationRows } from "./parts";
+import { LearningPaths } from "./paths";
 import {
   type CatalogueFilters,
   LEVELS,
@@ -35,7 +37,7 @@ export function LearningView() {
         action={
           <Button asChild variant="outline">
             <Link href="/learning/progress">
-              <ChartNoAxesColumn aria-hidden /> My progress
+              <ChartNoAxesColumn aria-hidden /> <T>My progress</T>
             </Link>
           </Button>
         }
@@ -50,6 +52,7 @@ export function LearningView() {
           <div className="space-y-10">
             <FromMentor />
             <Recommendations />
+            <LearningPaths />
             <Catalogue />
           </div>
         </Columns>

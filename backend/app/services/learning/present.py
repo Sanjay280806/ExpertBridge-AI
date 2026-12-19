@@ -11,8 +11,11 @@ from app.schemas import (
     LearningCounts,
     LearningModuleDetail,
     LearningModuleSummary,
+    LearningPathOut,
+    LearningPathStepOut,
     LearningProgressOut,
     LessonOut,
+    PrerequisiteOut,
     QuizAttemptOut,
     QuizQuestionOut,
     QuizQuestionResult,
@@ -20,7 +23,7 @@ from app.schemas import (
     SkillOut,
 )
 from app.services.auth import CurrentUser
-from app.services.learning import rules, service
+from app.services.learning import paths, rules, service
 from app.services.learning.service import ModuleView, NumberedAttempt
 
 
@@ -107,6 +110,27 @@ def detail(db: Session, current: CurrentUser, view: ModuleView) -> LearningModul
         ],
         attempts=[attempt(item) for item in service.attempts(db, current, module.id)],
         pass_percent=rules.PASS_PERCENT,
+        prerequisites=[
+            PrerequisiteOut(id=item.module.id, title=item.module.title, completed=item.completed)
+            for item in paths.prerequisites_of(db, current, module.id)
+        ],
+    )
+
+
+def path(view: paths.PathView) -> LearningPathOut:
+    following = view.next_step
+    return LearningPathOut(
+        id=view.path.id,
+        title=view.path.title,
+        description=view.path.description,
+        steps=[
+            LearningPathStepOut(module=summary(step.view), complete_first=list(step.first))
+            for step in view.steps
+        ],
+        completed_steps=view.completed_steps,
+        estimated_minutes=sum(step.view.module.estimated_minutes for step in view.steps),
+        next_module_id=following.view.module.id if following else None,
+        reasons=view.reasons,
     )
 
 

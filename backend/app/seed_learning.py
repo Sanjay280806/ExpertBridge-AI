@@ -10,6 +10,9 @@ from app.models import (
     Category,
     LearningLesson,
     LearningModule,
+    LearningPath,
+    LearningPathStep,
+    ModulePrerequisite,
     QuizQuestion,
     Skill,
 )
@@ -471,3 +474,41 @@ def seed_learning(db: Session) -> LearningModule:
     modules = [seed_module(db, skills, spec) for spec in MODULES]
     db.commit()
     return modules[0]
+
+
+# Slice 7.5: one module builds on another, and one path through all of them.
+PREREQUISITES = [("Unit testing", GIT_BASICS)]
+PATHS = [
+    (
+        "Your first weeks as a developer",
+        "From your first commit to finding out why a request fails, in a sensible order.",
+        [GIT_BASICS, "Unit testing", "SQL fundamentals", "API debugging"],
+    ),
+]
+
+
+def seed_paths(db: Session) -> None:
+    """Only what is missing, so that changes made by hand are kept."""
+    modules = {module.title: module.id for module in db.scalars(select(LearningModule))}
+    existing = set(db.scalars(select(LearningPath.title)))
+    for title, description, steps in PATHS:
+        if title in existing or any(step not in modules for step in steps):
+            continue
+        db.add(
+            LearningPath(
+                title=title,
+                description=description,
+                status="published",
+                steps=[
+                    LearningPathStep(module_id=modules[step], position=position)
+                    for position, step in enumerate(steps)
+                ],
+            )
+        )
+        # Together with the path, so that a prerequisite removed by hand does not come back.
+        db.add_all(
+            ModulePrerequisite(module_id=modules[module], prerequisite_id=modules[before])
+            for module, before in PREREQUISITES
+            if db.get(ModulePrerequisite, (modules[module], modules[before])) is None
+        )
+    db.commit()

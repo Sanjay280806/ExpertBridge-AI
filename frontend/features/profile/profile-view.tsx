@@ -18,6 +18,7 @@ import { roleNames } from "@/lib/format";
 import type { Me, ProfileChanges } from "@/types/api";
 
 import { Avatar } from "./avatar";
+import { LanguageAndTime } from "./language-and-time";
 import { useRemoveAvatar, useUpdateProfile, useUploadAvatar } from "./queries";
 
 const AVATAR_TYPES = "image/png,image/jpeg";
@@ -61,6 +62,7 @@ export function ProfileView() {
         </div>
         <div className="space-y-10">
           <Picture user={user} />
+          <LanguageAndTime user={user} />
           <Managed user={user} />
         </div>
       </div>

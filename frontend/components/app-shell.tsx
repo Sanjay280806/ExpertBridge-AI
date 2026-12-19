@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity,
   BookText,
+  CalendarClock,
   ClipboardList,
   FileText,
   FlaskConical,
@@ -52,6 +53,8 @@ import { Avatar } from "@/features/profile/avatar";
 import { useRefreshOnNotification } from "@/features/notifications/queries";
 import { api, isSignedOut } from "@/lib/api";
 import { roleNames } from "@/lib/format";
+import { T, useT } from "@/lib/i18n";
+import { useLiveUpdates } from "@/lib/live";
 import { announceUser } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import type { AIMode, Permission } from "@/types/api";
@@ -75,6 +78,12 @@ const NAVIGATION: NavItem[] = [
   { href: "/tickets", label: "My tickets", icon: TicketCheck, permission: "tickets.create" },
   { href: "/learning", label: "Learning", icon: GraduationCap },
   { href: "/mentors", label: "Find a mentor", icon: Users, permission: "mentors.request" },
+  {
+    href: "/sessions",
+    label: "Sessions",
+    icon: CalendarClock,
+    permission: ["mentors.request", "mentoring.provide"],
+  },
   { href: "/queue", label: "Mentor queue", icon: Inbox, permission: "tickets.work" },
   { href: "/articles", label: "Knowledge base", icon: BookText },
   { href: "/mentoring", label: "Mentoring", icon: HeartHandshake, permission: "mentoring.provide" },
@@ -128,6 +137,8 @@ const NAVIGATION: NavItem[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const news = useRefreshOnNotification();
+  useLiveUpdates();
+  const t = useT();
 
   return (
     <div className="lg:grid lg:min-h-dvh lg:grid-cols-[15.5rem_1fr]">
@@ -135,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         href="#main"
         className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
       >
-        Skip to content
+        {t("Skip to content")}
       </a>
       {/* Here once, because the bell is on the page twice. */}
       <p role="status" aria-label="New notifications" className="sr-only">
@@ -158,7 +169,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NotificationBell />
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon-lg" aria-label="Open menu">
+              <Button variant="ghost" size="icon-lg" aria-label={t("Open menu")}>
                 <Menu aria-hidden />
               </Button>
             </SheetTrigger>
@@ -169,7 +180,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Logo />
                   </div>
                 </SheetTitle>
-                <SheetDescription className="sr-only">Main menu</SheetDescription>
+                <SheetDescription className="sr-only">{t("Main menu")}</SheetDescription>
               </SheetHeader>
               <SearchBox onSearch={() => setMenuOpen(false)} />
               <Navigation onNavigate={() => setMenuOpen(false)} />
@@ -218,7 +229,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                 )}
               >
                 <Icon aria-hidden className="size-4" />
-                {label}
+                <T>{label}</T>
               </Link>
             </li>
           );
@@ -254,12 +265,14 @@ function Account() {
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{user.name}</span>
           <span className="block text-xs text-muted-foreground">
-            {roleNames(user.roles)} · Your profile
+            {roleNames(user.roles)} · <T>Your profile</T>
           </span>
         </span>
       </Link>
       {user.is_demo && (
-        <p className="mt-1 text-xs text-muted-foreground">Demo account with fictional data</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>Demo account with fictional data</T>
+        </p>
       )}
       <Button
         variant="outline"
@@ -268,7 +281,7 @@ function Account() {
         disabled={logout.isPending || logout.isSuccess}
         onClick={() => logout.mutate()}
       >
-        <LogOut aria-hidden /> Sign out
+        <LogOut aria-hidden /> <T>Sign out</T>
       </Button>
     </div>
   );
@@ -310,7 +323,7 @@ function AIModeBanner() {
       className="flex items-center justify-center gap-2 border-b bg-warning-soft px-4 py-2 text-center text-sm font-medium text-warning"
     >
       <Icon aria-hidden className="size-4 shrink-0" />
-      {text}
+      <T>{text}</T>
     </p>
   );
 }

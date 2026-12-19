@@ -25,6 +25,8 @@ celery_app.conf.update(
     timezone="UTC",
     beat_schedule={
         "publish-announcements": {"task": "publish_announcements", "schedule": 300.0},
+        # Catches what could not be sent at once (slice 7.7). Does nothing while email is off.
+        "send-emails": {"task": "send_emails", "schedule": 300.0},
         # Once a day. With every retention period at 0 (the default) it removes nothing.
         "apply-retention": {"task": "apply_retention", "schedule": 24 * 3600.0},
     },

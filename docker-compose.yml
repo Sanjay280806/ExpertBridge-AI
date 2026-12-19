@@ -127,6 +127,14 @@ services:
       retries: 10
       start_period: 10s
 
+  # A test inbox for email (slice 7.7). Only with: docker compose --profile mail up -d
+  # It shows every email at http://localhost:8025 and never passes one on.
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles: [mail]
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
 volumes:
   postgres:
   redis:

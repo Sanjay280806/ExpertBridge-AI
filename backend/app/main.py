@@ -22,12 +22,14 @@ from app.api.v1 import (
     learning_assign,
     learning_manage,
     learning_progress,
+    live,
     mentors,
     notifications,
     people,
     privacy,
     profile,
     search,
+    sessions,
     system,
     tickets,
 )
@@ -88,6 +90,8 @@ def create_app() -> FastAPI:
         privacy,
         analytics,
         search,
+        sessions,
+        live,
     ):
         api.include_router(module.router)
     app.include_router(api)

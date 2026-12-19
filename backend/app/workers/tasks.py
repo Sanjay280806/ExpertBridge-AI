@@ -101,3 +101,13 @@ def apply_retention() -> dict:
 
     with session_scope() as db:
         return privacy.run_retention(db, dry_run=False)
+
+
+@celery_app.task(name="send_emails", autoretry_for=DATABASE_AWAY, max_retries=3)
+def send_emails(request_id: str | None = None) -> int:
+    """Sends notifications that wait for email (slice 7.7)."""
+    from app.services import email
+
+    request_id_var.set(request_id)
+    with session_scope() as db:
+        return email.send_pending(db)

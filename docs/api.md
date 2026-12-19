@@ -61,6 +61,12 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `GET /tickets/{id}/attachments/{attachment_id}` | Same as the ticket | Downloads the file. Checked on every download; anyone else gets 404 |
 | `GET /tickets/{id}/events` | Same as the ticket | The activity timeline, oldest first: `created`, `status_changed`, `assigned`, `attachment_added` and `answer_reviewed` (with the `verdict` only), with who did it (`actor` is null for the system) and any reason. Internal notes are never in it |
 | `GET /notifications?unread_only=` | Signed in | Your own notifications, newest first (see "Notifications" below). With `unread_only=true` only the unread ones |
+| `GET /events` | Signed in | Live updates as Server-Sent Events (see "Live updates" below). `503 LIVE_UNAVAILABLE` without Redis |
+| `GET /mentoring-sessions?when=` | Signed in | Your own mentoring sessions, as junior or mentor (slice 7.1). `when` is `upcoming` or `past` |
+| `POST /mentoring-sessions` | Junior | `{"mentor_id", "topic", "notes", "slots": [1 to 3 of {"start_at", "end_at"}], "time_zone", "ticket_id"}` (`201`). Times are in the future, at most 180 days ahead, and last 10 minutes to 4 hours. At most 5 unanswered requests. `ticket_id` is your own ticket with this mentor, or `null` |
+| `GET /mentoring-sessions/{id}` | Its junior or mentor | One session with its `allowed_actions`. Anyone else gets `404` |
+| `PATCH /mentoring-sessions/{id}` | Its junior or mentor | `{"action", "slot", "note", "location"}`. `action` is `accept` (needs one of the slots), `propose` (needs a slot), `decline` (needs a note), `confirm`, `cancel` or `set_location`. `409 TIME_TAKEN` when it overlaps another confirmed session |
+| `GET /mentoring-sessions/{id}/calendar.ics` | Its junior or mentor | A confirmed session as a calendar file |
 | `GET /notifications/unread-count` | Signed in | `{"unread": 3}`. Small, for asking again and again |
 | `POST /notifications/{id}/read` | Recipient | Marks one as read and returns it. Reading twice is fine and keeps the first time. Anyone else's gives `404` |
 | `POST /notifications/read-all` | Signed in | Marks all your notifications as read: `{"updated": 2}` says how many were unread |
@@ -115,6 +121,10 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `PATCH /learning/questions/{id}` | Admin | Changes a question; earlier attempts keep their score |
 | `DELETE /learning/questions/{id}` | Admin | Removes a question; earlier attempts keep their score |
 | `PUT /learning/modules/{id}/question-order` | Admin | As for lessons |
+| `GET /learning/paths`, `GET /learning/paths/{id}` | Signed in | Published learning paths (slice 7.5): `steps` (each a `module` with your `enrollment`, and `complete_first`: titles to complete before it), `completed_steps`, `estimated_minutes`, `next_module_id` and `reasons` |
+| `PUT /learning/modules/{id}/prerequisites` | Admin | `{"ids": [...]}`, at most 10: exactly these modules come before it |
+| `GET /learning/manage/paths` | Admin | Every path in any `status`, with its `steps` |
+| `POST /learning/paths`, `PATCH /learning/paths/{id}` | Admin | `{"title", "description", "module_ids"}`, starting as `draft`; `PATCH` also takes `status`. `module_ids` is the whole path in its order |
 | `GET /knowledge/categories` | Reviewer, admin | The active document categories |
 | `GET /knowledge/access-options` | Reviewer, admin | The teams and roles a document can be shared with |
 | `GET /knowledge/sources?state=&category_id=&search=` | Reviewer, admin | Company documents. `state` is `in_use`, `needs_approval`, `rejected`, `processing`, `failed`, `expired` or `archived`. Without it, archived documents are left out |
@@ -156,7 +166,9 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `GET`, `POST /admin/teams`, `PATCH /admin/teams/{id}` | Admin | Teams with their department and active members. `{"name", "department_id", "description"}`; names are unique within a department. Renaming keeps every share; moving a team to another department moves its members' department |
 | `GET`, `POST /admin/categories`, `PATCH /admin/categories/{id}` | Admin | Every category, inactive ones too, with `keywords` and the number of `tickets` and `rules`. `{"name", "description", "keywords"}`; names are unique ignoring case (`409 NAME_TAKEN`), up to 30 keywords. `"active": false` keeps every record that has it but leaves the ticket form and the AI's choices |
 | `GET /admin/tags`, `PATCH /admin/tags/{id}`, `POST /admin/tags/{id}/merge` | Admin | Tags with their ticket and article counts. Renaming to an existing tag is `409 TAG_EXISTS`; merging with `{"into_id"}` moves every ticket, article and rule to the other tag and removes this one |
-| `GET`, `PUT /admin/escalation-settings` | Admin | `unresolved_attempts` (2–10, default 3), `default_priority` (`low`, `normal` or `high`, default `normal`) and `team_leads_manage` (default `false`). Only the fields sent change; each change is audited |
+| `GET`, `PUT /admin/escalation-settings` | Admin | `unresolved_attempts` (2–10, default 3), `default_priority` (`low`, `normal` or `high`, default `normal`), `team_leads_manage` (default `false`), `mentor_ticket_limit` (0–100, 0 = no limit, the default), `respect_working_hours` (default `false`) and `suggest_after_hours` (0–720, 0 = off, default 24). Only the fields sent change; each change is audited |
+| `GET /ticket-suggestions` | Mentor, admin | Tickets that may be better off with another mentor (slice 7.4): `ticket_id`, `ticket_number`, `category`, `priority`, `status`, `waiting_hours`, `current_mentor`, `suggested_mentor`, `reason` and `can_open`. Never the title |
+| `POST /ticket-suggestions/{ticket_id}/apply` | Mentor, admin | `{"mentor_id"}`: gives the ticket to the suggested mentor, who accepts or declines. Returns the remaining suggestions. `409 SUGGESTION_CHANGED` when it no longer holds |
 | `GET`, `POST /routing-rules`, `PATCH`, `DELETE /routing-rules/{id}` | Admin; a team lead while allowed | Rules in the order tried. `{"category_id", "tag", "mentor_user_id"}` needs a category, a tag or both, an active category and an active mentor. `PATCH` takes `active` and `position`. A team lead sees and changes only rules for mentors of their team |
 | `GET /team`, `PUT /team/members/{id}/mentor` | A team lead while allowed | The reviewer's team, its juniors with their mentor, the mentors to choose from (`in_team`) and the active categories. The mentor change is for juniors of that team only |
 | `GET /admin/invitations` | Admin | Invitations not yet accepted or withdrawn, newest first, each with `status`: `pending` or `expired` |
@@ -351,6 +363,7 @@ Each change to a ticket can notify the other people on it (spec section 7.12, sl
 | `ticket_resolved` | The ticket is resolved | The creator |
 | `ticket_reopened` | The ticket is reopened | The mentor it goes back to; the creator when the mentor reopened it |
 | `ticket_status_changed` | Claimed, accepted, declined, assigned to another mentor, resumed, closed, cancelled or rejected | The creator or the assigned mentor, whoever did not do it |
+| `session_requested`, `session_proposed`, `session_confirmed`, `session_declined`, `session_cancelled` | A step of a mentoring session (slice 7.1). `target_type` is `mentoring_session` | The other person |
 
 Internal notes, drafts, files and reviews of AI answers notify nobody. A review shows on the ticket and on the home page, and the resolution that follows it is announced.
 
@@ -379,6 +392,18 @@ Learning content is managed with the `learning.manage` permission, which only ad
 A quiz result has the `attempt` (`number`, counted per quiz from 1, `score`, `total_questions`, `percent`, `passed`, and `can_review`), `results` with the `correct_option` and `explanation` of every question, the updated `module` and the updated `skill`. An unanswered question counts as wrong; an answer to a question of another quiz, or an option that does not exist, gives `422 INVALID_ANSWERS`. A quiz passes at 70% or more. A passed quiz sets `assessed_level` to the level the module teaches up to (beginner 3, intermediate 4, advanced 5) and never lowers it. A module is `completed` once every lesson is done and, when it has a quiz, the quiz has been passed.
 
 A recommendation has the `module`, `skill_id`, `skill_name` and `reasons`: one sentence per reason. The rules, in `services/learning/rules.py`: your level is the higher of your rating and your quiz result, and 0 when you have neither. A skill is used when that level is below the target, your latest quiz for it was not passed, you chose it as a skill to develop, or it is not rated and in a category you are interested in (slice 5.3). For such a skill, the easiest published module of that skill that you have not completed, and that teaches above your level, is recommended. The biggest gaps come first; a skill to develop counts as at least one, and an interest as none. A module that a mentor or administrator recommended (slice 5.6) is recommended too, unless completed, with "Your mentor Meera Iyer recommended this module." as its first reason, and comes before every gap. An assigned module is listed in `GET /learning/assignments/me` instead of here. Conversations with the AI are never used.
+
+## Live updates
+
+`GET /events` keeps a connection open (slice 7.2). It sends `ready` once, then `change` with `{"topics": ["notifications", "tickets", "sessions"]}`, only those that changed. It never says what changed: read the normal endpoints again, which check access. A line starting with `:` keeps the connection open. The server ends it after 270 seconds, or when the sign-in ends; browsers connect again by themselves.
+
+## Fields added in Phase 7
+
+- **`GET` and `PATCH /users/me`:** `time_zone` (such as `Asia/Kolkata`, or `null` for that of the device), `language` (`en`, `hi` or `ta`) and `answer_language` (`auto` or one of these).
+- **Mentor profile** (`GET /mentors/{id}`, `GET` and `PUT /mentors/me/profile`): `schedule`: `{"days": [0 to 6, 0 is Monday], "start": "09:00", "end": "17:00", "time_zone"}` or `null`. `working_hours` stays as text for people.
+- **Notification preferences:** each type has `email` (`null` when email is off or cannot reach you). `PATCH` takes `{"email": {"ticket_reply": true}}` beside `preferences`.
+- **Learning modules:** `prerequisites` (`id`, `title`, and `completed` for learners or `status` for admins).
+- **Invitations and reset links:** `emailed` says whether the link was also sent by email. `GET /admin/config` has `email`.
 
 ## Streamed answers
 

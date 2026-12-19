@@ -163,6 +163,8 @@ class Asked:
     unresolved_before: int
     # The organisation's categories and unresolved-attempts limit when it was asked (slice 6.4).
     rules: safety.Rules | None = None
+    # The person's choice for answers (slice 7.6). "auto": the language of the question.
+    language: str = "auto"
 
 
 # Called with ("delta", text), ("restart", None) or ("working", None) while an answer is written.
@@ -251,6 +253,7 @@ def begin(
         ),
         unresolved_before=history.unresolved_streak(turns),
         rules=escalation.ai_rules(db),
+        language=current.user.answer_language,
     )
     return asked, message
 
@@ -278,6 +281,7 @@ def answer(db: Session, asked: Asked, emit: Emit | None = None) -> Message:
             history=asked.context,
             unresolved_before=asked.unresolved_before,
             rules=asked.rules,
+            language=asked.language,
             live=emit is not None,
         )
         while True:

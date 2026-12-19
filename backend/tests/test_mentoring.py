@@ -25,6 +25,7 @@ DIRECTORY_FIELDS = {
     "accepting_requests",
     "bio",
     "working_hours",
+    "schedule",
 }
 
 

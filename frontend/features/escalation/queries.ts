@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/lib/api";
+import { pollEvery } from "@/lib/polling";
 import type {
   AdminCategory,
   AdminTag,
   EscalationSettings,
   RoutingRule,
   TeamLeadView,
+  TicketSuggestion,
 } from "@/types/api";
 
 /** Categories, tags, routing rules and escalation settings (slice 6.4). */
@@ -44,6 +46,36 @@ export function useTeamLead() {
   return useQuery({
     queryKey: ["escalation", "team"],
     queryFn: () => api<TeamLeadView>("/team"),
+  });
+}
+
+/** Tickets that may be better off with another mentor (slice 7.4). */
+export function useTicketSuggestions() {
+  return useQuery({
+    queryKey: ["escalation", "suggestions"],
+    queryFn: () => api<TicketSuggestion[]>("/ticket-suggestions"),
+    refetchInterval: pollEvery(() => 120_000),
+  });
+}
+
+export function useApplySuggestion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ticket_id, suggested_mentor }: TicketSuggestion) =>
+      api<TicketSuggestion[]>(`/ticket-suggestions/${ticket_id}/apply`, {
+        method: "POST",
+        body: { mentor_id: suggested_mentor.id },
+      }),
+    meta: { showsOwnError: true },
+    onSuccess: (_rest, { ticket_number, suggested_mentor }) => {
+      toast.success(`${ticket_number} was given to ${suggested_mentor.name}`);
+    },
+    // Also after an error: the list may be out of date.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["escalation", "suggestions"] }),
+        queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+      ]),
   });
 }
 

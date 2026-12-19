@@ -13,6 +13,7 @@ from app.schemas import (
     Difficulty,
     LearningModuleDetail,
     LearningModuleSummary,
+    LearningPathOut,
     LearningProgressOut,
     QuizAttemptIn,
     QuizResultOut,
@@ -20,7 +21,7 @@ from app.schemas import (
     RecommendationOut,
     SkillOut,
 )
-from app.services.learning import present, service
+from app.services.learning import paths, present, service
 
 router = APIRouter(tags=["learning"])
 
@@ -84,6 +85,18 @@ def get_attempt(attempt_id: uuid.UUID, db: Db, current: SignedIn) -> QuizReviewO
     """One of your own attempts with the answers as they were. Anyone else's gives `404`."""
     attempt = service.get_attempt(db, current, attempt_id)
     return QuizReviewOut(attempt=present.attempt(attempt), results=present.review(attempt.attempt))
+
+
+@router.get("/learning/paths")
+def list_paths(db: Db, current: SignedIn) -> list[LearningPathOut]:
+    """Published paths with your progress and your next step: those you started first, then those
+    that fit your skills best, with the reasons (slice 7.5)."""
+    return [present.path(view) for view in paths.list_paths(db, current)]
+
+
+@router.get("/learning/paths/{path_id}")
+def get_path(path_id: uuid.UUID, db: Db, current: SignedIn) -> LearningPathOut:
+    return present.path(paths.get_path(db, current, path_id))
 
 
 @router.get("/learning/progress/me")

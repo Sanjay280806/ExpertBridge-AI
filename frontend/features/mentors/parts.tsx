@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
+import { scheduleText } from "@/lib/time-zones";
 import type { Availability, MentorProfile, MentorRequest, MentorRequestStatus } from "@/types/api";
 
 import { AVAILABILITY, useCancelRequest } from "./queries";
@@ -18,13 +19,14 @@ export function AvailabilityBadge({ status }: { status: Availability }) {
 
 /** Team, availability, working hours and whether they take requests. */
 export function MentorFacts({ mentor }: { mentor: MentorProfile }) {
+  const hours = mentor.working_hours || (mentor.schedule && scheduleText(mentor.schedule));
   return (
     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
       <AvailabilityBadge status={mentor.availability_status} />
       {mentor.team && <span>{mentor.team} team</span>}
-      {mentor.working_hours && (
+      {hours && (
         <span className="inline-flex items-center gap-1">
-          <Clock aria-hidden className="size-3.5" /> {mentor.working_hours}
+          <Clock aria-hidden className="size-3.5" /> {hours}
         </span>
       )}
       {!mentor.accepting_requests && <span>Not taking requests</span>}

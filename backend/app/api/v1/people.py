@@ -35,7 +35,7 @@ from app.schemas import (
     TeamOut,
     TeamPatch,
 )
-from app.services import org_admin, password_reset, people_admin
+from app.services import email, org_admin, password_reset, people_admin
 from app.services.auth import CurrentUser
 from app.services.people import who_may
 
@@ -112,9 +112,12 @@ def reactivate(user_id: uuid.UUID, db: Db, current: Manager) -> AdminUserOut:
 @router.post("/users/{user_id}/reset-link", status_code=201)
 def reset_link(user_id: uuid.UUID, db: Db, current: Manager) -> ResetLinkOut:
     """A single-use link to choose a new password, shown only here (D22). Audited. Earlier
-    links for the same person stop working. Not for demo accounts or deactivated people."""
+    links for the same person stop working. Not for demo accounts or deactivated people.
+
+    `emailed` says whether the person also got it by email (slice 7.7)."""
     reset, link = password_reset.issue(db, current, user_id)
-    return ResetLinkOut(link=link, expires_at=reset.expires_at)
+    emailed = email.send_reset_link(reset.user.email, reset.user.name, link)
+    return ResetLinkOut(link=link, expires_at=reset.expires_at, emailed=emailed)
 
 
 @router.get("/invitations")
@@ -128,7 +131,8 @@ def list_invitations(db: Db, _: Manager) -> list[InvitationOut]:
 
 @router.post("/invitations", status_code=201)
 def invite(body: InvitationIn, db: Db, current: Manager) -> InvitationCreatedOut:
-    """The link works once and expires. It is returned only here, so pass it on now."""
+    """The link works once and expires. It is returned only here, so pass it on now, unless
+    `emailed` says that the person got it by email (slice 7.7)."""
     new = people_admin.NewInvitation(
         email=body.email,
         name=body.name,
@@ -138,7 +142,8 @@ def invite(body: InvitationIn, db: Db, current: Manager) -> InvitationCreatedOut
     )
     invitation, link = people_admin.invite(db, current, new)
     shown = InvitationOut.of(invitation, people_admin.invitation_status(invitation))
-    return InvitationCreatedOut(**shown.model_dump(), link=link)
+    emailed = email.send_invitation(invitation.email, invitation.name, current.user.name, link)
+    return InvitationCreatedOut(**shown.model_dump(), link=link, emailed=emailed)
 
 
 @router.delete("/invitations/{invitation_id}", status_code=204)

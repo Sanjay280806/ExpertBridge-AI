@@ -4,6 +4,7 @@ import hashlib
 import logging
 import threading
 import time
+from collections.abc import Callable
 from functools import lru_cache
 
 import redis
@@ -59,6 +60,16 @@ def _pause_redis() -> None:
     global _redis_paused_until
     _redis_paused_until = time.monotonic() + _REDIS_PAUSE_SECONDS
     logger.warning("Redis is unavailable; counting attempts in this process for a while")
+
+
+def with_redis(work: Callable[[redis.Redis], object]) -> None:
+    """For messages that may be lost. Does nothing while Redis is away."""
+    if _redis_is_paused():
+        return
+    try:
+        work(get_redis())
+    except redis.RedisError:
+        _pause_redis()
 
 
 def _increment(key: str) -> int:

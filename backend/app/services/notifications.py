@@ -13,8 +13,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.core import live
 from app.core.errors import not_found
 from app.models import Notification, NotificationPreference, User, utcnow
+from app.services import email
 from app.services.auth import CurrentUser
 
 
@@ -24,6 +26,8 @@ class Preference:
     label: str
     description: str
     enabled: bool
+    # Also by email. `None` while the application does not send email (slice 7.7).
+    email: bool | None = None
 
 
 # The choices on the preferences page, in the order shown. One for every type in the model.
@@ -103,7 +107,36 @@ CHOICES: dict[str, tuple[str, str]] = {
         "Announcements",
         "News for everyone from the administrators. It also stays on your home page.",
     ),
+    "session_requested": (
+        "Requests for a session",
+        "For mentors: a junior asks for a mentoring session.",
+    ),
+    "session_proposed": (
+        "Another time for a session",
+        "Your mentor proposes another time. Accept it or cancel the session.",
+    ),
+    "session_confirmed": ("Confirmed sessions", "The time of a mentoring session is agreed."),
+    "session_declined": ("Declined sessions", "A mentor declines your request for a session."),
+    "session_cancelled": ("Cancelled sessions", "The other person cancels a mentoring session."),
 }
+
+# Sent by email too unless the person chooses otherwise (slice 7.7): what somebody waits for, or
+# what concerns the safety of the account. Everything else is sent only to people who ask for it.
+EMAIL_BY_DEFAULT = frozenset(
+    {
+        "ticket_assigned",
+        "ticket_information_requested",
+        "ticket_resolved",
+        "mentor_request_received",
+        "password_reset_requested",
+        "password_changed",
+        "session_requested",
+        "session_proposed",
+        "session_confirmed",
+        "session_declined",
+        "session_cancelled",
+    }
+)
 
 
 # --- Writing -----------------------------------------------------------------------------------
@@ -131,9 +164,12 @@ def create(
     switched_off = select(NotificationPreference.user_id).where(
         NotificationPreference.preference_key == type_, NotificationPreference.enabled.is_(False)
     )
-    wanted = db.scalars(
-        select(User.id).where(User.id.in_(others), User.is_active, User.id.not_in(switched_off))
-    )
+    wanted = db.execute(
+        select(User.id, User.email).where(
+            User.id.in_(others), User.is_active, User.id.not_in(switched_off)
+        )
+    ).all()
+    by_email = _wants_email(db, type_, wanted)
     now = utcnow()
     db.add_all(
         Notification(
@@ -144,9 +180,30 @@ def create(
             target_type=target_type,
             target_id=target_id,
             created_at=now,
+            email_status="pending" if user_id in by_email else None,
         )
-        for user_id in wanted.all()
+        for user_id, _ in wanted
     )
+    live.tell(db, "notifications", [user_id for user_id, _ in wanted])
+    if by_email:
+        email.send_soon(db)
+
+
+def _wants_email(db: Session, type_: str, people: Iterable[tuple]) -> set[uuid.UUID]:
+    """Who also gets this by email: their own choice, or else the default of the type."""
+    reachable = {user_id for user_id, address in people if email.can_reach(address)}
+    if not reachable:
+        return set()
+    chosen = dict(
+        db.execute(
+            select(NotificationPreference.user_id, NotificationPreference.email).where(
+                NotificationPreference.preference_key == type_,
+                NotificationPreference.user_id.in_(reachable),
+                NotificationPreference.email.is_not(None),
+            )
+        ).all()
+    )
+    return {person for person in reachable if chosen.get(person, type_ in EMAIL_BY_DEFAULT)}
 
 
 # --- Reading your own --------------------------------------------------------------------------
@@ -213,21 +270,48 @@ def mark_all_read(db: Session, current: CurrentUser) -> int:
 def preferences(db: Session, current: CurrentUser) -> list[Preference]:
     """Every type, on unless the person switched it off."""
     rows = db.execute(
-        select(NotificationPreference.preference_key, NotificationPreference.enabled).where(
-            NotificationPreference.user_id == current.id
-        )
+        select(
+            NotificationPreference.preference_key,
+            NotificationPreference.enabled,
+            NotificationPreference.email,
+        ).where(NotificationPreference.user_id == current.id)
     )
-    saved = {key: enabled for key, enabled in rows}
+    saved = {key: (enabled, by_email) for key, enabled, by_email in rows}
+
+    def wants_email(key: str) -> bool | None:
+        if not email.can_reach(current.user.email):
+            return None
+        choice = saved.get(key, (True, None))[1]
+        return key in EMAIL_BY_DEFAULT if choice is None else choice
+
     return [
-        Preference(key, label, description, saved.get(key, True))
+        Preference(key, label, description, saved.get(key, (True, None))[0], wants_email(key))
         for key, (label, description) in CHOICES.items()
     ]
 
 
 def set_preferences(
-    db: Session, current: CurrentUser, changes: Mapping[str, bool]
+    db: Session,
+    current: CurrentUser,
+    changes: Mapping[str, bool],
+    by_email: Mapping[str, bool] | None = None,
 ) -> list[Preference]:
-    """Only the types given change. Notifications that already exist stay."""
+    """Only the types given change. Notifications that already exist stay. A type that is switched
+    off is not sent by email either: the email is a copy of the notification."""
+    if by_email:
+        statement = insert(NotificationPreference).values(
+            [
+                {"user_id": current.id, "preference_key": key, "enabled": True, "email": wanted}
+                for key, wanted in by_email.items()
+            ]
+        )
+        db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["user_id", "preference_key"],
+                set_={"email": statement.excluded.email},
+            )
+        )
+        db.commit()
     if changes:
         # One statement, so that two open tabs saving at once cannot collide.
         statement = insert(NotificationPreference).values(

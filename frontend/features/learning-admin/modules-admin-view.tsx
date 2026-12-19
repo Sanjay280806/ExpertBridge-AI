@@ -25,6 +25,7 @@ import { useLearningSettings, useSetLearningSettings } from "@/features/learning
 import type { ModuleStatus, Skill } from "@/types/api";
 
 import { DIFFICULTIES, ModuleForm } from "./forms";
+import { PathsAdmin } from "./paths-admin";
 import { useCreateModule, useCreateSkill, useManagedModules, useUpdateSkill } from "./queries";
 
 export const STATUS_LABEL: Record<ModuleStatus, string> = {
@@ -57,6 +58,7 @@ export function ModulesAdminView() {
       <div className="space-y-10">
         {creating && <NewModule onCancel={() => setCreating(false)} />}
         <Modules onCreate={() => setCreating(true)} />
+        <PathsAdmin />
         <Skills />
         <ConfidenceSetting />
       </div>

@@ -13,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { useCurrentUser } from "@/features/auth/session";
 import { Columns, Section } from "@/features/dashboard/section";
+import { AskForSession } from "@/features/sessions/ask-form";
 import { api, ApiError, isNotFound } from "@/lib/api";
 import type { Dashboard, MentorFilters, MentorProfile } from "@/types/api";
 
@@ -183,10 +184,25 @@ export function MentorProfileView({ id }: { id: string }) {
           {data.bio && <p className="mt-3 whitespace-pre-line">{data.bio}</p>}
           <ExpertiseTags tags={data.expertise_tags} />
         </section>
-        {user.permissions.includes("mentors.request") && <RequestPanel mentor={data} />}
+        {user.permissions.includes("mentors.request") && (
+          <>
+            <SessionPanel mentor={data} />
+            <RequestPanel mentor={data} />
+          </>
+        )}
       </div>
     </>
   );
+}
+
+/** Your own mentor can always be asked for a session; others while they take requests (7.1). */
+function SessionPanel({ mentor }: { mentor: MentorProfile }) {
+  const home = useQuery({
+    queryKey: ["dashboard"],
+    queryFn: () => api<Dashboard>("/dashboard"),
+  });
+  const isMine = home.data?.employee.my_mentor?.id === mentor.id;
+  return isMine || mentor.accepting_requests ? <AskForSession mentor={mentor} /> : null;
 }
 
 function RequestPanel({ mentor }: { mentor: MentorProfile }) {
