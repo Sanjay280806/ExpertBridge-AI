@@ -153,7 +153,8 @@ def _is_admin(db: Session, user_id: uuid.UUID) -> bool:
     )
 
 
-def _end_sessions(db: Session, user_id: uuid.UUID) -> int:
+def end_sessions(db: Session, user_id: uuid.UUID) -> int:
+    """Signs the person out everywhere at once. The caller commits."""
     result = db.execute(
         update(UserSession)
         .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
@@ -186,7 +187,7 @@ def deactivate(db: Session, current: CurrentUser, user_id: uuid.UUID) -> User:
     user = _user(db, user_id, lock=True)
     if user.is_active:
         user.is_active = False
-        ended = _end_sessions(db, user.id)
+        ended = end_sessions(db, user.id)
         audit.record(db, "user.deactivated", "user", user.id, current.id, sessions_ended=ended)
     db.commit()
     db.refresh(user)

@@ -38,6 +38,7 @@ import {
   type PeopleFilters,
   useInvitations,
   useInvite,
+  useIssueResetLink,
   usePeople,
   usePeopleOptions,
   useRegistration,
@@ -207,6 +208,9 @@ function PersonRow({ person }: { person: AdminUser }) {
   const me = useCurrentUser();
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  // Demo accounts keep their public password, and a deactivated person cannot sign in anyway.
+  const mayReset = person.is_active && !person.is_demo;
   return (
     <TableRow>
       <TableCell>
@@ -242,6 +246,16 @@ function PersonRow({ person }: { person: AdminUser }) {
           >
             Edit
           </Button>
+          {mayReset && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`Reset the password of ${person.name}`}
+              onClick={() => setResetting(true)}
+            >
+              Reset password
+            </Button>
+          )}
           {person.id !== me.id && (
             <Button
               variant="outline"
@@ -255,6 +269,7 @@ function PersonRow({ person }: { person: AdminUser }) {
         </div>
         <EditDialog person={person} open={editing} onOpenChange={setEditing} />
         <ActiveDialog person={person} open={confirming} onOpenChange={setConfirming} />
+        {mayReset && <ResetDialog person={person} open={resetting} onOpenChange={setResetting} />}
       </TableCell>
     </TableRow>
   );
@@ -451,6 +466,58 @@ function ActiveDialog({
   );
 }
 
+// --- Password reset links (slice 6.2) ---------------------------------------------------------
+
+function ResetDialog({
+  person,
+  open,
+  onOpenChange,
+}: {
+  person: AdminUser;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const issue = useIssueResetLink(person.id);
+  const close = (next: boolean) => {
+    if (!next) issue.reset();
+    onOpenChange(next);
+  };
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className={DIALOG}>
+        {issue.data ? (
+          <OneTimeLink
+            title={`Reset link for ${person.name}`}
+            description={`Copy it now and give it to ${person.name} yourself. It is shown only once, works once, and expires on ${formatDateTime(issue.data.expires_at)}. When it is used, they are signed out everywhere and told that their password changed.`}
+            path={issue.data.link}
+            onDone={() => close(false)}
+          />
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle className="text-lg">Reset the password of {person.name}?</DialogTitle>
+              <DialogDescription>
+                First make sure the request really comes from {person.name}, for example in person
+                or by phone. You get a link that lets them choose a new password. Any earlier reset
+                link for them stops working. Issuing the link is recorded in the audit log.
+              </DialogDescription>
+            </DialogHeader>
+            {issue.error ? <ErrorState error={issue.error} /> : null}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => close(false)}>
+                Cancel
+              </Button>
+              <Button disabled={issue.isPending} onClick={() => issue.mutate()}>
+                {issue.isPending ? "Creating link…" : "Create reset link"}
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // --- Inviting ---------------------------------------------------------------------------------
 
 const inviteSchema = z.object({
@@ -589,23 +656,24 @@ function InviteDialog({
 }
 
 /** Shown once: only a hash of the link is stored, so it cannot be shown again. */
-function InvitationLink({
-  invitation,
+function OneTimeLink({
+  title,
+  description,
+  path,
   onDone,
 }: {
-  invitation: CreatedInvitation;
+  title: string;
+  description: string;
+  path: string;
   onDone: () => void;
 }) {
   const id = useId();
-  const link = `${window.location.origin}${invitation.link}`;
+  const link = `${window.location.origin}${path}`;
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-lg">Invitation link for {invitation.name}</DialogTitle>
-        <DialogDescription>
-          Copy it now and send it to {invitation.email} yourself. It is shown only once, works once,
-          and expires on {formatDateTime(invitation.expires_at)}.
-        </DialogDescription>
+        <DialogTitle className="text-lg">{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <Field>
         <FieldLabel htmlFor={id}>Link</FieldLabel>
@@ -628,6 +696,23 @@ function InvitationLink({
         <Button onClick={onDone}>Done</Button>
       </div>
     </>
+  );
+}
+
+function InvitationLink({
+  invitation,
+  onDone,
+}: {
+  invitation: CreatedInvitation;
+  onDone: () => void;
+}) {
+  return (
+    <OneTimeLink
+      title={`Invitation link for ${invitation.name}`}
+      description={`Copy it now and send it to ${invitation.email} yourself. It is shown only once, works once, and expires on ${formatDateTime(invitation.expires_at)}.`}
+      path={invitation.link}
+      onDone={onDone}
+    />
   );
 }
 

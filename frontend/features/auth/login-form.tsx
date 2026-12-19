@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -69,6 +70,12 @@ export function LoginForm() {
             {...form.register("password")}
           />
           <FieldError id="password-error" errors={[errors.password]} />
+          <Link
+            href="/forgot-password"
+            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            Forgot your password?
+          </Link>
         </Field>
         <Button type="submit" className="h-10" disabled={login.isPending || login.isSuccess}>
           {login.isPending ? "Signing in…" : "Sign in"}

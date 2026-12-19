@@ -172,3 +172,28 @@ class Invitation(Base):
 
     team: Mapped[Team | None] = relationship()
     invited_by: Mapped[User | None] = relationship(foreign_keys=[invited_by_user_id])
+
+
+class PasswordReset(Base):
+    """A single-use, expiring link to choose a new password (slice 6.2, D22).
+
+    An administrator issues it and passes it on, since the application does not send email yet.
+    Only a keyed hash of the token is stored. Using it ends every session of the person.
+    """
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[uuid_pk]
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    issued_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id])

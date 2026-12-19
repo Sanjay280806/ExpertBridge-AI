@@ -11,6 +11,7 @@ import type {
   Page,
   PeopleOptions,
   Registration,
+  ResetLink,
 } from "@/types/api";
 
 /** People administration (slice 6.1). Only administrators reach these endpoints. */
@@ -124,5 +125,13 @@ export function useSetRegistration() {
     mutationFn: (body: Registration) =>
       api<Registration>("/admin/registration", { method: "PUT", body }),
     onSuccess: (data) => queryClient.setQueryData(["people", "registration"], data),
+  });
+}
+
+/** A single-use link to choose a new password, shown once (slice 6.2, D22). */
+export function useIssueResetLink(id: string) {
+  return useMutation({
+    mutationFn: () => api<ResetLink>(`/admin/users/${id}/reset-link`, { method: "POST" }),
+    meta: { showsOwnError: true },
   });
 }

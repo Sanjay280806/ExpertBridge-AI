@@ -669,9 +669,11 @@ People are created by invitation: the person sets their own password, so an admi
 
 ### Slice 6.2: Reset a password `P1` (§7.1)
 
-- [ ] **Interface:** forgot and reset password pages, and an admin action on the user list that issues a single-use reset link (D22)
-- [ ] **Backend:** hashed, expiring, single-use tokens, with the same response whether or not the email exists. Until email exists, a valid request notifies admins in the application, and issuing a link is audited
-- [ ] **Done when:** a user resets a password and old sessions and tokens stop working
+- [x] **Interface:** forgot and reset password pages, and an admin action on the user list that issues a single-use reset link (D22)
+- [x] **Backend:** hashed, expiring, single-use tokens, with the same response whether or not the email exists. Until email exists, a valid request notifies admins in the application, and issuing a link is audited
+- [x] **Done when:** a user resets a password and old sessions and tokens stop working
+
+A request notifies administrators at most once an hour per person. Using a link withdraws the person's other links, ends every session and tells them in the application that their password changed. Demo accounts keep their public password, so they cannot be reset. The development-only panel in D22 is not needed: the administrator sees each link once, when issuing it.
 
 ### Slice 6.3: Roles, teams and mentors `P1` (§5.4, §7.12, §7.14)
 
@@ -930,7 +932,7 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Kn
 | 5 | `GET /mentor-requests`, `PATCH /mentor-requests/{id}`, `PATCH /mentors/me` | Request handling and mentor settings |
 | 5 | `POST /confidence-checks` | Optional before and after check (D19) |
 | 6 | `GET /auth/invitations/{token}`, `POST /auth/invitations/{token}/accept`, `GET /auth/registration`, `POST /auth/register`, `/admin/users`, `/admin/invitations`, `/admin/registration` | People, invitations and self-registration (slice 6.1) |
-| 6 | `POST /admin/users/{id}/reset-link` | Admin-issued password reset link (D22) |
+| 6 | `POST /admin/users/{id}/reset-link`, `POST /auth/forgot-password`, `GET` and `POST /auth/password-resets/{token}` | Password reset requests and admin-issued links (D22, slice 6.2) |
 | 6 | `PATCH` for teams and categories; management of departments, tags, mentor assignments and routing rules | Complete administration |
 | 6 | `GET` and `PATCH /admin/settings`, `/admin/announcements` | Settings and announcements |
 | 6 | `GET /analytics/me`, `GET /analytics/mentor` | Role-scoped analytics |

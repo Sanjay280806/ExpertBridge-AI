@@ -17,10 +17,11 @@ from app.schemas import (
     PeopleOptionsOut,
     RegistrationIn,
     RegistrationOut,
+    ResetLinkOut,
     RoleOut,
     TeamOut,
 )
-from app.services import people_admin
+from app.services import password_reset, people_admin
 from app.services.auth import CurrentUser
 
 router = APIRouter(prefix="/admin", tags=["people"])
@@ -68,6 +69,14 @@ def deactivate(user_id: uuid.UUID, db: Db, current: Manager) -> AdminUserOut:
 @router.post("/users/{user_id}/reactivate")
 def reactivate(user_id: uuid.UUID, db: Db, current: Manager) -> AdminUserOut:
     return AdminUserOut.of(people_admin.reactivate(db, current, user_id))
+
+
+@router.post("/users/{user_id}/reset-link", status_code=201)
+def reset_link(user_id: uuid.UUID, db: Db, current: Manager) -> ResetLinkOut:
+    """A single-use link to choose a new password, shown only here (D22). Audited. Earlier
+    links for the same person stop working. Not for demo accounts or deactivated people."""
+    reset, link = password_reset.issue(db, current, user_id)
+    return ResetLinkOut(link=link, expires_at=reset.expires_at)
 
 
 @router.get("/invitations")

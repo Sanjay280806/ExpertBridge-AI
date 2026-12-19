@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     session_max_hours: int = Field(default=168, ge=1)
     # How long an invitation link works (slice 6.1).
     invitation_expire_hours: int = Field(default=72, ge=1, le=720)
+    # How long a password reset link works (slice 6.2).
+    password_reset_expire_hours: int = Field(default=24, ge=1, le=168)
 
     llm_provider: Literal["local", "gemini", "fake"] = "local"
     local_llm_base_url: str = ""

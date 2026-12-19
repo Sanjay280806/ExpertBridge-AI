@@ -17,13 +17,17 @@ from app.core.security import (
 )
 from app.schemas import (
     AcceptInvitationIn,
+    ForgotPasswordIn,
+    ForgotPasswordOut,
     InvitationLookupOut,
     LoginIn,
     Me,
     RegisterIn,
     RegistrationOut,
+    ResetLookupOut,
+    ResetPasswordIn,
 )
-from app.services import auth, people_admin
+from app.services import auth, password_reset, people_admin
 
 router = APIRouter(tags=["auth"])
 
@@ -143,3 +147,34 @@ def register(body: RegisterIn, request: Request, response: Response, db: Db) -> 
     tokens = people_admin.register(db, body.name, body.email, body.password, _client(request))
     _set_cookies(response, tokens)
     return Me.of(auth.load_session(db, tokens.session.id))
+
+
+# --- Password resets (slice 6.2) ---------------------------------------------------------------
+
+FORGOT_ANSWER = (
+    "If this email belongs to an active account, an administrator has been told. They will "
+    "confirm it is you and give you a link to choose a new password."
+)
+
+
+@router.post("/auth/forgot-password", status_code=202, dependencies=[Depends(check_origin)])
+def forgot_password(body: ForgotPasswordIn, request: Request, db: Db) -> ForgotPasswordOut:
+    """The same answer whether or not the email exists. Administrators are told in the app."""
+    password_reset.request(db, body.email, _client(request))
+    return ForgotPasswordOut(message=FORGOT_ANSWER)
+
+
+@router.get("/auth/password-resets/{token}")
+def reset_link(token: str, db: Db) -> ResetLookupOut:
+    """Who the link is for. `404 RESET_LINK_INVALID` for a used, expired or unknown link."""
+    found = password_reset.find(db, token)
+    return ResetLookupOut(name=found.user.name, email=found.user.email, expires_at=found.expires_at)
+
+
+@router.post("/auth/password-resets/{token}", status_code=204, dependencies=[Depends(check_origin)])
+def reset_password(
+    token: str, body: ResetPasswordIn, request: Request, response: Response, db: Db
+) -> None:
+    """Sets the new password and ends every session, so the person signs in again."""
+    password_reset.use(db, token, body.password, _client(request))
+    _clear_cookies(response)

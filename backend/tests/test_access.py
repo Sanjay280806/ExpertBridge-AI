@@ -18,6 +18,10 @@ PUBLIC = {
     ("POST", "/api/v1/auth/invitations/{token}/accept"),
     ("GET", "/api/v1/auth/registration"),
     ("POST", "/api/v1/auth/register"),
+    # Slice 6.2: forgetting a password and using a reset link.
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("GET", "/api/v1/auth/password-resets/{token}"),
+    ("POST", "/api/v1/auth/password-resets/{token}"),
 }
 
 # Endpoints that only some roles may use. Everyone else must get 403.
@@ -28,6 +32,7 @@ RESTRICTED = {
     ("PATCH", "/api/v1/admin/users/{user_id}"): {"admin"},
     ("POST", "/api/v1/admin/users/{user_id}/deactivate"): {"admin"},
     ("POST", "/api/v1/admin/users/{user_id}/reactivate"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/reset-link"): {"admin"},
     ("GET", "/api/v1/admin/invitations"): {"admin"},
     ("POST", "/api/v1/admin/invitations"): {"admin"},
     ("DELETE", "/api/v1/admin/invitations/{invitation_id}"): {"admin"},

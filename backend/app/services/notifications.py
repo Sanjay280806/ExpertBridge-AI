@@ -83,6 +83,14 @@ CHOICES: dict[str, tuple[str, str]] = {
         "Declined mentor requests",
         "A mentor declines your request. The reason is on the Find a mentor page.",
     ),
+    "password_reset_requested": (
+        "Password reset requests",
+        "For administrators: someone asks for a new password on the sign-in page.",
+    ),
+    "password_changed": (
+        "Password changes",
+        "Your password was changed with a reset link, so you know if it was not you.",
+    ),
 }
 
 

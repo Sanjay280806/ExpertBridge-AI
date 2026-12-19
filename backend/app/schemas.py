@@ -1382,6 +1382,8 @@ NotificationType = Literal[
     "mentor_request_received",
     "mentor_request_accepted",
     "mentor_request_declined",
+    "password_reset_requested",
+    "password_changed",
 ]
 
 
@@ -1391,7 +1393,9 @@ class NotificationOut(Schema):
     title: str
     body: str
     # What opens on a click. Opening it checks access again.
-    target_type: Literal["ticket", "article", "conversation", "learning_module", "mentor_request"]
+    target_type: Literal[
+        "ticket", "article", "conversation", "learning_module", "mentor_request", "user"
+    ]
     target_id: uuid.UUID
     read_at: datetime | None
     created_at: datetime
@@ -2213,3 +2217,39 @@ class RegistrationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
+
+
+# --- Password resets (slice 6.2) ---------------------------------------------------------------
+
+
+class ForgotPasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: _text(320, 3)
+
+
+class ForgotPasswordOut(BaseModel):
+    """The same whether or not the email belongs to an account."""
+
+    message: str
+
+
+class ResetLinkOut(BaseModel):
+    """Shown once to the administrator. Only a hash is stored."""
+
+    link: str
+    expires_at: datetime
+
+
+class ResetLookupOut(BaseModel):
+    """What the person sees before choosing a new password."""
+
+    name: str
+    email: str
+    expires_at: datetime
+
+
+class ResetPasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: NewPassword

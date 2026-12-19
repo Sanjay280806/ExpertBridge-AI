@@ -619,7 +619,11 @@ export type NotificationType =
   | "learning_assigned"
   | "mentor_request_received"
   | "mentor_request_accepted"
-  | "mentor_request_declined";
+  | "mentor_request_declined"
+  /** For administrators: someone asked for a new password (slice 6.2). */
+  | "password_reset_requested"
+  /** Your password was changed with a reset link. */
+  | "password_changed";
 
 /** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
@@ -628,7 +632,8 @@ export type AppNotification = {
   title: string;
   body: string;
   /** What opens on a click. The page checks access again. */
-  target_type: "ticket" | "article" | "conversation" | "learning_module" | "mentor_request";
+  target_type:
+    "ticket" | "article" | "conversation" | "learning_module" | "mentor_request" | "user";
   target_id: string;
   /** Null while unread. */
   read_at: string | null;
@@ -1154,3 +1159,11 @@ export type InvitationLookup = {
 };
 
 export type Registration = { enabled: boolean };
+
+// --- Password resets (slice 6.2) ------------------------------------------------------------
+
+/** Returned once to the administrator who issues it. */
+export type ResetLink = { link: string; expires_at: string };
+
+/** What the person sees before choosing a new password. */
+export type ResetLookup = { name: string; email: string; expires_at: string };

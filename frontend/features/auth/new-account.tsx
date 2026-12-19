@@ -21,12 +21,12 @@ import type { InvitationLookup, Me, Registration } from "@/types/api";
 
 const PASSWORD_HINT = "At least 12 characters. A few unrelated words are easy to remember.";
 
-const password = z
+export const password = z
   .string()
   .min(12, "Use at least 12 characters")
   .max(200, "Keep the password within 200 characters");
 
-const passwordsMatch = {
+export const passwordsMatch = {
   check: (values: { password: string; confirm: string }) => values.password === values.confirm,
   problem: { message: "The two passwords are not the same", path: ["confirm"] },
 };
@@ -43,7 +43,7 @@ function useSignedIn() {
   };
 }
 
-function PasswordFields({
+export function PasswordFields({
   register,
   errors,
 }: {

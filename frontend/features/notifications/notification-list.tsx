@@ -18,6 +18,7 @@ import {
   RotateCcw,
   UserCheck,
   GraduationCap,
+  KeyRound,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -43,6 +44,8 @@ const TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
   mentor_request_received: { label: "Mentor request", icon: Users },
   mentor_request_accepted: { label: "New mentor", icon: UserCheck },
   mentor_request_declined: { label: "Mentor request", icon: Users },
+  password_reset_requested: { label: "Password reset", icon: KeyRound },
+  password_changed: { label: "Password changed", icon: KeyRound },
   article_submitted: { label: "Article to review", icon: Inbox },
   article_reviewed: { label: "Article reviewed", icon: BadgeCheck },
   article_assigned: { label: "Article given to you", icon: BookText },
@@ -57,6 +60,7 @@ const TARGETS: Record<AppNotification["target_type"], { page: string; data: stri
   conversation: { page: "/assistant", data: "conversations" },
   learning_module: { page: "/learning/modules", data: "learning" },
   mentor_request: { page: "/mentors", data: "mentors" },
+  user: { page: "/admin/users", data: "people" },
 };
 
 /** The page a notification opens. That page checks access again. */
@@ -65,6 +69,10 @@ export function notificationHref({ type, target_type, target_id }: AppNotificati
   // A mentor answers on Mentoring; the junior reads the answer on Find a mentor.
   if (target_type === "mentor_request") {
     return type === "mentor_request_received" ? "/mentoring" : "/mentors";
+  }
+  // Administrators handle a reset request on People; a changed password is your own.
+  if (target_type === "user") {
+    return type === "password_reset_requested" ? "/admin/users" : "/profile";
   }
   return `${TARGETS[target_type].page}/${target_id}`;
 }

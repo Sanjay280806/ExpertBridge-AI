@@ -28,6 +28,9 @@ NOTIFICATION_TYPES = (
     "mentor_request_received",
     "mentor_request_accepted",
     "mentor_request_declined",
+    # Password resets (slice 6.2): someone asks for one, and a person's password was changed.
+    "password_reset_requested",
+    "password_changed",
 )
 
 
