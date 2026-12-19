@@ -44,8 +44,8 @@ export function SaveProblem({ error, saved, versionOf, ticket }: SaveProblemProp
     return (
       <Problem title={errorMessage(error)}>
         The article may have been saved all the same. Look at{" "}
-        <NewTab href="/articles">your articles</NewTab> before you save again, so that you do not
-        write it twice.
+        <NewTab href="/articles?view=mine">your articles</NewTab> before you save again, so that you
+        do not write it twice.
       </Problem>
     );
   }

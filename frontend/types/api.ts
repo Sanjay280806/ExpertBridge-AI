@@ -500,8 +500,9 @@ export type ArticleTopics = {
 /** GET /knowledge/articles/{id}/versions: an approved version. Newest first. */
 export type ArticleVersion = {
   version: number;
-  title: string;
-  /** Null for the first version. */
+  /** Of an earlier version, only for the author, the owner and reviewers: it may name more. */
+  title: string | null;
+  /** Null for the first version, and for an earlier version as for its title. */
   change_summary: string | null;
   changed_by: Person;
   approved_by: Person | null;

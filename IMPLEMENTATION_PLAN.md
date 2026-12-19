@@ -537,42 +537,42 @@ A simple version of the whole knowledge loop comes first. The other slices exten
 
 - [x] **Interface:** reviewer queue, request changes, and review comments shown to the author
 - [x] **Backend:** request changes returns the article to draft (D4). Authors are notified of outcomes, and reviewers of new submissions
-- [ ] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
+- [x] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
 
 ### Slice 4.4: Article versions `P1` (§7.9)
 
 - [x] **Interface:** version history with change summaries
 - [x] **Backend:** each version is reviewed separately. The approved version stays live until a newer one is approved (D10)
 - [x] **AI:** the index switches to the new version only on approval
-- [ ] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
+- [x] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
 
 ### Slice 4.5: Browse and search the knowledge base `P1` (§7.3, §7.9, §7.13)
 
 - [x] **Interface:** search, filters, category browsing, article detail with approval date and reviewer, related articles, and a quick link on the junior dashboard
 - [x] **Backend:** search, counts and suggestions include only accessible, approved articles
 - [x] **Demo data:** several approved articles, one pending and one draft
-- [ ] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
+- [x] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
 
 ### Slice 4.6: Keep articles accurate `P1` (§7.9, §7.15)
 
 - [x] **Interface:** helpful or not helpful, flag as outdated or incorrect, and archive and restore
 - [x] **Backend:** feedback, flags, and view and citation counts for later analytics
 - [x] **AI:** archived articles stop being retrieved immediately, and restored ones return
-- [ ] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
+- [x] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
 
 ### Slice 4.7: Reviewers check reported AI answers `P1` (§5.3, §7.8, §14)
 
 - [x] **Interface:** reviewer dashboard with AI rating totals, reported answers and articles awaiting review
 - [x] **Backend:** reviewers see only the reported question and answer (D15), and can record a review and close the report
 - [x] **AI:** useful reported cases can be added to the evaluation set by hand, after removing private details
-- [ ] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
+- [x] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
 
 ### Verify Phase 4
 
-- [ ] Slices 4.3 to 4.7 have their automated tests, and their "Done when" boxes are ticked
-- [ ] **Journey C** passes, and the reviewer part of **Journey E** is added
-- [ ] Draft, pending, rejected and archived articles never appear in employee search or AI answers
-- [ ] The core workflow still passes its automated tests
+- [x] Slices 4.3 to 4.7 have their automated tests, and their "Done when" boxes are ticked
+- [x] **Journey C** passes, and the reviewer part of **Journey E** is added
+- [x] Draft, pending, rejected and archived articles never appear in employee search or AI answers
+- [x] The core workflow still passes its automated tests
 
 ---
 
@@ -649,6 +649,15 @@ Session scheduling is P2 and is in Phase 7.
 ## 12. Phase 6: Administration, analytics and release
 
 **Goal:** the platform is manageable, measurable, secure and ready to demonstrate.
+
+### Slice 6.0: Close Phase 4 `P1` (added on 19 December 2026)
+
+Phase 4 was merged with four failing tests. They are fixed before Phase 6 builds on it.
+
+- [x] **Privacy:** the version history no longer shows the title or change summary of an earlier version to readers who are not its author, owner or a reviewer. An earlier version may have been for fewer people
+- [x] **Search index:** a failure while preparing an earlier version no longer marks a newer approved version as failed
+- [x] **Interface:** after a lost connection, the link to "your articles" opens My articles, and **Clear filters** also stops a search that was still being typed
+- [x] **Done when:** all four tests pass, and the "Done when" boxes of slices 4.3 to 4.7 are ticked against their tests
 
 ### Slice 6.1: Bring in and manage people `P1` (§7.1, §7.14)
 

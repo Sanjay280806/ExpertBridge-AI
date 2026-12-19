@@ -488,11 +488,14 @@ test("from a resolution to an AI answer: an article is used only once it is appr
   const statusOf = (page: Page) => page.getByRole("status", { name: "Status of the article" });
   const ofTicket = (page: Page) => page.getByRole("region", { name: "Knowledge article" });
   const openArticles = async (page: Page) => {
-    await page.getByRole("link", { name: "Articles", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Articles");
+    const menu = page.getByRole("navigation", { name: "Main" });
+    await menu.getByRole("link", { name: "Knowledge base", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Knowledge base");
   };
   const openForReview = async () => {
     await openArticles(reviewer);
+    // Since slice 4.5 the page opens with the approved articles, for reviewers too.
+    await reviewer.getByRole("tab", { name: "To review" }).click();
     await expect(reviewer.getByRole("tab", { name: "To review" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -576,7 +579,9 @@ test("from a resolution to an AI answer: an article is used only once it is appr
     await reviewer.getByRole("button", { name: "Reject", exact: true }).click();
     const form = reviewer.getByRole("dialog");
     await form.getByRole("button", { name: "Reject article" }).click();
-    await expect(form.getByText("Say why, so that the author can improve it")).toBeVisible();
+    await expect(
+      form.getByText("Say what has to change, so that the author can improve it"),
+    ).toBeVisible();
     await form.getByLabel("Reason").fill(reason);
     await form.getByRole("button", { name: "Reject article" }).click();
     await expect(form).toBeHidden();
@@ -586,6 +591,7 @@ test("from a resolution to an AI answer: an article is used only once it is appr
 
   await test.step("the mentor reads the reason, corrects the text and submits it again", async () => {
     await openArticles(mentor);
+    await mentor.getByRole("tab", { name: "My articles" }).click();
     const row = mentor
       .getByRole("list", { name: "My articles" })
       .getByRole("link", { name: title });
@@ -649,7 +655,9 @@ test("from a resolution to an AI answer: an article is used only once it is appr
       await expect(other.getByRole("main")).not.toContainText(hidden);
     }
     const read = await (await api(other, "GET", article)).json();
-    expect(read).toMatchObject({ source_ticket: null, reviews: [], allowed_actions: [] });
+    expect(read).toMatchObject({ source_ticket: null, reviews: [] });
+    // Since slice 4.6 a reader may rate and report an article, and do nothing else with it.
+    expect([...read.allowed_actions].sort()).toEqual(["flag", "rate"]);
 
     // The employee who asked can open the ticket, and finds the article there.
     await junior.goto(ticketUrl);

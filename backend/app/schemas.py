@@ -562,10 +562,15 @@ class NextVersion(ArticleLink):
 
 
 class ArticleVersionOut(BaseModel):
-    """An approved version. Its text is only for people who write or review the article."""
+    """An approved version. Its text is only for people who write or review the article.
+
+    So are the title and the change summary of every earlier version: an earlier version may have
+    been for fewer people, and these can name a customer too. Others see the live version's title,
+    and who changed and approved each version, and when.
+    """
 
     version: int
-    title: str
+    title: str | None
     change_summary: str | None
     changed_by: Person
     approved_by: Person | None
@@ -574,11 +579,14 @@ class ArticleVersionOut(BaseModel):
     body_markdown: str | None
 
     @classmethod
-    def of(cls, version: KnowledgeArticleVersion, *, with_text: bool) -> "ArticleVersionOut":
+    def of(
+        cls, version: KnowledgeArticleVersion, *, with_text: bool, live: bool
+    ) -> "ArticleVersionOut":
+        shown = with_text or live
         return cls(
             version=version.version_number,
-            title=version.title,
-            change_summary=version.change_summary,
+            title=version.title if shown else None,
+            change_summary=version.change_summary if shown else None,
             changed_by=Person.model_validate(version.changed_by),
             approved_by=Person.model_validate(version.approver) if version.approver else None,
             approved_at=version.created_at,

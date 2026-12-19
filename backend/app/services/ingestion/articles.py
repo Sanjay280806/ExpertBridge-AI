@@ -26,15 +26,18 @@ def index_article(db: Session, article_id: uuid.UUID, *, tries_again: bool = Fal
     the article keeps waiting instead of being marked as failed.
     """
     waiting = KnowledgeArticle.index_status == "pending"
+    started: list[int] = []  # the version this job works on, once it is known
     try:
-        count = _index(db, article_id, waiting)
+        count = _index(db, article_id, waiting, started=started)
     except DATABASE_AWAY:
         raise  # the worker tries again later
     except Exception as exc:
         db.rollback()
         if tries_again and isinstance(exc, VectorStoreError):
             raise
-        article = _locked(db, article_id, waiting)
+        # Only that version failed. A newer one approved meanwhile keeps waiting for its own job.
+        same = [KnowledgeArticle.current_version == started[0]] if started else []
+        article = _locked(db, article_id, waiting, *same)
         if article is not None:
             article.index_status = "failed"
         db.commit()
@@ -67,13 +70,21 @@ def _locked(
     )
 
 
-def _index(db: Session, article_id: uuid.UUID, *rules: ColumnElement[bool]) -> int:
-    """Returns the number of passages, or 0 when there is nothing to do."""
+def _index(
+    db: Session,
+    article_id: uuid.UUID,
+    *rules: ColumnElement[bool],
+    started: list[int] | None = None,
+) -> int:
+    """Returns the number of passages, or 0 when there is nothing to do. `started` is given the
+    version that is prepared, before the slow part."""
     article = _locked(db, article_id, *rules)
     db.commit()  # not locked during the slow part
     if article is None:
         return 0
     version = article.current_version
+    if started is not None:
+        started.append(version)
     chunks = split_article(article)
     vectors = embed_passages(article.title, chunks)
 

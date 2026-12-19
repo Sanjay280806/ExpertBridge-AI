@@ -7,9 +7,9 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
 | 2. Trustworthy AI help | In progress. Slices 2.1 to 2.11 are built and tested |
 | 3. Full mentor collaboration | Built and tested (slices 3.1 to 3.9). The demo for the reviewer is still open |
-| 4. Reusable knowledge | In progress. Slices 4.1 and 4.2 are built and tested |
+| 4. Reusable knowledge | Built and tested (slices 4.1 to 4.7), and Verify Phase 4 passed, including Journey C in the browser. Four failures left after the merge were fixed in slice 6.0 on 19 December 2026. The demo for the reviewer is still open |
 | 5. Learning, profiles and mentor discovery | Done. Slices 5.1 to 5.8 are built and tested, and Verify Phase 5 passed, including Journey D in the browser |
-| 6. Administration, analytics and release | Not started |
+| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4) is done |
 | 7. Optional extensions | Not started |
 
 Phase 4 was started on 18 December 2026 at the project owner's request, while the core workflow gate in section 9 of the plan is still open. On the same day the project owner decided to build all slices of a phase first and to test once at the end of the phase. Slices 4.1 and 4.2 were still tested one by one.
@@ -94,9 +94,9 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 
 | Check | Result |
 |---|---|
-| Backend: style, migrations and tests | After merging Phase 4 and Phase 5: 1286 passed, 2 failed. Both failures in `test_article_reviews.py` also fail on the Phase 4 branch alone |
-| Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Both failures (`article-editor`, `knowledge-base`) also fail on the Phase 4 branch alone. One notification bell test can time out when memory is short |
-| Browser tests, with simulated AI answers | Not run again after the merge. Before it, Phase 5: 10 passed, and Phase 4: 10 passed. One of them is the whole workflow, from a new document to a solved ticket. Journey B goes from missing evidence to a reviewed answer and a resolution, and Journey E checks that other people cannot open a conversation, ticket, file or internal note |
+| Backend: style, migrations and tests | After merging Phase 4 and Phase 5: 1286 passed, 2 failed. Slice 6.0 fixed both; the 263 tests of the 7 article, report and search test files now pass. The whole suite has not been run again since |
+| Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Slice 6.0 fixed both; the 131 article tests pass, and types, lint and formatting are clean. The whole suite has not been run again since. One notification bell test can time out when memory is short |
+| Browser tests, with simulated AI answers | 19 December 2026, slice 6.0: all 11 passed, on one worker, in separate runs. In the full run journey A, the role pages, the status page, the phone and keyboard checks, long texts and the explained problems passed. Journeys B, D and E passed when run again. The core workflow and Journey C (with the reviewer part of Journey E) passed on a fresh test system, after four outdated expectations in Journey C were corrected. On this computer, with little free memory, the first sign-in and the first search after start-up can take too long, so the core workflow needed a second try and a limit of three minutes |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system in an earlier run, not repeated on 18 December |
 | Search and answer quality | See [evaluation.md](evaluation.md) |
 | GitHub Actions file | Checked with actionlint. It has not run on GitHub yet |

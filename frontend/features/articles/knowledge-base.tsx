@@ -69,16 +69,21 @@ function SearchField({ value }: { value: string }) {
   const [text, setText] = useState(value);
   const [sent, setSent] = useState(value);
   const [seen, setSeen] = useState(value);
-  // The address also changes without this field, for example with a link in the menu.
+  // Counts changes of the address from outside, which stop a search that was still being typed.
+  const [outside, setOutside] = useState(0);
+  // The address also changes without this field, for example with a link in the menu or with
+  // "Clear filters".
   if (value !== seen) {
     setSeen(value);
     if (value !== sent) {
       setSent(value);
       setText(value);
+      setOutside(outside + 1);
     }
   }
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => clearTimeout(timer.current), [outside]);
   function type(next: string) {
     setText(next);
     clearTimeout(timer.current);
