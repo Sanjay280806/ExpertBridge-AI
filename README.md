@@ -281,6 +281,8 @@ For real use there is a separate production setup, `docker-compose.prod.yml`, wi
 - [Detailed notes on Phase 2](docs/phase-2-notes.md): trustworthy AI help, with its steps and files
 - [Detailed notes on Phase 3](docs/phase-3-notes.md): full mentor collaboration, with its steps and files
 - [Detailed notes on Phase 4](docs/phase-4-notes.md): reusable knowledge, reviews, versioning and search, with its steps and files
+- [Detailed notes on Phase 5](docs/phase-5-notes.md): learning, profiles and mentor discovery, with its steps and files
+- [Detailed notes on Phase 6](docs/phase-6-notes.md): administration, analytics, privacy and production deployment, with its steps and files
 - [API](docs/api.md)
 - [Deployment](docs/deployment.md)
 - [Demo script](docs/demo-script.md): the 16-step demonstration
