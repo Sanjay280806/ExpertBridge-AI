@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     refresh_token_expire_minutes: int = Field(default=480, ge=5)
     # ... and always after this long, even with activity.
     session_max_hours: int = Field(default=168, ge=1)
+    # How long an invitation link works (slice 6.1).
+    invitation_expire_hours: int = Field(default=72, ge=1, le=720)
 
     llm_provider: Literal["local", "gemini", "fake"] = "local"
     local_llm_base_url: str = ""

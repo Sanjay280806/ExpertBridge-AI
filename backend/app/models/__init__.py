@@ -13,7 +13,16 @@ from app.models.base import Base, utcnow
 from app.models.conversation import Conversation, Message, MessageSource
 from app.models.evaluation import EvaluationRun
 from app.models.feedback import AnswerReport, MessageFeedback
-from app.models.identity import AuditLog, Department, Role, Team, User, UserRole, UserSession
+from app.models.identity import (
+    AuditLog,
+    Department,
+    Invitation,
+    Role,
+    Team,
+    User,
+    UserRole,
+    UserSession,
+)
 from app.models.knowledge import (
     Category,
     KnowledgeAccessGrant,
@@ -65,6 +74,7 @@ __all__ = [
     "Conversation",
     "Department",
     "EvaluationRun",
+    "Invitation",
     "KnowledgeAccessGrant",
     "KnowledgeArticle",
     "KnowledgeArticleReview",

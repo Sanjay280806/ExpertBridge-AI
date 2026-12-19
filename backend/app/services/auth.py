@@ -102,16 +102,22 @@ def login(db: Session, email: str, password: str, client: str) -> Tokens:
         # One message for every reason, so it does not reveal which accounts exist.
         raise AppError(401, "INVALID_CREDENTIALS", "The email or password is not correct.")
 
-    now = utcnow()
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
+    tokens = start_session(db, user)
+    audit.record(db, "auth.login", "user", user.id, user.id)
+    db.commit()
+    reset_rate_limit("login", email)
+    return tokens
+
+
+def start_session(db: Session, user: User) -> Tokens:
+    """A new session for a user who has just proved who they are. The caller commits."""
+    now = utcnow()
     user.last_login_at = now
     session = UserSession(user_id=user.id, created_at=now, expires_at=now)
     secret = _new_refresh(session)
     db.add(session)
-    audit.record(db, "auth.login", "user", user.id, user.id)
-    db.commit()
-    reset_rate_limit("login", email)
     return Tokens(session, _access_until(session), secret)
 
 

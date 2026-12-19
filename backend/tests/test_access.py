@@ -13,10 +13,26 @@ PUBLIC = {
     ("POST", "/api/v1/auth/login"),
     # Needs the refresh cookie instead of a login cookie.
     ("POST", "/api/v1/auth/refresh"),
+    # Slice 6.1: the invitation link and self-registration work before signing in.
+    ("GET", "/api/v1/auth/invitations/{token}"),
+    ("POST", "/api/v1/auth/invitations/{token}/accept"),
+    ("GET", "/api/v1/auth/registration"),
+    ("POST", "/api/v1/auth/register"),
 }
 
 # Endpoints that only some roles may use. Everyone else must get 403.
 RESTRICTED = {
+    # Slice 6.1: only administrators manage people.
+    ("GET", "/api/v1/admin/users"): {"admin"},
+    ("GET", "/api/v1/admin/users/options"): {"admin"},
+    ("PATCH", "/api/v1/admin/users/{user_id}"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/deactivate"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/reactivate"): {"admin"},
+    ("GET", "/api/v1/admin/invitations"): {"admin"},
+    ("POST", "/api/v1/admin/invitations"): {"admin"},
+    ("DELETE", "/api/v1/admin/invitations/{invitation_id}"): {"admin"},
+    ("GET", "/api/v1/admin/registration"): {"admin"},
+    ("PUT", "/api/v1/admin/registration"): {"admin"},
     ("GET", "/api/v1/learning/mentees"): {"mentor1", "admin"},
     ("PUT", "/api/v1/learning/settings"): {"admin"},
     # Slice 5.8: juniors ask for a mentor; mentors keep a profile and answer requests.

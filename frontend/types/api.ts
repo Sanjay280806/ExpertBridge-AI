@@ -14,7 +14,9 @@ export type Permission =
   /** Write articles: from a ticket they resolved, or without a ticket. */
   | "articles.propose"
   /** Approve or reject articles, never one they wrote, own or changed (decision D16). */
-  | "articles.review";
+  | "articles.review"
+  /** List, invite, edit and deactivate people, and switch self-registration (slice 6.1). */
+  | "users.manage";
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -1083,3 +1085,72 @@ export type MentorRequest = {
   created_at: string;
   decided_at: string | null;
 };
+
+// --- People (slice 6.1) ---------------------------------------------------------------------
+
+export type RoleName = "junior" | "mentor" | "reviewer" | "admin";
+
+/** What an administrator sees about a person: never their conversations, tickets or progress. */
+export type AdminUser = {
+  id: string;
+  name: string;
+  email: string;
+  job_title: string | null;
+  experience_level: string | null;
+  roles: string[];
+  team: Team | null;
+  is_active: boolean;
+  is_demo: boolean;
+  onboarding_completed: boolean;
+  created_at: string;
+  last_login_at: string | null;
+};
+
+export type AdminUserFields = {
+  name?: string;
+  email?: string;
+  job_title?: string | null;
+  experience_level?: string | null;
+};
+
+export type PeopleOptions = {
+  roles: { name: RoleName; description: string }[];
+  teams: Team[];
+};
+
+export type InvitationStatus = "pending" | "expired" | "accepted" | "revoked";
+
+export type Invitation = {
+  id: string;
+  email: string;
+  name: string;
+  role: RoleName;
+  team: Team | null;
+  job_title: string | null;
+  invited_by: { id: string; name: string; job_title: string | null } | null;
+  created_at: string;
+  expires_at: string;
+  status: InvitationStatus;
+};
+
+/** The link is returned only once, when the invitation is made. */
+export type CreatedInvitation = Invitation & { link: string };
+
+export type InvitationFields = {
+  email: string;
+  name: string;
+  role: RoleName;
+  team_id: string | null;
+  job_title: string | null;
+};
+
+/** What the invited person sees before choosing a password. */
+export type InvitationLookup = {
+  name: string;
+  email: string;
+  role: RoleName;
+  team: string | null;
+  expires_at: string;
+};
+
+export type Registration = { enabled: boolean };

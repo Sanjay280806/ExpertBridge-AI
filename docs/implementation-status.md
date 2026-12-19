@@ -9,7 +9,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | 3. Full mentor collaboration | Built and tested (slices 3.1 to 3.9). The demo for the reviewer is still open |
 | 4. Reusable knowledge | Built and tested (slices 4.1 to 4.7), and Verify Phase 4 passed, including Journey C in the browser. Four failures left after the merge were fixed in slice 6.0 on 19 December 2026. The demo for the reviewer is still open |
 | 5. Learning, profiles and mentor discovery | Done. Slices 5.1 to 5.8 are built and tested, and Verify Phase 5 passed, including Journey D in the browser |
-| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4) is done |
+| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4) and slice 6.1 (people, invitations and self-registration) are done |
 | 7. Optional extensions | Not started |
 
 Phase 4 was started on 18 December 2026 at the project owner's request, while the core workflow gate in section 9 of the plan is still open. On the same day the project owner decided to build all slices of a phase first and to test once at the end of the phase. Slices 4.1 and 4.2 were still tested one by one.
@@ -95,6 +95,7 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 | Check | Result |
 |---|---|
 | Backend: style, migrations and tests | After merging Phase 4 and Phase 5: 1286 passed, 2 failed. Slice 6.0 fixed both; the 263 tests of the 7 article, report and search test files now pass. The whole suite has not been run again since |
+| Slice 6.1 (people), 19 December 2026 | Backend: 368 tests in 9 files pass (the new people tests, access rules, migrations, sign-in, profile, onboarding, sharing, limits and resilience), and style is clean. Website: the 11 new people tests and the 115 workflow tests pass; types, lint and formatting are clean. In the running app, 17 read-only checks passed. Migration 0032 only adds the `invitations` table; every other table kept its row count |
 | Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Slice 6.0 fixed both; the 131 article tests pass, and types, lint and formatting are clean. The whole suite has not been run again since. One notification bell test can time out when memory is short |
 | Browser tests, with simulated AI answers | 19 December 2026, slice 6.0: all 11 passed, on one worker, in separate runs. In the full run journey A, the role pages, the status page, the phone and keyboard checks, long texts and the explained problems passed. Journeys B, D and E passed when run again. The core workflow and Journey C (with the reviewer part of Journey E) passed on a fresh test system, after four outdated expectations in Journey C were corrected. On this computer, with little free memory, the first sign-in and the first search after start-up can take too long, so the core workflow needed a second try and a limit of three minutes |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system in an earlier run, not repeated on 18 December |
@@ -106,4 +107,3 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 - **Slices 4.1 and 4.2 with the real AI model:** the tests use simulated answers. One run with the real model is still open.
 - **Reviewer:** the demos of Phase 1 and Phase 3 have not been shown yet. The core workflow gate (section 9 of the plan) needs the reviewer and one complete run with the real AI model, so it is still open. [guide.md](../guide.md) describes the main workflow step by step. It does not cover internal notes, reviews of AI answers and requests for information yet.
 - **Club AI server:** whether it can be reached from the place of the demo. If not, use simulated answers there.
-- **Decision D22:** until email exists, an administrator passes on single-use links for new accounts and password resets. This needs a confirmation before slice 6.1.

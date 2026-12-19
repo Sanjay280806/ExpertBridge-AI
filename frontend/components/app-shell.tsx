@@ -20,6 +20,7 @@ import {
   PlugZap,
   TicketCheck,
   Users,
+  UserCog,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -73,6 +74,7 @@ const NAVIGATION: NavItem[] = [
     icon: ClipboardList,
     permission: "learning.assign",
   },
+  { href: "/admin/users", label: "People", icon: UserCog, permission: "users.manage" },
   {
     href: "/admin/knowledge",
     label: "Company documents",

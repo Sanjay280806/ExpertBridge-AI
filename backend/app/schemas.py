@@ -24,12 +24,14 @@ from app.models import (
     ArticleFeedback,
     ArticleFlag,
     EvaluationRun,
+    Invitation,
     KnowledgeAccessGrant,
     KnowledgeArticle,
     KnowledgeArticleReview,
     KnowledgeArticleVersion,
     KnowledgeSource,
     Message,
+    Role,
     Team,
     Ticket,
     TicketEvent,
@@ -2027,3 +2029,187 @@ class IngestionHealthOut(BaseModel):
     worker_status: ComponentStatus
     counts: dict[str, int]
     failed: PageOf[KnowledgeSourceOut]
+
+
+# --- People (slice 6.1) ------------------------------------------------------------------------
+
+# Long rather than complicated: 12 characters or more, as NIST SP 800-63B suggests.
+NewPassword = Annotated[str, Field(min_length=12, max_length=200)]
+RoleChoice = Literal["junior", "mentor", "reviewer", "admin"]
+
+
+def _valid_email(value: str) -> str:
+    if not EMAIL.match(value):
+        raise ValueError("Enter a valid email address.")
+    return value.lower()
+
+
+class AdminUserOut(BaseModel):
+    """What an administrator sees about a person: no conversations, tickets or progress (D17)."""
+
+    id: uuid.UUID
+    name: str
+    email: str
+    job_title: str | None
+    experience_level: str | None
+    roles: list[str]
+    team: TeamOut | None
+    is_active: bool
+    is_demo: bool
+    onboarding_completed: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+    @classmethod
+    def of(cls, user: User) -> "AdminUserOut":
+        return cls(
+            id=user.id,
+            name=user.name,
+            email=user.email,
+            job_title=user.job_title,
+            experience_level=user.experience_level,
+            roles=[role.name for role in user.roles],
+            team=TeamOut.of(user.team) if user.team else None,
+            is_active=user.is_active,
+            is_demo=is_demo_account(user.email),
+            onboarding_completed=user.onboarding_completed,
+            created_at=user.created_at,
+            last_login_at=user.last_login_at,
+        )
+
+
+class RoleOut(BaseModel):
+    name: str
+    description: str
+
+    @classmethod
+    def of(cls, role: Role) -> "RoleOut":
+        return cls(name=role.name, description=role.description)
+
+
+class PeopleOptionsOut(BaseModel):
+    roles: list[RoleOut]
+    teams: list[TeamOut]
+
+
+class AdminUserIn(BaseModel):
+    """Only the fields sent change. Roles and teams are changed in slice 6.3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(200, 1) | None = None
+    email: _text(320, 3) | None = None
+    job_title: _text(200, 0) | None = None
+    experience_level: _text(50, 0) | None = None
+
+    @field_validator("name", "email")
+    @classmethod
+    def _required(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+    @field_validator("job_title", "experience_level")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class InvitationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: _text(320, 3)
+    name: _text(200, 1)
+    role: RoleChoice = "junior"
+    team_id: uuid.UUID | None = None
+    job_title: _text(200, 0) | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+    @field_validator("job_title")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class InvitationOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str
+    role: str
+    team: TeamOut | None
+    job_title: str | None
+    invited_by: Person | None
+    created_at: datetime
+    expires_at: datetime
+    status: Literal["pending", "expired", "accepted", "revoked"]
+
+    @classmethod
+    def of(cls, invitation: Invitation, status: str) -> "InvitationOut":
+        return cls(
+            id=invitation.id,
+            email=invitation.email,
+            name=invitation.name,
+            role=invitation.role,
+            team=TeamOut.of(invitation.team) if invitation.team else None,
+            job_title=invitation.job_title,
+            invited_by=Person.model_validate(invitation.invited_by)
+            if invitation.invited_by
+            else None,
+            created_at=invitation.created_at,
+            expires_at=invitation.expires_at,
+            status=status,
+        )
+
+
+class InvitationCreatedOut(InvitationOut):
+    """The link is shown once. Only a hash of it is stored."""
+
+    link: str
+
+
+class InvitationLookupOut(BaseModel):
+    """What the invited person sees before choosing a password."""
+
+    name: str
+    email: str
+    role: str
+    team: str | None
+    expires_at: datetime
+
+
+class AcceptInvitationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: NewPassword
+
+
+class RegisterIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(200, 1)
+    email: _text(320, 3)
+    password: NewPassword
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+
+class RegistrationOut(BaseModel):
+    enabled: bool
+
+
+class RegistrationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool

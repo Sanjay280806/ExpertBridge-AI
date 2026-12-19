@@ -11,7 +11,9 @@ from app.services.auth import CurrentUser
 # Before and after confidence checks are collected only where the organisation chooses (spec
 # §4.2, D19), so they are off until switched on.
 CONFIDENCE_CHECKS = "learning.confidence_checks"
-DEFAULTS: dict[str, Any] = {CONFIDENCE_CHECKS: False}
+# Anyone may create a junior account themselves only where the organisation chooses (slice 6.1).
+SELF_REGISTRATION = "auth.self_registration"
+DEFAULTS: dict[str, Any] = {CONFIDENCE_CHECKS: False, SELF_REGISTRATION: False}
 
 
 def get(db: Session, key: str) -> Any:

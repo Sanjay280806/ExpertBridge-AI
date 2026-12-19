@@ -42,6 +42,9 @@ class Permission(StrEnum):
     REQUEST_MENTOR = "mentors.request"
     # Keep your own mentor profile, and accept or decline requests to mentor (slice 5.8).
     PROVIDE_MENTORING = "mentoring.provide"
+    # List, invite, edit, deactivate and reactivate people, and choose whether anyone may
+    # register (slice 6.1). Never their conversations or tickets (decision D17).
+    MANAGE_USERS = "users.manage"
 
 
 _EVERYONE = {Permission.USE_ASSISTANT, Permission.CREATE_TICKET}
@@ -71,6 +74,7 @@ ROLE_PERMISSIONS: dict[str, set[Permission]] = {
         Permission.PROPOSE_ARTICLES,
         Permission.MANAGE_LEARNING,
         Permission.ASSIGN_LEARNING,
+        Permission.MANAGE_USERS,
     },
 }
 

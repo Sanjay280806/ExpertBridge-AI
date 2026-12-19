@@ -15,8 +15,15 @@ from app.core.security import (
     read_refresh_token,
     refresh_token,
 )
-from app.schemas import LoginIn, Me
-from app.services import auth
+from app.schemas import (
+    AcceptInvitationIn,
+    InvitationLookupOut,
+    LoginIn,
+    Me,
+    RegisterIn,
+    RegistrationOut,
+)
+from app.services import auth, people_admin
 
 router = APIRouter(tags=["auth"])
 
@@ -92,3 +99,47 @@ def logout(response: Response, db: Db, current: SignedIn) -> None:
 @router.get("/users/me")
 def me(current: SignedIn) -> Me:
     return Me.of(current)
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+# --- Invitations and self-registration (slice 6.1) ---------------------------------------------
+
+
+@router.get("/auth/invitations/{token}")
+def invitation(token: str, db: Db) -> InvitationLookupOut:
+    """Who the link is for. `404 INVITATION_INVALID` for a used, expired or withdrawn link."""
+    found = people_admin.find_invitation(db, token)
+    return InvitationLookupOut(
+        name=found.name,
+        email=found.email,
+        role=found.role,
+        team=found.team.name if found.team else None,
+        expires_at=found.expires_at,
+    )
+
+
+@router.post("/auth/invitations/{token}/accept", dependencies=[Depends(check_origin)])
+def accept_invitation(
+    token: str, body: AcceptInvitationIn, request: Request, response: Response, db: Db
+) -> Me:
+    """Sets the password, uses up the link and signs the new person in."""
+    tokens = people_admin.accept(db, token, body.password, _client(request))
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))
+
+
+@router.get("/auth/registration")
+def registration(db: Db) -> RegistrationOut:
+    """Whether the sign-in page offers to create an account."""
+    return RegistrationOut(enabled=people_admin.registration_open(db))
+
+
+@router.post("/auth/register", status_code=201, dependencies=[Depends(check_origin)])
+def register(body: RegisterIn, request: Request, response: Response, db: Db) -> Me:
+    """Creates a junior account, only while self-registration is on (`403` otherwise)."""
+    tokens = people_admin.register(db, body.name, body.email, body.password, _client(request))
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))

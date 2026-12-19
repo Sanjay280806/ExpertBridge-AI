@@ -67,6 +67,7 @@ const admin: Me = {
     "learning.assign",
     "system.view",
     "articles.propose",
+    "users.manage",
   ],
 };
 
@@ -100,6 +101,7 @@ test.each([
       "Learning",
       "Knowledge base",
       "Assign learning",
+      "People",
       "Company documents",
       "Learning content",
       "AI health",

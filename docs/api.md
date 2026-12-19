@@ -142,6 +142,19 @@ All addresses start with `/api/v1`. The website forwards `/api/*` to the backend
 | `POST /dev/ai-test` | Admin, not in production | Sends a fixed test message to the model |
 | `GET /admin/health/ai` | Admin | AI model, search and the latest saved evaluation. Never shows addresses or keys |
 | `GET /admin/health/ingestion` | Admin | Document worker status, documents per processing status, and a list of failed documents |
+| `GET /admin/users?q=&role=&team_id=&status=` | Admin | Everyone, by name, paged. `q` matches the name or email. `status` is `active` or `inactive`. Never shows conversations, tickets or progress |
+| `GET /admin/users/options` | Admin | The roles and teams to choose from |
+| `PATCH /admin/users/{id}` | Admin | Changes `name`, `email`, `job_title` or `experience_level`. Demo accounts keep their email (`403 DEMO_EMAIL_FIXED`). An email in use gives `409 EMAIL_TAKEN`. Audited by field name only |
+| `POST /admin/users/{id}/deactivate` | Admin | Ends every session of that person at once. Not your own account (`409 CANNOT_DEACTIVATE_SELF`) nor the last active administrator (`409 LAST_ADMIN`) |
+| `POST /admin/users/{id}/reactivate` | Admin | Lets them sign in again. Their old sessions stay ended |
+| `GET /admin/invitations` | Admin | Invitations not yet accepted or withdrawn, newest first, each with `status`: `pending` or `expired` |
+| `POST /admin/invitations` | Admin | `{"email", "name", "role", "team_id", "job_title"}`. Returns the invitation and its `link` (`201`), shown only this once: only a hash is stored. The link works once and expires after `INVITATION_EXPIRE_HOURS` (72 by default). A new invitation for the same email withdraws the open one. Demo addresses give `422`, an email in use `409 EMAIL_TAKEN` |
+| `DELETE /admin/invitations/{id}` | Admin | Withdraws an open invitation, so its link stops working (`204`) |
+| `GET`, `PUT /admin/registration` | Admin | `{"enabled": true \| false}`: whether anyone may create a junior account themselves. Off by default |
+| `GET /auth/invitations/{token}` | Everyone | Who the link is for: `name`, `email`, `role`, `team`, `expires_at`. A used, expired, withdrawn or unknown link gives the same `404 INVITATION_INVALID` |
+| `POST /auth/invitations/{token}/accept` | Everyone with the link | `{"password"}` (12 to 200 characters). Creates the account with the invited role and team, uses up the link and signs in. Returns the same as `GET /users/me`. The welcome steps follow |
+| `GET /auth/registration` | Everyone | `{"enabled"}`, so the sign-in page offers to create an account only when it may |
+| `POST /auth/register` | Everyone, while switched on | `{"name", "email", "password"}`. Creates a junior account with no team and signs in (`201`). `403 REGISTRATION_CLOSED` while off. Another role cannot be asked for (`422`) |
 | `GET /health` | Everyone | The backend is running |
 | `GET /health/ready` | Everyone | `ok`, `degraded`, or `down` with status 503. Lists each part outside production |
 

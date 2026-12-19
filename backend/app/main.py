@@ -20,6 +20,7 @@ from app.api.v1 import (
     learning_progress,
     mentors,
     notifications,
+    people,
     profile,
     system,
     tickets,
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
         learning_progress,
         profile,
         admin,
+        people,
     ):
         api.include_router(module.router)
     app.include_router(api)

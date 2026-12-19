@@ -89,3 +89,8 @@ def read_refresh_token(token: str) -> tuple[uuid.UUID, str] | None:
         return uuid.UUID(session_id), secret
     except ValueError:
         return None
+
+
+def invitation_hash(token: str) -> str:
+    """Only this is stored for an invitation link, so a copy of the database cannot accept one."""
+    return hmac.new(_key("invitation"), token.encode(), hashlib.sha256).hexdigest()

@@ -661,9 +661,11 @@ Phase 4 was merged with four failing tests. They are fixed before Phase 6 builds
 
 ### Slice 6.1: Bring in and manage people `P1` (§7.1, §7.14)
 
-- [ ] **Interface:** user list with search and filters, create, invite, edit and deactivate. Invitation acceptance page, and registration page if enabled
-- [ ] **Backend:** single-use, expiring invitations (D22). Optional self-registration, limited to the junior role. Deactivation ends all sessions. The last active admin cannot be removed
-- [ ] **Done when:** an invited person sets a password, completes onboarding and asks the AI a question. After deactivation, their next request is refused
+- [x] **Interface:** user list with search and filters, create, invite, edit and deactivate. Invitation acceptance page, and registration page if enabled
+- [x] **Backend:** single-use, expiring invitations (D22). Optional self-registration, limited to the junior role. Deactivation ends all sessions. The last active admin cannot be removed
+- [x] **Done when:** an invited person sets a password, completes onboarding and asks the AI a question. After deactivation, their next request is refused
+
+People are created by invitation: the person sets their own password, so an administrator never knows it. Changing roles and teams of existing people follows in slice 6.3.
 
 ### Slice 6.2: Reset a password `P1` (§7.1)
 
@@ -927,7 +929,7 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Kn
 | 5 | `POST /learning/modules/{id}/recommend`, `PUT /learning/sharing`, `GET /learning/progress/{userId}` | Mentor recommendation, consent and shared progress |
 | 5 | `GET /mentor-requests`, `PATCH /mentor-requests/{id}`, `PATCH /mentors/me` | Request handling and mentor settings |
 | 5 | `POST /confidence-checks` | Optional before and after check (D19) |
-| 6 | `POST /auth/accept-invitation` | Invitations |
+| 6 | `GET /auth/invitations/{token}`, `POST /auth/invitations/{token}/accept`, `GET /auth/registration`, `POST /auth/register`, `/admin/users`, `/admin/invitations`, `/admin/registration` | People, invitations and self-registration (slice 6.1) |
 | 6 | `POST /admin/users/{id}/reset-link` | Admin-issued password reset link (D22) |
 | 6 | `PATCH` for teams and categories; management of departments, tags, mentor assignments and routing rules | Complete administration |
 | 6 | `GET` and `PATCH /admin/settings`, `/admin/announcements` | Settings and announcements |
@@ -999,7 +1001,7 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 | Input | Needed by | If unavailable |
 |---|---|---|
 | Local model server details: serving software, address, exact served model name, configured context limit, access key if any, and whether it is reachable from the development machine. Model confirmed: Qwen4-35B-A3B | **Phase 1, slice 1.1**, because Phase 1 now includes the real AI | Development continues with the fake provider. If the server is still unavailable at slice 1.4, the Gemini adapter is brought forward from slice 2.5, which needs a Gemini API key. Without a real model, Phase 1, Phase 2 and the gate cannot be signed off |
-| Confirmation of section 3 decisions | D1 to D20 approved by the user on 2026-12-15. D21 follows the reviewer's direction. D22 is new and needs confirmation by slice 6.1 | The listed default is used |
+| Confirmation of section 3 decisions | D1 to D20 approved by the user on 2026-12-15. D21 follows the reviewer's direction. D22 was confirmed by the user on 2026-12-19 | The listed default is used |
 | Reviewer's time for a demonstration | End of every phase | The next phase waits, or the user accepts the phase instead |
 | Hosting target | Phase 6 | Deployment is documented and tested locally only |
 | S3, email or calendar credentials | Phases 6 and 7 | Local storage and in-app notifications are used |
