@@ -68,6 +68,11 @@ const admin: Me = {
     "system.view",
     "articles.propose",
     "users.manage",
+    "escalation.manage",
+    "announcements.manage",
+    "audit.view",
+    "privacy.manage",
+    "analytics.view",
   ],
 };
 
@@ -75,7 +80,15 @@ test.each([
   [
     "a junior",
     junior,
-    ["Home", "AI assistant", "My tickets", "Learning", "Find a mentor", "Knowledge base"],
+    [
+      "Home",
+      "AI assistant",
+      "My tickets",
+      "Learning",
+      "Find a mentor",
+      "Knowledge base",
+      "My figures",
+    ],
   ],
   [
     "a mentor",
@@ -89,6 +102,7 @@ test.each([
       "Knowledge base",
       "Mentoring",
       "Assign learning",
+      "My figures",
     ],
   ],
   [
@@ -101,10 +115,17 @@ test.each([
       "Learning",
       "Knowledge base",
       "Assign learning",
+      "My figures",
       "People",
       "Teams",
+      "Escalation",
+      "Announcements",
       "Company documents",
       "Learning content",
+      "Organisation figures",
+      "Audit log",
+      "Privacy",
+      "Configuration",
       "AI health",
       "System status",
     ],
@@ -179,6 +200,7 @@ const formOptions: TicketFormOptions = {
       accepting_requests: true,
     },
   ],
+  default_priority: "normal",
 };
 
 function conversationApi(items: Message[], more: Parameters<typeof mockApi>[0] = {}) {
@@ -862,6 +884,16 @@ test("a failed attempt to load older messages is explained", async () => {
 });
 
 // --- Escalation ----------------------------------------------------------------------------------
+
+test("a new ticket starts at the organisation's default priority", async () => {
+  conversationApi([question, answer], {
+    "GET /tickets/form-options": { ...formOptions, default_priority: "low" },
+  });
+  show(<AssistantView conversationId="c1" />, junior);
+  await userEvent.click(await screen.findByRole("button", { name: "Ask a senior employee" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(within(dialog).getByLabelText("Priority")).toHaveValue("low"));
+});
 
 test("escalating shows exactly what is shared and sends the chosen answer", async () => {
   const older = { ...question, id: "question-0", content: "An older private question" };

@@ -9,7 +9,7 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | 3. Full mentor collaboration | Built and tested (slices 3.1 to 3.9). The demo for the reviewer is still open |
 | 4. Reusable knowledge | Built and tested (slices 4.1 to 4.7), and Verify Phase 4 passed, including Journey C in the browser. Four failures left after the merge were fixed in slice 6.0 on 19 December 2026. The demo for the reviewer is still open |
 | 5. Learning, profiles and mentor discovery | Done. Slices 5.1 to 5.8 are built and tested, and Verify Phase 5 passed, including Journey D in the browser |
-| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4), slice 6.1 (people, invitations and self-registration), slice 6.2 (password reset) and slice 6.3 (roles, teams and mentors) are done |
+| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4), slice 6.1 (people, invitations and self-registration), slice 6.2 (password reset), slice 6.3 (roles, teams and mentors) and slice 6.4 (categories and escalation settings) are done |
 | 7. Optional extensions | Not started |
 
 Phase 4 was started on 18 December 2026 at the project owner's request, while the core workflow gate in section 9 of the plan is still open. On the same day the project owner decided to build all slices of a phase first and to test once at the end of the phase. Slices 4.1 and 4.2 were still tested one by one.
@@ -53,7 +53,7 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 | Scanned PDFs without selectable text cannot be read | Not planned yet |
 | Reported answers can be read by reviewers, but not yet reviewed or closed | 4.7 |
 | Notifications are only in the application. There is no email | 7.7 |
-| Only mentors read internal notes. Reviewers and team leads have no access to tickets or notes; the specification (§5.3) gives team leads team-level figures only (slice 6.9) and, if permitted, mentor assignment in their team (slice 6.4) | 6.4, 6.9 |
+| Only mentors read internal notes. Reviewers and team leads have no access to tickets or notes, as the specification (§5.3) intends. Team leads can, if permitted, choose mentors and routing rules for their team (slice 6.4); team-level figures follow | 6.9 |
 | Internal notes cannot be edited or deleted | Not planned yet |
 | "Suitable for reuse" is only noted. It does not start an article | Not planned yet |
 | Reviewers can approve or reject an article, but not ask for changes, and nobody is notified of a submission, a decision or a new owner | 4.3 |
@@ -61,12 +61,11 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 | Articles open from a ticket, an AI answer, or the lists of their author and reviewers. They cannot be browsed or searched, and there are no demo articles | 4.5 |
 | Articles cannot be archived, rated or reported as outdated | 4.6 |
 | Only admins manage learning content. Ticket feedback from mentors is not used for recommendations, only their recommendations | 6.3 |
-| Demo accounts only: no registration, invitations or password reset | 5.3, 6.1, 6.2 |
 | Only you see your picture. Others see your name and job title | Not planned yet |
 
 ## Known limits of this version
 
-- **Sign-in limit behind the website.** The backend sees the address of the website container, not of each person. The wider limit of 60 sign-in attempts per minute is therefore shared by everyone. This is fine on one computer and must be solved for production (slice 6.12).
+- **Sign-in limit behind the website: fixed in slice 6.11.** The backend now reads the person's address from `X-Forwarded-For`, but believes it only from `TRUSTED_PROXIES` (the website container and, in production, Caddy). A made-up header from outside is ignored.
 - **Changing the search model needs one command.** After a change of `EMBEDDING_MODEL`, run `python -m app.reindex`. Until then the AI finds nothing in documents and articles that were added before.
 - **Documents are archived, never deleted.** An archived document disappears from the normal list and from answers, but its file stays in storage.
 - **Ticket files are documents only.** Following D19, ticket files accept the same types as documents: PDF, Word, text and Markdown. Screenshots and other images are refused. Files cannot be removed from a ticket yet.
@@ -85,7 +84,7 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 - **Names in an article are checked by people only.** The title comes from the employee and the text from the mentor. The author and the reviewer are reminded, but nothing finds names or passwords automatically.
 - **The article form can be left by accident.** Closing or reloading the tab with unsaved changes asks first. A link inside the application does not.
 - **Articles are shown a little more plainly than usual Markdown.** Single stars and underscores stay visible, so that commands such as `src/*.ts` are never changed. Bold text needs two stars.
-- **Not for the internet.** See "Deployment" in the [README](../README.md).
+- **The development setup is not for real users.** The production setup (slice 6.12) is in [deployment.md](deployment.md). It has been checked on one machine in a local network, not on the public internet.
 
 ## Checks
 
@@ -97,6 +96,7 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 | Slice 6.1 (people), 19 December 2026 | Backend: 368 tests in 9 files pass (the new people tests, access rules, migrations, sign-in, profile, onboarding, sharing, limits and resilience), and style is clean. Website: the 11 new people tests and the 115 workflow tests pass; types, lint and formatting are clean. In the running app, 17 read-only checks passed. Migration 0032 only adds the `invitations` table; every other table kept its row count |
 | Slice 6.2 (password reset), 19 December 2026 | Backend: 355 tests in 8 files pass (the new password reset tests, access rules, people, sign-in, migrations, notifications, mentoring and limits), and style is clean. Website: 18 people and password reset tests, 115 workflow tests, 11 notification tests and 37 mentor tests pass; types, lint and formatting are clean. In the running app, 7 read-only checks passed. Migration 0033 adds the `password_resets` table and two notification types; every other table kept its row count |
 | Slice 6.3 (roles, teams and mentors), 19 December 2026 | Backend: 447 tests in 12 files pass (the new roles, teams and mentors tests, access rules, people, migrations, mentoring, notifications, team access, sharing, sign-in, profile, onboarding and password reset), including a team move that changes AI answers in the same session; style is clean. Website: 6 new tests, and the people, password reset, workflow, notification, mentor and onboarding tests pass (191 in all); types, lint and formatting are clean. In the running app, 10 read-only checks passed. Migration 0034 only widens the list of notification types; every table kept its row count |
+| Slice 6.4 (categories and escalation settings), 19 December 2026 | Backend: 32 new tests pass (a new category and routing rule send the next matching ticket to the chosen mentor; tag rules and rules needing both; the employee's own choice still wins; away mentors are skipped; inactive categories keep their records; AI category keywords; the unclear-answers limit and default priority as settings; tag rename and merge; team leads only within their team and only while allowed), plus 530 tests in 12 related files (access rules, migrations, routing, safety, answering, conversations, follow-ups, feedback, escalation form, tickets, team access, roles and teams). Style is clean. Website: 11 new tests, and the workflow, roles and teams, people, answer review and notification tests pass (195 in all); types, lint and formatting are clean. In the running app, 12 read-only checks passed. Migration 0035 adds category keywords (empty for existing categories) and an empty routing rules table; every table kept its row count |
 | Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Slice 6.0 fixed both; the 131 article tests pass, and types, lint and formatting are clean. The whole suite has not been run again since. One notification bell test can time out when memory is short |
 | Browser tests, with simulated AI answers | 19 December 2026, slice 6.0: all 11 passed, on one worker, in separate runs. In the full run journey A, the role pages, the status page, the phone and keyboard checks, long texts and the explained problems passed. Journeys B, D and E passed when run again. The core workflow and Journey C (with the reviewer part of Journey E) passed on a fresh test system, after four outdated expectations in Journey C were corrected. On this computer, with little free memory, the first sign-in and the first search after start-up can take too long, so the core workflow needed a second try and a limit of three minutes |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system in an earlier run, not repeated on 18 December |

@@ -682,14 +682,18 @@ A request notifies administrators at most once an hour per person. Using a link 
 - [x] **AI:** moving a user to another team changes what the AI can retrieve for them at once
 - [x] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
 
-Both sides of a new mentor assignment are notified (`mentor_assigned`, `mentee_assigned`). Nobody can remove their own administrator role, and the last active administrator keeps it. A mentor with open tickets keeps the mentor role until the tickets are passed on; losing it ends their mentorships. Departments and teams are created and renamed but not deleted, so earlier records and shares stay intact. Team leads (reviewers) assigning mentors in their own team, if permitted, follows in slice 6.4.
+Both sides of a new mentor assignment are notified (`mentor_assigned`, `mentee_assigned`). Nobody can remove their own administrator role, and the last active administrator keeps it. A mentor with open tickets keeps the mentor role until the tickets are passed on; losing it ends their mentorships. Departments and teams are created and renamed but not deleted, so earlier records and shares stay intact. Team leads (reviewers) assigning mentors in their own team, if permitted, came in slice 6.4.
 
 ### Slice 6.4: Categories and escalation settings `P1` (§5.3, §5.4, §7.14)
 
-- [ ] **Interface:** manage categories, tags, default priority, routing rules and the unresolved-attempts limit
-- [ ] **Backend:** settings replace the built-in values used since Phases 2 and 3. Team leads can assign mentors and categories if permitted. Deactivating a category keeps existing records intact
-- [ ] **AI:** question classification and escalation triggers use the updated categories and limit
-- [ ] **Done when:** a new category and routing rule sends the next matching ticket to the chosen mentor
+- [x] **Interface:** manage categories, tags, default priority, routing rules and the unresolved-attempts limit
+- [x] **Backend:** settings replace the built-in values used since Phases 2 and 3. Team leads can assign mentors and categories if permitted. Deactivating a category keeps existing records intact
+- [x] **AI:** question classification and escalation triggers use the updated categories and limit
+- [x] **Done when:** a new category and routing rule sends the next matching ticket to the chosen mentor
+
+Administrators manage everything on **Escalation**. A routing rule matches a category, a tag, or both, and sends the ticket to one mentor. Rules are tried in order after the mentor the employee asked for and before matching by expertise, and a rule is skipped while its mentor is away or not taking requests. Category keywords help the AI suggest a category, and an inactive category is neither offered nor suggested but stays on its tickets, articles and rules. Tags can be renamed or merged. Without a saved setting the built-in values apply (3 unclear answers, `normal` priority), so nothing changes until an administrator changes it. Team leads are reviewers with a team: while the setting allows it (off by default) they get **My team**, where they choose mentors for their team's juniors and keep rules for their team's mentors only. Categories, tags and settings stay with administrators.
+
+> **Order of work from here (19 December 2026):** slices 6.5 to 6.13 are implemented together and then tested together, instead of one slice at a time. The database is backed up once before their migrations are applied, and the checks for every slice run in one pass at the end, followed by Verify Phase 6.
 
 ### Slice 6.5: Announcements `P1` (§7.3, §7.12)
 

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import Db, SignedIn, check_origin
+from app.core.client_ip import client_ip
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.security import (
@@ -64,7 +65,7 @@ def _clear_cookies(response: Response) -> None:
 
 @router.post("/auth/login", dependencies=[Depends(check_origin)])
 def login(body: LoginIn, request: Request, response: Response, db: Db) -> Me:
-    client = request.client.host if request.client else "unknown"
+    client = client_ip(request)
     tokens = auth.login(db, body.email, body.password, client)
     _set_cookies(response, tokens)
     return Me.of(auth.load_session(db, tokens.session.id))
@@ -106,7 +107,7 @@ def me(current: SignedIn) -> Me:
 
 
 def _client(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return client_ip(request)
 
 
 # --- Invitations and self-registration (slice 6.1) ---------------------------------------------

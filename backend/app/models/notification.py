@@ -34,6 +34,8 @@ NOTIFICATION_TYPES = (
     # An administrator chooses a junior's mentor (slice 6.3): one for each side.
     "mentor_assigned",
     "mentee_assigned",
+    # An administrator's announcement starts (slice 6.5). Sent to everyone.
+    "announcement",
 )
 
 

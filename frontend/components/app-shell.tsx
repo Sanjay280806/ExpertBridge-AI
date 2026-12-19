@@ -22,6 +22,14 @@ import {
   TicketCheck,
   Users,
   UserCog,
+  UsersRound,
+  Waypoints,
+  ChartColumn,
+  ChartLine,
+  Megaphone,
+  ScrollText,
+  Settings2,
+  ShieldCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -38,6 +46,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { isAllowed, useCurrentUser } from "@/features/auth/session";
+import { SearchBox } from "@/features/search/search-box";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import { Avatar } from "@/features/profile/avatar";
 import { useRefreshOnNotification } from "@/features/notifications/queries";
@@ -75,8 +84,22 @@ const NAVIGATION: NavItem[] = [
     icon: ClipboardList,
     permission: "learning.assign",
   },
+  { href: "/team", label: "My team", icon: UsersRound, permission: "team.lead" },
+  { href: "/analytics", label: "My figures", icon: ChartColumn },
   { href: "/admin/users", label: "People", icon: UserCog, permission: "users.manage" },
   { href: "/admin/teams", label: "Teams", icon: Network, permission: "users.manage" },
+  {
+    href: "/admin/escalation",
+    label: "Escalation",
+    icon: Waypoints,
+    permission: "escalation.manage",
+  },
+  {
+    href: "/admin/announcements",
+    label: "Announcements",
+    icon: Megaphone,
+    permission: "announcements.manage",
+  },
   {
     href: "/admin/knowledge",
     label: "Company documents",
@@ -89,6 +112,15 @@ const NAVIGATION: NavItem[] = [
     icon: LibraryBig,
     permission: "learning.manage",
   },
+  {
+    href: "/analytics/organisation",
+    label: "Organisation figures",
+    icon: ChartLine,
+    permission: "analytics.view",
+  },
+  { href: "/admin/audit", label: "Audit log", icon: ScrollText, permission: "audit.view" },
+  { href: "/admin/privacy", label: "Privacy", icon: ShieldCheck, permission: "privacy.manage" },
+  { href: "/admin/config", label: "Configuration", icon: Settings2, permission: "audit.view" },
   { href: "/admin/ai", label: "AI health", icon: Gauge, permission: "system.view" },
   { href: "/status", label: "System status", icon: Activity, permission: "system.view" },
 ];
@@ -115,6 +147,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Logo />
           <NotificationBell />
         </div>
+        <SearchBox />
         <Navigation />
         <Account />
       </aside>
@@ -138,6 +171,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </SheetTitle>
                 <SheetDescription className="sr-only">Main menu</SheetDescription>
               </SheetHeader>
+              <SearchBox onSearch={() => setMenuOpen(false)} />
               <Navigation onNavigate={() => setMenuOpen(false)} />
               <Account />
             </SheetContent>
@@ -159,12 +193,17 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const user = useCurrentUser();
   const items = NAVIGATION.filter(({ permission }) => !permission || isAllowed(user, permission));
+  // The closest match only, so "/analytics/organisation" does not also mark "/analytics".
+  const current = items
+    .map(({ href }) => href)
+    .filter((href) => (href === "/" ? pathname === "/" : pathname.startsWith(href)))
+    .sort((a, b) => b.length - a.length)[0];
 
   return (
     <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
       <ul className="space-y-0.5">
         {items.map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          const active = href === current;
           return (
             <li key={href}>
               <Link

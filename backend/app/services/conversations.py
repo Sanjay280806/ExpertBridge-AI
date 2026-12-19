@@ -14,8 +14,8 @@ from app.core.errors import AppError, conflict, not_found
 from app.core.rate_limit import check_rate_limit
 from app.models import Conversation, Message, MessageSource, Ticket, utcnow
 from app.schemas import ConversationOut
-from app.services import article_quality, feedback, registry
-from app.services.ai import history
+from app.services import article_quality, escalation, feedback, registry
+from app.services.ai import history, safety
 from app.services.ai.answering import PROMPT_VERSION, Answer, Restart, stream_answer
 from app.services.ai.outage import outage
 from app.services.ai.provider import AINotConfigured, AIUnavailable
@@ -161,6 +161,8 @@ class Asked:
     previous: str | None
     context: str
     unresolved_before: int
+    # The organisation's categories and unresolved-attempts limit when it was asked (slice 6.4).
+    rules: safety.Rules | None = None
 
 
 # Called with ("delta", text), ("restart", None) or ("working", None) while an answer is written.
@@ -248,6 +250,7 @@ def begin(
             max_chars=settings.ai_max_context_chars,
         ),
         unresolved_before=history.unresolved_streak(turns),
+        rules=escalation.ai_rules(db),
     )
     return asked, message
 
@@ -274,6 +277,7 @@ def answer(db: Session, asked: Asked, emit: Emit | None = None) -> Message:
             llm,
             history=asked.context,
             unresolved_before=asked.unresolved_before,
+            rules=asked.rules,
             live=emit is not None,
         )
         while True:

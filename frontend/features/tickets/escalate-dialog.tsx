@@ -373,6 +373,20 @@ function TicketForm({ form, choices, edit, suggestedCategory, onDone }: TicketFo
     }
   }, [form, suggestedId]);
 
+  // The organisation's default priority (slice 6.4) replaces "normal" in a new ticket only. A
+  // higher priority chosen for a risky answer, or one the user picked, is kept.
+  const defaultPriority = options.data?.default_priority;
+  useEffect(() => {
+    if (
+      !edit &&
+      defaultPriority &&
+      !form.getFieldState("priority").isDirty &&
+      form.getValues("priority") === "normal"
+    ) {
+      form.resetField("priority", { defaultValue: defaultPriority });
+    }
+  }, [form, edit, defaultPriority]);
+
   const save = (submit: boolean) =>
     form.handleSubmit(async (values) => {
       const ticket = await saving.mutateAsync(toBody(values, submit)).catch(() => null); // The error is shown above the form.

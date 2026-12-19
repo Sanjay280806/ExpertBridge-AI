@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.errors import AppError
-from app.core.permissions import Permission, permissions_for
+from app.core.permissions import Permission, RoleName, permissions_for
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.core.security import (
     hash_password,
@@ -177,4 +177,13 @@ def load_session(db: Session, session_id: uuid.UUID) -> CurrentUser | None:
     if not _may_enter(session.user):
         return None
     roles = [role.name for role in session.user.roles]
-    return CurrentUser(session.user, session.id, roles, permissions_for(roles))
+    permissions = permissions_for(roles)
+    if RoleName.REVIEWER in roles and session.user.team_id and _team_leads_may(db):
+        permissions.add(Permission.LEAD_TEAM)
+    return CurrentUser(session.user, session.id, roles, permissions)
+
+
+def _team_leads_may(db: Session) -> bool:
+    from app.services import settings
+
+    return bool(settings.get(db, settings.TEAM_LEADS_MANAGE))

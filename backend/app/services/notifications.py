@@ -99,6 +99,10 @@ CHOICES: dict[str, tuple[str, str]] = {
         "New mentees",
         "For mentors: an administrator makes you the mentor of a junior.",
     ),
+    "announcement": (
+        "Announcements",
+        "News for everyone from the administrators. It also stays on your home page.",
+    ),
 }
 
 

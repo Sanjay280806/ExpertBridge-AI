@@ -1,7 +1,18 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, ForeignKey, Index, Sequence, String, Table, Text, text, true
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Sequence,
+    String,
+    Table,
+    Text,
+    text,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -98,6 +109,38 @@ class MentorAssignment(Base):
     mentor: Mapped[User] = relationship(foreign_keys=[mentor_user_id])
 
 
+class RoutingRule(Base):
+    """Sends tickets with a category or tag to a chosen mentor (slice 6.4).
+
+    Checked in `position` order after the employee's preferred mentor and before the built-in
+    rules. A rule whose mentor is away or not taking requests is passed over.
+    """
+
+    __tablename__ = "routing_rules"
+    __table_args__ = (
+        CheckConstraint("category_id IS NOT NULL OR tag IS NOT NULL", name="category_or_tag"),
+    )
+
+    id: Mapped[uuid_pk]
+    position: Mapped[int]
+    # Kept when a category is deactivated, so the rule shows what it was for.
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="CASCADE")
+    )
+    tag: Mapped[str | None] = mapped_column(String(30))
+    mentor_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+
+    category: Mapped[Category | None] = relationship()
+    mentor: Mapped[User] = relationship(foreign_keys=[mentor_user_id])
+
+
 class Ticket(Base):
     """A request for help from a senior employee."""
 
@@ -153,6 +196,8 @@ class Ticket(Base):
     routing_reason: Mapped[str | None] = mapped_column(Text)
     # The first reply or resolution from a mentor, for response times (slice 3.5).
     first_response_at: Mapped[datetime | None]
+    # The retention job removed its text after the retention period (slice 6.7).
+    anonymised_at: Mapped[datetime | None]
 
     created_by: Mapped[User] = relationship(foreign_keys=[created_by_user_id])
     assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_user_id])

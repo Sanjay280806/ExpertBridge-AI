@@ -28,7 +28,6 @@ from app.services.access import AccessScope
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile
 from app.services.rag.retrieval import usable_sources, viewer_of
-from app.services.rag.vector_store import VectorStoreError
 from app.workers import queue
 
 logger = logging.getLogger("app.knowledge")
@@ -445,7 +444,7 @@ def _archive(db: Session, source: KnowledgeSource, actor_id: uuid.UUID, **facts:
     source.status = "archived"
     source.archived_at = utcnow()
     audit.record(db, "document.archived", "knowledge_source", source.id, actor_id, **facts)
-    try:
-        registry.vector_store().replace_source(str(source.id), [])
-    except VectorStoreError:
-        logger.warning("Could not remove archived vectors", extra={"source_id": str(source.id)})
+    # Its chunks and vectors go too (slice 6.7). The file and its history stay.
+    from app.services.privacy import remove_from_search
+
+    remove_from_search(db, source.id)

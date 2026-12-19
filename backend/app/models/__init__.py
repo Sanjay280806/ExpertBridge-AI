@@ -1,5 +1,6 @@
 """Importing this package registers every table, which Alembic relies on."""
 
+from app.models.announcement import Announcement
 from app.models.article import (
     KnowledgeArticle,
     KnowledgeArticleReview,
@@ -52,6 +53,7 @@ from app.models.settings import AppSetting
 from app.models.ticket import (
     MentorAssignment,
     MentorProfile,
+    RoutingRule,
     Tag,
     Ticket,
     TicketAttachment,
@@ -63,6 +65,7 @@ from app.models.ticket import (
 
 __all__ = [
     "AIAnswerReview",
+    "Announcement",
     "AnswerReport",
     "AppSetting",
     "ArticleFeedback",
@@ -100,6 +103,7 @@ __all__ = [
     "QuizAttempt",
     "QuizQuestion",
     "Role",
+    "RoutingRule",
     "Skill",
     "SkillAssessment",
     "Tag",

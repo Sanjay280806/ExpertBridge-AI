@@ -19,6 +19,7 @@ import {
   UserCheck,
   GraduationCap,
   KeyRound,
+  Megaphone,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -48,6 +49,7 @@ const TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
   password_changed: { label: "Password changed", icon: KeyRound },
   mentor_assigned: { label: "New mentor", icon: UserCheck },
   mentee_assigned: { label: "New mentee", icon: Users },
+  announcement: { label: "Announcement", icon: Megaphone },
   article_submitted: { label: "Article to review", icon: Inbox },
   article_reviewed: { label: "Article reviewed", icon: BadgeCheck },
   article_assigned: { label: "Article given to you", icon: BookText },
@@ -63,6 +65,7 @@ const TARGETS: Record<AppNotification["target_type"], { page: string; data: stri
   learning_module: { page: "/learning/modules", data: "learning" },
   mentor_request: { page: "/mentors", data: "mentors" },
   user: { page: "/admin/users", data: "people" },
+  announcement: { page: "/", data: "dashboard" },
 };
 
 /** The page a notification opens. That page checks access again. */
@@ -78,6 +81,8 @@ export function notificationHref({ type, target_type, target_id }: AppNotificati
     if (type === "mentee_assigned") return "/mentoring";
     return type === "password_reset_requested" ? "/admin/users" : "/profile";
   }
+  // Announcements stay on everyone's home page while they show.
+  if (target_type === "announcement") return "/";
   return `${TARGETS[target_type].page}/${target_id}`;
 }
 

@@ -184,6 +184,19 @@ WANTS_MENTOR = "You asked for a mentor."
 
 
 @dataclass(frozen=True)
+class Rules:
+    """What the organisation chose (slice 6.4): its active categories, extra words for each,
+    and after how many unclear answers in a row a mentor is recommended.
+
+    Without it, the built-in categories and `AI_UNRESOLVED_ATTEMPTS` apply, as before 6.4.
+    """
+
+    categories: tuple[str, ...]
+    keywords: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    attempt_limit: int | None = None
+
+
+@dataclass(frozen=True)
 class Assessment:
     """What the fixed rules found in a question, before the model is asked."""
 
@@ -208,7 +221,7 @@ class Assessment:
         )
 
 
-def assess(question: str) -> Assessment:
+def assess(question: str, rules: Rules | None = None) -> Assessment:
     text = " ".join(question.split())
     topics: list[str] = []
     production = bool(_PRODUCTION.search(text))
@@ -229,15 +242,32 @@ def assess(question: str) -> Assessment:
         risk_level=risk,
         topics=tuple(topics),
         wants_mentor=bool(_WANTS_MENTOR.search(text)),
-        category=category_of(text),
+        category=category_of(text, rules),
     )
 
 
-def category_of(text: str) -> str | None:
-    """The category with the most matching words. On a tie, the one listed first wins."""
+def _category_rules(rules: Rules | None) -> list[tuple[str, re.Pattern[str]]]:
+    """The built-in words of each active category, then the organisation's own words."""
+    if rules is None:
+        return _CATEGORY_RULES
+    active = set(rules.categories)
+    found = [(name, pattern) for name, pattern in _CATEGORY_RULES if name in active]
+    for name, words in rules.keywords:
+        if name in active and words:
+            found.append((name, _words(*(re.escape(word) for word in words))))
+    return found
+
+
+def category_of(text: str, rules: Rules | None = None) -> str | None:
+    """The category with the most matching words. On a tie, the one listed first wins.
+
+    An inactive category is never suggested, and the organisation's words count as well.
+    """
+    counts: dict[str, int] = {}
+    for name, pattern in _category_rules(rules):
+        counts[name] = counts.get(name, 0) + len(pattern.findall(text))
     best, most = None, 0
-    for name, pattern in _CATEGORY_RULES:
-        found = len(pattern.findall(text))
+    for name, found in counts.items():
         if found > most:
             best, most = name, found
     return best

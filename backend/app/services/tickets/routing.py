@@ -38,12 +38,35 @@ class Route:
 
 
 @dataclass(frozen=True)
+class Rule:
+    """An organisation's routing rule (slice 6.4). With both a category and a tag, both must
+    match."""
+
+    category: str | None
+    tag: str | None
+    mentor_id: uuid.UUID
+
+    def matches(self, request: "Request") -> bool:
+        if self.category and (request.category or "").casefold() != self.category.casefold():
+            return False
+        tags = {tag.casefold() for tag in request.tags}
+        return not self.tag or self.tag.casefold() in tags
+
+    def describe(self) -> str:
+        parts = [f"the {self.category} category" if self.category else None]
+        parts.append(f"the tag {self.tag}" if self.tag else None)
+        return " and ".join(part for part in parts if part)
+
+
+@dataclass(frozen=True)
 class Request:
     category: str | None
     tags: tuple[str, ...]
     preferred_mentor_id: uuid.UUID | None
     preferred_team_id: uuid.UUID | None
     preferred_team: str | None
+    # The organisation's rules, in order (slice 6.4). Empty: only the built-in rules apply.
+    rules: tuple[Rule, ...] = ()
 
 
 def _matches(request: Request, mentor: Candidate) -> tuple[int, list[str]]:
@@ -66,9 +89,10 @@ def choose(request: Request, candidates: list[Candidate]) -> Route:
     """The rules, in order:
 
     1. The preferred mentor, when they take requests and are not away.
-    2. The mentor with the most points for category, tags and team. At equal points: available
+    2. The first of the organisation's routing rules that matches, when its mentor can take it.
+    3. The mentor with the most points for category, tags and team. At equal points: available
        before busy, then the one with fewer open tickets, then by name.
-    3. Nobody matches: the ticket waits in the queue, where any mentor can claim it.
+    4. Nobody matches: the ticket waits in the queue, where any mentor can claim it.
 
     Mentors who are away or do not take requests are never chosen.
     """
@@ -77,6 +101,13 @@ def choose(request: Request, candidates: list[Candidate]) -> Route:
     if preferred and preferred.can_take:
         return Route(preferred.id, f"The employee asked for {preferred.name}.")
     note = f"{preferred.name} is not taking requests now, so " if preferred else ""
+
+    by_id = {mentor.id: mentor for mentor in able}
+    for rule in request.rules:
+        mentor = by_id.get(rule.mentor_id)
+        if mentor is not None and rule.matches(request):
+            why = f"a routing rule sends tickets with {rule.describe()} to {mentor.name}."
+            return Route(mentor.id, _sentence(f"{note}{why}"))
 
     scored = [(mentor, *_matches(request, mentor)) for mentor in able]
     scored = [item for item in scored if item[1] > 0]

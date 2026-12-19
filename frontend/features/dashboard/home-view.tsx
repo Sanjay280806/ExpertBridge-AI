@@ -28,6 +28,7 @@ import { formatDateTime, roleNames } from "@/lib/format";
 import { pollEvery } from "@/lib/polling";
 import type { Conversation, Dashboard } from "@/types/api";
 
+import { Announcements } from "./announcements";
 import { MentorFeedbackRows } from "./mentor-feedback";
 import { MentorPart } from "./mentor-part";
 import { ReportedAnswers } from "./reported-answers";
@@ -73,6 +74,9 @@ export function HomeView() {
       )}
       {dashboard.data && (
         <div className="space-y-10">
+          {!!dashboard.data.announcements?.length && (
+            <Announcements items={dashboard.data.announcements} />
+          )}
           {dashboard.data.mentor && <MentorPart mentor={dashboard.data.mentor} />}
           {dashboard.data.reviewer && <ReviewerPart reviewer={dashboard.data.reviewer} />}
           {user.permissions.includes("answers.review") && <ReportedAnswers />}

@@ -30,6 +30,7 @@ from app.schemas import (
     TicketSummary,
 )
 from app.services import articles
+from app.services import settings as app_settings
 from app.services.auth import CurrentUser
 from app.services.tickets import reviews
 from app.services.tickets import service as tickets
@@ -128,6 +129,7 @@ def form_options(db: Db, current: Creator) -> TicketFormOptions:
             for user, profile in tickets.list_mentors(db)
             if user.id != current.id
         ],
+        default_priority=app_settings.get(db, app_settings.DEFAULT_PRIORITY),
     )
 
 

@@ -9,6 +9,9 @@ x-backend: &backend
   env_file: .env
   environment: &backend-environment
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-expertbridge}
+    # The website's server forwards every API call, so its X-Forwarded-For header names the
+    # person (slice 6.11). Only containers on this machine's private Docker networks are trusted.
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
     REDIS_URL: redis://redis:6379/0
     CHROMA_HOST: chroma
     CHROMA_PORT: "8000"
@@ -89,7 +92,8 @@ services:
 
   worker:
     <<: *backend
-    command: ["celery", "-A", "app.workers.celery_app", "worker", "--concurrency=1"]
+    # --beat runs the scheduled jobs (announcements, retention) in the same container.
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--beat", "--concurrency=1"]
     depends_on:
       migrate:
         condition: service_completed_successfully

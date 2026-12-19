@@ -84,7 +84,18 @@ def _build_vector_store() -> VectorStore:
 
 @lru_cache
 def _build_storage() -> FileStorage:
-    return LocalFileStorage(get_settings().upload_directory)
+    s = get_settings()
+    if s.file_storage == "s3":
+        from app.services.s3_storage import S3FileStorage
+
+        return S3FileStorage(
+            s.s3_endpoint_url,
+            s.s3_bucket,
+            s.s3_access_key.get_secret_value(),
+            s.s3_secret_key.get_secret_value(),
+            s.s3_region,
+        )
+    return LocalFileStorage(s.upload_directory)
 
 
 def llm() -> LLMProvider:

@@ -79,3 +79,25 @@ def resume_unfinished() -> int:
     if count:
         logger.info("Unfinished documents and articles were queued again", extra={"count": count})
     return count
+
+
+# --- Scheduled jobs (Phase 6), run by the worker's built-in scheduler -------------------------
+
+
+@celery_app.task(name="publish_announcements", autoretry_for=DATABASE_AWAY, max_retries=3)
+def publish_announcements() -> int:
+    """Sends announcements whose start has come (slice 6.5)."""
+    from app.services import announcements
+
+    with session_scope() as db:
+        return announcements.publish_due(db)
+
+
+@celery_app.task(name="apply_retention", autoretry_for=DATABASE_AWAY, max_retries=3)
+def apply_retention() -> dict:
+    """Removes or anonymises records past their retention period (slice 6.7). Every period is 0
+    (keep for ever) until an administrator chooses one."""
+    from app.services import privacy
+
+    with session_scope() as db:
+        return privacy.run_retention(db, dry_run=False)
