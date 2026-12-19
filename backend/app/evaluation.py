@@ -4,6 +4,8 @@ Search only:          docker compose exec backend python -m app.evaluation
 With model answers:   docker compose exec backend python -m app.evaluation --answers
 Groundedness sheet:   docker compose exec -T backend python -m app.evaluation --answers --sheet
                           > docs/groundedness.csv
+Try a reranker:       docker compose exec backend python -m app.evaluation
+                          --compare-reranker cross-encoder/ms-marco-MiniLM-L6-v2
 
 Each run is saved, and the latest one is shown on the AI health page. A citation being present
 does not prove that an answer is right. Read the answers, or rate them with the sheet.
@@ -11,11 +13,13 @@ does not prove that an answer is right. Read the answers, or rate them with the 
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from app.core.db import session_scope
 from app.services import registry
 from app.services.ai import evaluation
+from app.services.rag.rerank import CrossEncoderReranker
 
 QUESTIONS = Path("/srv/data/evaluation/questions.json")
 
@@ -43,6 +47,39 @@ def _line(r: evaluation.QuestionResult, answers: bool) -> str:
     return line
 
 
+def _compare(question_set: evaluation.QuestionSet, model: str) -> int:
+    """The same search with and without reranking (slice 7.3). Nothing is saved."""
+    sorter = CrossEncoderReranker(model)
+    sorter.load()  # so that loading is not counted, and a wrong name is an error
+    reports = []
+    for used in (None, sorter):
+        started = time.perf_counter()
+        with registry.override(reranker=used), session_scope() as db:
+            report = evaluation.evaluate(db, question_set)
+        reports.append((report, time.perf_counter() - started))
+    (before, seconds), (after, seconds_after) = reports
+    old, new = before.summary(), after.summary()
+    ranks = {r.id: r.rank for r in before.results}
+    for r in after.results:
+        if r.expected and r.rank != ranks[r.id]:
+            print(f"{r.id:<16} rank {ranks[r.id] or 'missed'} -> {r.rank or 'missed'}")
+    total, count = new["answerable"], max(len(after.results), 1)
+    print(f"\nCorrect document found:          {old['found']} -> {new['found']} of {total}")
+    print(
+        "Correct document ranked first:   "
+        f"{old['ranked_first']} -> {new['ranked_first']} of {total}"
+    )
+    print(
+        f"Time for one search:             {seconds / count:.2f} s -> {seconds_after / count:.2f} s"
+    )
+    better = (new["found"], new["ranked_first"]) > (old["found"], old["ranked_first"])
+    if better and new["found"] >= old["found"]:
+        print(f"\nBetter. Set RERANKER_MODEL={model} to use it.")
+    else:
+        print("\nNot better, so leave RERANKER_MODEL empty.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--answers", action="store_true", help="also ask the configured model")
@@ -51,11 +88,16 @@ def main(argv: list[str] | None = None) -> int:
         "--sheet", action="store_true", help="print a CSV sheet for rating answers, instead"
     )
     parser.add_argument("--no-save", action="store_true", help="do not save the result")
+    parser.add_argument(
+        "--compare-reranker", metavar="MODEL", help="search with and without this reranking model"
+    )
     args = parser.parse_args(argv)
     if args.sheet and not args.answers:
         parser.error("--sheet needs --answers")
 
     question_set = evaluation.load_questions(QUESTIONS)
+    if args.compare_reranker:
+        return _compare(question_set, args.compare_reranker)
     llm = registry.llm() if args.answers else None
     with session_scope() as db:
         report = evaluation.evaluate(db, question_set, llm)

@@ -24,6 +24,9 @@ class SentenceTransformerEmbeddings:
 
     def __init__(self, model: str) -> None:
         self.model = model
+        # The multilingual E5 models (slice 7.6) were trained with these words before each text.
+        e5 = "e5" in model.lower().rsplit("/", 1)[-1].split("-")
+        self._query, self._passage = ("query: ", "passage: ") if e5 else ("", "")
         self._loaded = None
         self._lock = threading.Lock()
 
@@ -48,6 +51,9 @@ class SentenceTransformerEmbeddings:
         return self._loaded
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._encode([f"{self._passage}{text}" for text in texts])
+
+    def _encode(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         model = self.load()
@@ -60,4 +66,4 @@ class SentenceTransformerEmbeddings:
             raise EmbeddingError("The text could not be embedded") from exc
 
     def embed_query(self, text: str) -> list[float]:
-        return self.embed_documents([text])[0]
+        return self._encode([f"{self._query}{text}"])[0]

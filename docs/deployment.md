@@ -103,6 +103,16 @@ Use this only if the organisation accepts that questions and company passages ar
 
 To switch back, set `LLM_PROVIDER=local` and restart. Every AI answer stores the provider, model and prompt version it came from, so the **Organisation figures** page shows helpfulness for each one separately.
 
+## Email
+
+Optional. Without it, administrators pass invitation and reset links on by hand.
+
+1. Run `python scripts/prod_secrets.py` again if you installed before Phase 7. It adds the empty file `secrets/smtp_password`, which Compose needs even when you do not use email.
+2. Put the mail server's password into that file.
+3. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER` and `EMAIL_FROM` in `.env.prod`, and start again.
+
+The **Configuration** page then shows "Email: on". Emails hold only what the notification says, never the text of replies, notes or reasons.
+
 ## Files
 
 Uploaded documents, ticket attachments and profile pictures are kept in MinIO, in the private bucket `expertbridge`. MinIO has no published port and its web console is off. The application reads a file and passes it on only after its own access check, so nobody downloads from MinIO directly. For an operator, the file store can also make a signed link that works for five minutes (`S3FileStorage.signed_url`).
@@ -138,7 +148,7 @@ git pull
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build --wait
 ```
 
-Make a backup first. Migrations run at start and only add to the database.
+Make a backup first. When you update from a version before Phase 7, run `python scripts/prod_secrets.py` before starting: it adds one new file and keeps the others. Migrations run at start and only add to the database.
 
 ## Privacy settings to choose
 

@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     chroma_host: str = "localhost"
     chroma_port: int = 8001
 
+    # A cross-encoder that sorts the found passages again (slice 7.3), such as
+    # cross-encoder/ms-marco-MiniLM-L6-v2. Empty: no reranking.
+    reranker_model: str = ""
+
+    # Email (slice 7.7). Off until SMTP_HOST and EMAIL_FROM are set.
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_user: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    email_from: str = ""
+    # Demo accounts have made-up addresses. Only for a local test inbox such as Mailpit.
+    email_demo_accounts: bool = False
+
     upload_directory: Path = Path("./.local/uploads")
     # "local" keeps files in UPLOAD_DIRECTORY; "s3" uses a private bucket, such as MinIO (6.12).
     file_storage: Literal["local", "s3"] = "local"
@@ -132,7 +146,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "FILE_STORAGE=s3 needs S3_ENDPOINT_URL, S3_ACCESS_KEY and S3_SECRET_KEY"
             )
+        if self.smtp_host and not self.email_from:
+            raise ValueError("SMTP_HOST needs EMAIL_FROM, the address that email comes from")
         if self.app_env == "production":
+            if self.smtp_user and self.smtp_security == "none":
+                raise ValueError("SMTP_SECURITY=none would send the mail password unprotected")
             if secret == PLACEHOLDER_SECRET:
                 raise ValueError("SECRET_KEY still has the example value")
             if self.llm_provider == "fake":
@@ -162,6 +180,7 @@ SECRET_FILE_SETTINGS = (
     "gemini_api_key",
     "s3_access_key",
     "s3_secret_key",
+    "smtp_password",
 )
 
 

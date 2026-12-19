@@ -13,6 +13,7 @@ import type { ManagedLesson, ManagedModule, ManagedQuestion, ModuleStatus } from
 
 import { CorrectAnswer, DIFFICULTIES, LessonForm, ModuleForm, QuestionForm } from "./forms";
 import { StatusBadge } from "./modules-admin-view";
+import { Prerequisites } from "./paths-admin";
 import {
   moved,
   useAddLesson,
@@ -70,6 +71,7 @@ export function ModuleEditor({ id }: { id: string }) {
         <Details module={data} />
         <Lessons module={data} />
         <Questions module={data} />
+        <Prerequisites module={data} />
       </div>
     </>
   );

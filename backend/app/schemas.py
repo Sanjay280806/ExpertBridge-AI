@@ -1,7 +1,7 @@
 """Request and response shapes. These lists decide which fields ever leave the backend."""
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import (
@@ -42,7 +42,7 @@ from app.models import (
 from app.models.review import NEEDS_CORRECTION
 from app.services.article_quality import Quality
 from app.services.auth import CurrentUser, is_demo_account
-from app.services.profile import EMAIL, valid_onboarding_date
+from app.services.profile import EMAIL, valid_onboarding_date, valid_time_zone
 from app.services.tickets import chat as ticket_chat
 from app.services.tickets import reviews as answer_reviews
 
@@ -79,6 +79,18 @@ Tags = Annotated[
 
 class Schema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+def _known_time_zone(value: str) -> str:
+    if not valid_time_zone(value):
+        raise ValueError("Choose a time zone from the list, such as Asia/Kolkata.")
+    return value
+
+
+TimeZone = Annotated[_text(64), AfterValidator(_known_time_zone)]
+# The languages of the interface (slice 7.6). "auto" answers in the language of the question.
+Language = Literal["en", "hi", "ta"]
+AnswerLanguage = Literal["auto", "en", "hi", "ta"]
 
 
 class PageOf[T](BaseModel):
@@ -129,6 +141,10 @@ class Me(BaseModel):
     department: str | None
     # False until the welcome steps are done (slice 5.3).
     onboarding_completed: bool
+    # Empty: the time zone of the browser (slice 7.1).
+    time_zone: str | None = None
+    language: Language = "en"
+    answer_language: AnswerLanguage = "auto"
 
     @classmethod
     def of(cls, current: CurrentUser, user: User | None = None) -> "Me":
@@ -150,6 +166,9 @@ class Me(BaseModel):
             team=TeamOut.of(user.team) if user.team else None,
             department=department,
             onboarding_completed=user.onboarding_completed,
+            time_zone=user.time_zone,
+            language=user.language,
+            answer_language=user.answer_language,
         )
 
 
@@ -187,6 +206,9 @@ class ProfileIn(BaseModel):
     job_title: _text(200, 0) | None = None
     experience_level: _text(50, 0) | None = None
     onboarding_date: date | None = None
+    time_zone: TimeZone | None = None
+    language: Language | None = None
+    answer_language: AnswerLanguage | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -200,7 +222,7 @@ class ProfileIn(BaseModel):
                     )
         return data
 
-    @field_validator("name", "email")
+    @field_validator("name", "email", "language", "answer_language")
     @classmethod
     def _required(cls, value: str | None) -> str | None:
         if value is None:
@@ -1267,11 +1289,35 @@ class MentorOut(Person):
 # --- Mentor directory and requests (slice 5.8) ---------------------------------------------------
 
 
+class WorkSchedule(BaseModel):
+    """Regular working hours (slice 7.4). Days count from 0 for Monday. An end before the start
+    means that the work goes past midnight."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    days: Annotated[list[Annotated[int, Field(ge=0, le=6)]], Field(min_length=1, max_length=7)]
+    start: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+    end: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+    time_zone: TimeZone
+
+    @field_validator("days")
+    @classmethod
+    def _sorted_days(cls, value: list[int]) -> list[int]:
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if self.start == self.end:
+            raise ValueError("The end must be different from the start.")
+        return self
+
+
 class MentorProfileOut(MentorOut):
     """A directory entry. Only what the organisation permits: no email, no workload, no tickets."""
 
     bio: str
     working_hours: str | None
+    schedule: WorkSchedule | None = None
 
 
 class SkillRef(Schema):
@@ -1294,6 +1340,7 @@ class MentorProfileIn(BaseModel):
     expertise_tags: Annotated[list[_text(50)], Field(max_length=15)]
     availability_status: Literal["available", "busy", "away"]
     working_hours: _text(100, 0) | None = None
+    schedule: WorkSchedule | None = None
     accepting_requests: bool
 
 
@@ -1320,6 +1367,64 @@ class MentorRequestOut(BaseModel):
     decision_reason: str | None
     created_at: datetime
     decided_at: datetime | None
+
+
+# --- Mentoring sessions (slice 7.1) --------------------------------------------------------------
+
+
+class SessionSlot(BaseModel):
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+
+    def as_utc(self) -> tuple[datetime, datetime]:
+        return self.start_at.astimezone(UTC), self.end_at.astimezone(UTC)
+
+
+class MentoringSessionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mentor_id: uuid.UUID
+    topic: _text(200)
+    notes: _text(2000, 0) = ""
+    slots: Annotated[list[SessionSlot], Field(min_length=1, max_length=3)]
+    time_zone: TimeZone
+    ticket_id: uuid.UUID | None = None
+
+
+class SessionActionIn(BaseModel):
+    """`accept` needs one of the preferred times in `slot`, `propose` any time, and `decline` a
+    reason in `note`. `accept`, `propose` and `set_location` take a `location`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["accept", "propose", "decline", "confirm", "cancel", "set_location"]
+    slot: SessionSlot | None = None
+    note: _text(1000, 0) = ""
+    location: _text(500, 0) = ""
+
+
+class MentoringSessionOut(BaseModel):
+    id: uuid.UUID
+    junior: Person
+    mentor: Person
+    topic: str
+    notes: str
+    status: Literal["requested", "proposed", "confirmed", "declined", "cancelled"]
+    # The times the junior asked for.
+    slots: list[SessionSlot]
+    # The time the mentor proposed or both agreed on. Empty while it is only requested.
+    start_at: datetime | None
+    end_at: datetime | None
+    # The one the junior asked in.
+    time_zone: str
+    location: str | None
+    response_note: str | None
+    cancelled_by_me: bool
+    ticket_id: uuid.UUID | None
+    ticket_number: str | None
+    is_over: bool
+    allowed_actions: list[str]
+    created_at: datetime
 
 
 class TicketFormOptions(BaseModel):
@@ -1390,6 +1495,11 @@ NotificationType = Literal[
     "mentor_assigned",
     "mentee_assigned",
     "announcement",
+    "session_requested",
+    "session_proposed",
+    "session_confirmed",
+    "session_declined",
+    "session_cancelled",
 ]
 
 
@@ -1407,6 +1517,7 @@ class NotificationOut(Schema):
         "mentor_request",
         "user",
         "announcement",
+        "mentoring_session",
     ]
     target_id: uuid.UUID
     read_at: datetime | None
@@ -1431,12 +1542,15 @@ class NotificationPreferenceOut(Schema):
     label: str
     description: str
     enabled: bool
+    # Sent by email too (slice 7.7). `null` when email is not set up or cannot reach you.
+    email: bool | None = None
 
 
 class NotificationPreferencesIn(BaseModel):
     """Only the types to change. An unknown type is refused."""
 
-    preferences: dict[NotificationType, StrictBool]
+    preferences: dict[NotificationType, StrictBool] = Field(default_factory=dict)
+    email: dict[NotificationType, StrictBool] = Field(default_factory=dict)
 
 
 # --- Dashboard and system ----------------------------------------------------------------------
@@ -1534,7 +1648,16 @@ class QuizAttemptOut(BaseModel):
     can_review: bool
 
 
+class PrerequisiteOut(BaseModel):
+    """A module this one builds on (slice 7.5). Advice: it never locks anything."""
+
+    id: uuid.UUID
+    title: str
+    completed: bool
+
+
 class LearningModuleDetail(LearningModuleSummary):
+    prerequisites: list[PrerequisiteOut] = Field(default_factory=list)
     lessons: list[LessonOut]
     questions: list[QuizQuestionOut]
     attempts: list[QuizAttemptOut]
@@ -1576,6 +1699,27 @@ class RecommendationOut(BaseModel):
     module: LearningModuleSummary
     skill_id: uuid.UUID
     skill_name: str
+    reasons: list[str]
+
+
+class LearningPathStepOut(BaseModel):
+    module: LearningModuleSummary
+    # Titles of modules to complete first that you have not completed yet.
+    complete_first: list[str]
+
+
+class LearningPathOut(BaseModel):
+    """Modules in a recommended order, with your own progress (slice 7.5)."""
+
+    id: uuid.UUID
+    title: str
+    description: str
+    steps: list[LearningPathStepOut]
+    completed_steps: int
+    estimated_minutes: int
+    # The first module you have not completed. `null` when the path is done.
+    next_module_id: uuid.UUID | None
+    # Why this path may fit you, from your own skills.
     reasons: list[str]
 
 
@@ -1714,9 +1858,49 @@ class ManagedModuleSummary(BaseModel):
     updated_at: datetime
 
 
+class ModuleRef(Schema):
+    id: uuid.UUID
+    title: str
+    status: Literal["draft", "published", "archived"]
+
+
 class ManagedModuleOut(ManagedModuleSummary):
     lessons: list[ManagedLessonOut]
     questions: list[ManagedQuestionOut]
+    # Modules to complete before this one (slice 7.5).
+    prerequisites: list[ModuleRef] = Field(default_factory=list)
+
+
+class PrerequisitesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[uuid.UUID] = Field(max_length=10)
+
+
+class PathIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: _text(200)
+    description: _text(2000, 0) = ""
+    module_ids: list[uuid.UUID] = Field(default_factory=list, max_length=30)
+
+
+class PathPatch(_Partial):
+    """`module_ids` is the whole path in its new order."""
+
+    title: _text(200) | None = None
+    description: _text(2000, 0) | None = None
+    module_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
+    status: Literal["draft", "published", "archived"] | None = None
+
+
+class ManagedPathOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    description: str
+    status: Literal["draft", "published", "archived"]
+    steps: list[ModuleRef]
+    updated_at: datetime
 
 
 # --- Goals, interests, rating history and assignments (slice 5.6) ----------------------------
@@ -2283,6 +2467,8 @@ class InvitationCreatedOut(InvitationOut):
     """The link is shown once. Only a hash of it is stored."""
 
     link: str
+    # Whether the link was also sent to the person by email (slice 7.7).
+    emailed: bool = False
 
 
 class InvitationLookupOut(BaseModel):
@@ -2344,6 +2530,7 @@ class ResetLinkOut(BaseModel):
 
     link: str
     expires_at: datetime
+    emailed: bool = False
 
 
 class ResetLookupOut(BaseModel):
@@ -2519,6 +2706,10 @@ class EscalationSettingsOut(BaseModel):
     unresolved_attempts: int
     default_priority: Literal["low", "normal", "high"]
     team_leads_manage: bool
+    # Advanced routing (slice 7.4). A limit of 0 means no limit, 0 hours no suggestions.
+    mentor_ticket_limit: int
+    respect_working_hours: bool
+    suggest_after_hours: int
 
 
 class EscalationSettingsIn(BaseModel):
@@ -2529,13 +2720,46 @@ class EscalationSettingsIn(BaseModel):
     unresolved_attempts: Annotated[int, Field(ge=2, le=10)] | None = None
     default_priority: Literal["low", "normal", "high"] | None = None
     team_leads_manage: StrictBool | None = None
+    mentor_ticket_limit: Annotated[int, Field(ge=0, le=100)] | None = None
+    respect_working_hours: StrictBool | None = None
+    suggest_after_hours: Annotated[int, Field(ge=0, le=720)] | None = None
 
-    @field_validator("unresolved_attempts", "default_priority", "team_leads_manage")
+    @field_validator(
+        "unresolved_attempts",
+        "default_priority",
+        "team_leads_manage",
+        "mentor_ticket_limit",
+        "respect_working_hours",
+        "suggest_after_hours",
+    )
     @classmethod
     def _not_null(cls, value: Any) -> Any:
         if value is None:
             raise ValueError("This field cannot be empty.")
         return value
+
+
+class TicketSuggestionOut(BaseModel):
+    """A ticket that may be better off with another mentor (slice 7.4). For administrators too, so
+    never its title or text."""
+
+    ticket_id: uuid.UUID
+    ticket_number: str
+    category: str | None
+    priority: Literal["low", "normal", "high", "urgent"]
+    status: Literal["open", "assigned", "in_progress"]
+    waiting_hours: int
+    current_mentor: Person | None
+    suggested_mentor: Person
+    reason: str
+    # False for an administrator: the ticket itself stays closed to them (D17).
+    can_open: bool
+
+
+class ApplySuggestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mentor_id: uuid.UUID
 
 
 class RuleCategory(BaseModel):
@@ -2656,6 +2880,8 @@ class ConfigurationOut(BaseModel):
     environment: str
     ai: dict[str, Any]
     file_storage: str = "local"
+    # Whether email is set up (slice 7.7). Never the address of the mail server.
+    email: bool = False
     secrets: list[SecretStatus]
     limits: dict[str, Any]
     settings: dict[str, Any]

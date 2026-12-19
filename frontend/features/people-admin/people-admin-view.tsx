@@ -507,7 +507,7 @@ function ResetDialog({
         {issue.data ? (
           <OneTimeLink
             title={`Reset link for ${person.name}`}
-            description={`Copy it now and give it to ${person.name} yourself. It is shown only once, works once, and expires on ${formatDateTime(issue.data.expires_at)}. When it is used, they are signed out everywhere and told that their password changed.`}
+            description={`${issue.data.emailed ? `It was sent to ${person.name} by email. You can also copy it now.` : `Copy it now and give it to ${person.name} yourself.`} It is shown only once, works once, and expires on ${formatDateTime(issue.data.expires_at)}. When it is used, they are signed out everywhere and told that their password changed.`}
             path={issue.data.link}
             onDone={() => close(false)}
           />
@@ -593,8 +593,8 @@ function InviteDialog({
             <DialogHeader>
               <DialogTitle className="text-lg">Invite someone</DialogTitle>
               <DialogDescription>
-                You get a link that works once and expires. Pass it on to the person yourself: the
-                application does not send email yet.
+                They get a link that works once and expires. If email is set up, it is sent to them.
+                You also see it here, to pass on yourself.
               </DialogDescription>
             </DialogHeader>
             <form
@@ -728,7 +728,7 @@ function InvitationLink({
   return (
     <OneTimeLink
       title={`Invitation link for ${invitation.name}`}
-      description={`Copy it now and send it to ${invitation.email} yourself. It is shown only once, works once, and expires on ${formatDateTime(invitation.expires_at)}.`}
+      description={`${invitation.emailed ? `It was sent to ${invitation.email}. You can also copy it now.` : `Copy it now and send it to ${invitation.email} yourself.`} It is shown only once, works once, and expires on ${formatDateTime(invitation.expires_at)}.`}
       path={invitation.link}
       onDone={onDone}
     />

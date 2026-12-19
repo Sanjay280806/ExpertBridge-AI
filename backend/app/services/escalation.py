@@ -69,6 +69,9 @@ def escalation_settings(db: Session) -> dict:
         "unresolved_attempts": int(settings.get(db, settings.UNRESOLVED_ATTEMPTS)),
         "default_priority": settings.get(db, settings.DEFAULT_PRIORITY),
         "team_leads_manage": bool(settings.get(db, settings.TEAM_LEADS_MANAGE)),
+        "mentor_ticket_limit": int(settings.get(db, settings.MENTOR_TICKET_LIMIT)),
+        "respect_working_hours": bool(settings.get(db, settings.RESPECT_WORKING_HOURS)),
+        "suggest_after_hours": int(settings.get(db, settings.SUGGEST_AFTER_HOURS)),
     }
 
 
@@ -77,6 +80,9 @@ def change_settings(db: Session, current: CurrentUser, changes: dict) -> dict:
         "unresolved_attempts": settings.UNRESOLVED_ATTEMPTS,
         "default_priority": settings.DEFAULT_PRIORITY,
         "team_leads_manage": settings.TEAM_LEADS_MANAGE,
+        "mentor_ticket_limit": settings.MENTOR_TICKET_LIMIT,
+        "respect_working_hours": settings.RESPECT_WORKING_HOURS,
+        "suggest_after_hours": settings.SUGGEST_AFTER_HOURS,
     }
     before = escalation_settings(db)
     for name, value in changes.items():

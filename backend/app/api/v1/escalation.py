@@ -15,6 +15,7 @@ from app.core.errors import permission_denied
 from app.core.permissions import Permission
 from app.models import Category, Team, User
 from app.schemas import (
+    ApplySuggestionIn,
     CategoryAdminOut,
     CategoryIn,
     CategoryOut,
@@ -33,10 +34,13 @@ from app.schemas import (
     TeamMemberOut,
     TeamMentorChoice,
     TeamOut,
+    TicketSuggestionOut,
 )
 from app.services import escalation
 from app.services.auth import CurrentUser
 from app.services.people import who_may
+from app.services.tickets import service as tickets
+from app.services.tickets import suggestions
 
 router = APIRouter(tags=["escalation"])
 Manager = Annotated[CurrentUser, Depends(require(Permission.MANAGE_ESCALATION))]
@@ -157,6 +161,46 @@ def update_rule(
 def delete_rule(rule_id: uuid.UUID, db: Db, current: SignedIn) -> Response:
     escalation.delete_rule(db, current, rule_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- Suggestions (slice 7.4) --------------------------------------------------------------------
+
+
+def _suggestions(db: Db, current: CurrentUser) -> list[TicketSuggestionOut]:
+    return [
+        TicketSuggestionOut(
+            ticket_id=item.ticket.id,
+            ticket_number=item.ticket.ticket_number,
+            category=item.ticket.category.name if item.ticket.category else None,
+            priority=item.ticket.priority,
+            status=item.ticket.status,
+            waiting_hours=item.waiting_hours,
+            current_mentor=Person.model_validate(item.ticket.assigned_to)
+            if item.ticket.assigned_to
+            else None,
+            suggested_mentor=Person.model_validate(item.mentor),
+            reason=item.reason,
+            can_open=tickets.may_assign(current, item.ticket),
+        )
+        for item in suggestions.listing(db, current)
+    ]
+
+
+@router.get("/ticket-suggestions")
+def list_suggestions(db: Db, current: SignedIn) -> list[TicketSuggestionOut]:
+    """Tickets that may be better off with another mentor, with the reason. Administrators get all
+    of them, without the title; mentors those they could assign. Nothing moves by itself."""
+    return _suggestions(db, current)
+
+
+@router.post("/ticket-suggestions/{ticket_id}/apply")
+def apply_suggestion(
+    ticket_id: uuid.UUID, body: ApplySuggestionIn, db: Db, current: SignedIn
+) -> list[TicketSuggestionOut]:
+    """Gives the ticket to the suggested mentor, who accepts or declines it as usual. Returns what
+    is left. `409 SUGGESTION_CHANGED` when it is out of date."""
+    suggestions.apply(db, current, ticket_id, body.mentor_id)
+    return _suggestions(db, current)
 
 
 # --- Team leads -------------------------------------------------------------------------------

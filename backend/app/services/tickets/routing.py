@@ -7,6 +7,9 @@ ticket page shows.
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
 
 # Points for each kind of match. The category says most about the question.
 CATEGORY_POINTS = 3
@@ -23,10 +26,29 @@ class Candidate:
     availability: str  # available, busy or away
     accepting: bool
     workload: int  # tickets assigned to this mentor that are not finished
+    # Both follow the organisation's settings (slice 7.4). Without them nothing changes.
+    on_duty: bool = True
+    full: bool = False  # has as many tickets as the organisation allows
 
     @property
     def can_take(self) -> bool:
         return self.accepting and self.availability != "away"
+
+
+def on_duty(schedule: dict[str, Any] | None, now: datetime) -> bool:
+    """Whether it is working time for this mentor. Someone without regular hours always counts as on
+    duty, because nothing is known against it."""
+    if not schedule:
+        return True
+    local = now.astimezone(ZoneInfo(schedule["time_zone"]))
+    clock, start, end = local.strftime("%H:%M"), schedule["start"], schedule["end"]
+    today, yesterday = local.weekday(), (local - timedelta(days=1)).weekday()
+    if start < end:
+        return today in schedule["days"] and start <= clock < end
+    # Past midnight: the late part of today, or the early part of the day that began yesterday.
+    return (today in schedule["days"] and clock >= start) or (
+        yesterday in schedule["days"] and clock < end
+    )
 
 
 @dataclass(frozen=True)
@@ -90,11 +112,13 @@ def choose(request: Request, candidates: list[Candidate]) -> Route:
 
     1. The preferred mentor, when they take requests and are not away.
     2. The first of the organisation's routing rules that matches, when its mentor can take it.
-    3. The mentor with the most points for category, tags and team. At equal points: available
-       before busy, then the one with fewer open tickets, then by name.
+    3. The mentor with the most points for category, tags and team. At equal points: someone in
+       their working hours first, available before busy, then the one with fewer open tickets,
+       then by name.
     4. Nobody matches: the ticket waits in the queue, where any mentor can claim it.
 
-    Mentors who are away or do not take requests are never chosen.
+    Mentors who are away or do not take requests are never chosen. Mentors who have as many
+    tickets as the organisation allows get more only when the employee asks for them by name.
     """
     able = [mentor for mentor in candidates if mentor.can_take]
     preferred = next((m for m in candidates if m.id == request.preferred_mentor_id), None)
@@ -102,6 +126,8 @@ def choose(request: Request, candidates: list[Candidate]) -> Route:
         return Route(preferred.id, f"The employee asked for {preferred.name}.")
     note = f"{preferred.name} is not taking requests now, so " if preferred else ""
 
+    full = [mentor for mentor in able if mentor.full]
+    able = [mentor for mentor in able if not mentor.full]
     by_id = {mentor.id: mentor for mentor in able}
     for rule in request.rules:
         mentor = by_id.get(rule.mentor_id)
@@ -113,11 +139,14 @@ def choose(request: Request, candidates: list[Candidate]) -> Route:
     scored = [item for item in scored if item[1] > 0]
     if not scored:
         reason = "no available mentor matches the category, tags or team"
+        if any(_matches(request, mentor)[0] for mentor in full):
+            reason = "every mentor who matches already has as many tickets as allowed"
         return Route(None, _sentence(f"{note}{reason}. It waits in the queue for any mentor."))
     mentor, _, why = min(
         scored,
         key=lambda item: (
             -item[1],
+            not item[0].on_duty,
             item[0].availability != "available",
             item[0].workload,
             item[0].name,

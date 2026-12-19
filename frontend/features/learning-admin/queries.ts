@@ -5,8 +5,10 @@ import { api } from "@/lib/api";
 import type {
   ManagedModule,
   ManagedModuleSummary,
+  ManagedPath,
   ModuleFields,
   ModuleStatus,
+  PathFields,
   QuestionFields,
   Skill,
 } from "@/types/api";
@@ -144,6 +146,42 @@ export function useReorder(moduleId: string, kind: "lesson" | "question") {
       body: { ids },
     }),
   );
+}
+
+/** Modules to complete before this one, and paths through several modules (slice 7.5). */
+export function useSetPrerequisites(moduleId: string) {
+  return useModuleChange((ids: string[]) =>
+    api<ManagedModule>(`/learning/modules/${moduleId}/prerequisites`, {
+      method: "PUT",
+      body: { ids },
+    }),
+  );
+}
+
+export function useManagedPaths() {
+  return useQuery({
+    queryKey: ["learning-admin", "paths"],
+    queryFn: () => api<ManagedPath[]>("/learning/manage/paths"),
+  });
+}
+
+/** Without an ID, a new path is made as a draft. */
+export function useSavePath() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, fields }: { id?: string; fields: PathFields }) =>
+      id
+        ? api<ManagedPath>(`/learning/paths/${id}`, { method: "PATCH", body: fields })
+        : api<ManagedPath>("/learning/paths", { method: "POST", body: fields }),
+    meta: { showsOwnError: true },
+    onSuccess: async (path) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["learning-admin", "paths"] }),
+        queryClient.invalidateQueries({ queryKey: ["learning", "paths"] }),
+      ]);
+      toast.success(`Path “${path.title}” saved`);
+    },
+  });
 }
 
 export type SkillFields = { name: string; description: string; target_level: number };

@@ -19,6 +19,12 @@ SELF_REGISTRATION = "auth.self_registration"
 UNRESOLVED_ATTEMPTS = "escalation.unresolved_attempts"
 DEFAULT_PRIORITY = "tickets.default_priority"
 TEAM_LEADS_MANAGE = "escalation.team_leads_manage"
+# Advanced routing (slice 7.4). The defaults route tickets as before: no limit, at any hour.
+MENTOR_TICKET_LIMIT = "routing.mentor_ticket_limit"
+RESPECT_WORKING_HOURS = "routing.respect_working_hours"
+# After how many hours a waiting ticket gets a suggestion. Suggestions never move a ticket by
+# themselves. 0 turns them off.
+SUGGEST_AFTER_HOURS = "routing.suggest_after_hours"
 # Privacy (slice 6.7). Days a record is kept; 0 keeps it for ever, which is the default, so no data
 # is removed until an administrator chooses a period. Admin access to private content is off (D17).
 RETAIN_CONVERSATIONS = "retention.conversation_days"
@@ -32,6 +38,9 @@ DEFAULTS: dict[str, Any] = {
     UNRESOLVED_ATTEMPTS: lambda: get_settings().ai_unresolved_attempts,
     DEFAULT_PRIORITY: "normal",
     TEAM_LEADS_MANAGE: False,
+    MENTOR_TICKET_LIMIT: 0,
+    RESPECT_WORKING_HOURS: False,
+    SUGGEST_AFTER_HOURS: 24,
     RETAIN_CONVERSATIONS: 0,
     RETAIN_NOTIFICATIONS: 0,
     RETAIN_CLOSED_TICKETS: 0,

@@ -44,7 +44,7 @@ export function ConfigView() {
         <div className="space-y-10">
           <Section
             title="AI"
-            description={`Environment: ${config.data.environment}. Files: ${config.data.file_storage ?? "local"}`}
+            description={`Environment: ${config.data.environment}. Files: ${config.data.file_storage ?? "local"}. Email: ${config.data.email ? "on" : "off"}`}
           >
             <Facts items={config.data.ai} label="AI" />
           </Section>

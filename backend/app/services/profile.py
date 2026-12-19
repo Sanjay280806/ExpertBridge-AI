@@ -7,7 +7,9 @@ picture. Roles, department, team and whether an account is active are set by an 
 import re
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from typing import BinaryIO
+from zoneinfo import available_timezones
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -92,6 +94,15 @@ def valid_onboarding_date(value: date | None) -> date | None:
     if value.year < 1990 or value > today.replace(year=today.year + 1):
         raise ValueError("Choose a date from 1990 up to one year from today.")
     return value
+
+
+def valid_time_zone(name: str) -> bool:
+    return name in _zones()
+
+
+@lru_cache
+def _zones() -> frozenset[str]:
+    return frozenset(available_timezones())
 
 
 # --- Picture -----------------------------------------------------------------------------------

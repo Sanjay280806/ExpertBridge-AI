@@ -15,7 +15,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ValidationError
 
 from app.models.knowledge import DEFAULT_CATEGORIES
-from app.services.ai import safety
+from app.services.ai import languages, safety
 from app.services.ai.provider import AIUnavailable, LLMProvider
 from app.services.rag.retrieval import RetrievedChunk
 
@@ -293,6 +293,7 @@ def answer_question(
     history: str = "",
     unresolved_before: int = 0,
     rules: safety.Rules | None = None,
+    language: str = "auto",
 ) -> Answer:
     """Raises AIUnavailable when the model gives no usable answer.
 
@@ -307,6 +308,7 @@ def answer_question(
         history=history,
         unresolved_before=unresolved_before,
         rules=rules,
+        language=language,
         live=False,
     )
     while True:
@@ -325,17 +327,21 @@ def stream_answer(
     history: str = "",
     unresolved_before: int = 0,
     rules: safety.Rules | None = None,
+    language: str = "auto",
     live: bool = True,
 ) -> Generator[Preview, None, Answer]:
     """Like answer_question, but yields the answer text while the model writes it.
 
     The preview is the model's unchecked text. It is shown only once the model has said that it
     has evidence, and the checked Answer that this generator returns always replaces it.
+
+    `language` is the person's choice, or "auto" for the language of the question (slice 7.6).
     """
     assessment = assessment or safety.assess(question, rules)
     categories = rules.categories if rules else DEFAULT_CATEGORIES
     schema = answer_schema(categories)
-    prompt = build_prompt(question, chunks, assessment.program_note(), history)
+    notes = (assessment.program_note(), languages.note(language, question))
+    prompt = build_prompt(question, chunks, "\n".join(note for note in notes if note), history)
     stream = getattr(llm, "stream", None) if live else None
     for attempt in range(2):
         if attempt == 0 and stream is not None:
@@ -355,7 +361,14 @@ def stream_answer(
         raise AIUnavailable(
             "The AI assistant could not produce a reliable answer.", diagnostic="invalid format"
         )
-    checked = check_answer(parsed, chunks, provider=provider, model=model, categories=categories)
+    checked = check_answer(
+        parsed,
+        chunks,
+        provider=provider,
+        model=model,
+        categories=categories,
+        language=languages.for_answer(language, question),
+    )
     return with_recommendation(
         checked,
         assessment,
@@ -460,9 +473,11 @@ def check_answer(
     provider: str | None = None,
     model: str | None = None,
     categories: tuple[str, ...] = DEFAULT_CATEGORIES,
+    language: str = "en",
 ) -> Answer:
     """Apply the rules the model was given, because it does not always follow them."""
     status: EvidenceStatus = parsed.evidence_status
+    no_evidence = languages.INSUFFICIENT_EVIDENCE.get(language, INSUFFICIENT_EVIDENCE)
     text, citations = check_citations(parsed, chunks)
     text = _clean(text)
     risk = {"risk_level": parsed.risk_level, "provider": provider, "model": model}
@@ -480,7 +495,7 @@ def check_answer(
             "Model claimed evidence without a valid source; answer withheld",
             extra={"evidence_status": status},
         )
-        return Answer(INSUFFICIENT_EVIDENCE, "insufficient", **risk, **escalation)
+        return Answer(no_evidence, "insufficient", **risk, **escalation)
     if status == "conflicting" and len({c.chunk.parent_id for c in citations}) < 2:
         # One document or article cannot disagree with another. The answer still has a valid source.
         status = "partially_supported"
@@ -496,7 +511,8 @@ def check_answer(
         logger.warning("Model asked for a secret; question removed")
         clarifying = ""
     if status == "insufficient":
-        text, citations = NEEDS_DETAIL if clarifying else INSUFFICIENT_EVIDENCE, []
+        more_detail = languages.NEEDS_DETAIL.get(language, NEEDS_DETAIL)
+        text, citations = more_detail if clarifying else no_evidence, []
 
     steps = (_plain(step, 200) for step in parsed.suggested_next_steps)
     steps = (step for step in steps if not safety.asks_for_secret(step))

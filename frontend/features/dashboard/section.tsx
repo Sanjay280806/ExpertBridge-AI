@@ -2,6 +2,8 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId } from "react";
 
+import { T } from "@/lib/i18n";
+
 /** One panel of the home page: a heading, where to see everything, and the content. */
 export function Section({
   title,
@@ -23,7 +25,7 @@ export function Section({
       <div className="mb-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4">
           <h2 id={id} className="text-lg font-semibold">
-            {title}
+            <T>{title}</T>
             {!!count && (
               <span className="ml-2 text-base font-normal text-muted-foreground tabular-nums">
                 {count}
@@ -39,7 +41,11 @@ export function Section({
             </Link>
           )}
         </div>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        {description && (
+          <p className="text-sm text-muted-foreground">
+            <T>{description}</T>
+          </p>
+        )}
       </div>
       {children}
     </section>

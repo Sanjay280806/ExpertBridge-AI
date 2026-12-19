@@ -55,6 +55,8 @@ RESTRICTED = {
     # Team leads too, but only while the setting allows it (off by default).
     ("GET", "/api/v1/routing-rules"): {"admin"},
     ("DELETE", "/api/v1/routing-rules/{rule_id}"): {"admin"},
+    # Slice 7.4: mentors see suggestions for tickets they could assign.
+    ("GET", "/api/v1/ticket-suggestions"): {"mentor1", "admin"},
     ("GET", "/api/v1/team"): set(),
     ("GET", "/api/v1/admin/announcements"): {"admin"},
     ("POST", "/api/v1/admin/announcements"): {"admin"},
@@ -80,6 +82,8 @@ RESTRICTED = {
     ("PUT", "/api/v1/learning/settings"): {"admin"},
     # Slice 5.8: juniors ask for a mentor; mentors keep a profile and answer requests.
     ("POST", "/api/v1/mentor-requests"): {"junior1"},
+    # Slice 7.1: only the people of a session can read or change it.
+    ("POST", "/api/v1/mentoring-sessions"): {"junior1"},
     ("GET", "/api/v1/mentor-requests/me"): {"junior1"},
     ("DELETE", "/api/v1/mentor-requests/{request_id}"): {"junior1"},
     ("GET", "/api/v1/mentor-requests/incoming"): {"mentor1"},
@@ -105,6 +109,11 @@ RESTRICTED = {
     ("PATCH", "/api/v1/learning/questions/{question_id}"): {"admin"},
     ("DELETE", "/api/v1/learning/questions/{question_id}"): {"admin"},
     ("PUT", "/api/v1/learning/modules/{module_id}/question-order"): {"admin"},
+    # Slice 7.5: prerequisites and paths.
+    ("PUT", "/api/v1/learning/modules/{module_id}/prerequisites"): {"admin"},
+    ("GET", "/api/v1/learning/manage/paths"): {"admin"},
+    ("POST", "/api/v1/learning/paths"): {"admin"},
+    ("PATCH", "/api/v1/learning/paths/{path_id}"): {"admin"},
     ("GET", "/api/v1/knowledge/sources"): {"admin", "reviewer"},
     ("POST", "/api/v1/knowledge/sources"): {"admin", "reviewer"},
     ("GET", "/api/v1/knowledge/sources/{source_id}"): {"admin", "reviewer"},
@@ -171,6 +180,18 @@ RESTRICTED = {
 # Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
 # which the tests for conversations, tickets, articles and notifications check.
 SIGNED_IN = {
+    # Slice 7.1: your own sessions only; anyone else's is not found.
+    ("GET", "/api/v1/mentoring-sessions"),
+    ("GET", "/api/v1/mentoring-sessions/{session_id}"),
+    ("PATCH", "/api/v1/mentoring-sessions/{session_id}"),
+    ("GET", "/api/v1/mentoring-sessions/{session_id}/calendar.ics"),
+    # Slice 7.2: names only the kind of thing that changed.
+    ("GET", "/api/v1/events"),
+    # Slice 7.4: the body is checked first, then who may.
+    ("POST", "/api/v1/ticket-suggestions/{ticket_id}/apply"),
+    # Slice 7.5.
+    ("GET", "/api/v1/learning/paths"),
+    ("GET", "/api/v1/learning/paths/{path_id}"),
     ("GET", "/api/v1/search"),
     ("GET", "/api/v1/analytics/me"),
     ("GET", "/api/v1/announcements"),

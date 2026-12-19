@@ -21,7 +21,7 @@ from app.models import (
     Team,
     User,
 )
-from app.services import registry
+from app.services import email, registry
 from app.services import settings as app_settings
 from app.services.ai.answering import PROMPT_VERSION
 
@@ -115,6 +115,7 @@ def configuration(db: Session) -> dict:
         "GEMINI_API_KEY": bool(settings.gemini_api_key.get_secret_value()),
         "S3_ACCESS_KEY": bool(settings.s3_access_key.get_secret_value()),
         "S3_SECRET_KEY": bool(settings.s3_secret_key.get_secret_value()),
+        "SMTP_PASSWORD": bool(settings.smtp_password.get_secret_value()),
     }
     return {
         "environment": settings.app_env,
@@ -124,12 +125,14 @@ def configuration(db: Session) -> dict:
             "mode": llm.mode,
             "prompt_version": PROMPT_VERSION,
             "embedding_model": settings.embedding_model,
+            "reranker_model": settings.reranker_model or None,
             "vector_store": settings.vector_store,
             "retrieval_top_k": settings.ai_retrieval_top_k,
             "min_relevance": settings.ai_min_relevance,
             "timeout_seconds": settings.llm_timeout_seconds,
         },
         "file_storage": settings.file_storage,
+        "email": email.enabled(),
         "secrets": [{"name": name, "set": value} for name, value in secrets.items()],
         "limits": {
             "access_token_minutes": settings.access_token_expire_minutes,

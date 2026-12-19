@@ -25,6 +25,8 @@ import { EscalateDialog } from "@/features/tickets/escalate-dialog";
 import { TicketRows } from "@/features/tickets/ticket-list";
 import { api } from "@/lib/api";
 import { formatDateTime, roleNames } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { unlessLive } from "@/lib/live";
 import { pollEvery } from "@/lib/polling";
 import type { Conversation, Dashboard } from "@/types/api";
 
@@ -38,17 +40,18 @@ import { Columns, Section } from "./section";
 /** One home page built from parts. The API sends only the parts that the user's roles allow. */
 export function HomeView() {
   const user = useCurrentUser();
+  const t = useT();
   const dashboard = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api<Dashboard>("/dashboard"),
     // A notification refreshes it at once. Not all news has one, such as a review.
-    refetchInterval: pollEvery(() => 60_000),
+    refetchInterval: pollEvery(() => unlessLive(60_000)),
   });
 
   return (
     <>
       <PageHeader
-        title={`Hello, ${user.name.split(" ")[0]}`}
+        title={t("Hello, {name}", { name: user.name.split(" ")[0] })}
         description={[
           roleNames(user.roles),
           user.job_title,
@@ -59,7 +62,7 @@ export function HomeView() {
         action={
           <Button asChild size="lg">
             <Link href="/assistant">
-              <MessageCircleQuestion aria-hidden /> Ask ExpertBridge
+              <MessageCircleQuestion aria-hidden /> {t("Ask ExpertBridge")}
             </Link>
           </Button>
         }

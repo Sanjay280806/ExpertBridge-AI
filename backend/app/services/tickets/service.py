@@ -10,6 +10,7 @@ from typing import Any, Literal
 from sqlalchemy import ColumnElement, and_, case, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core import live
 from app.core.errors import AppError, conflict, not_found, permission_denied
 from app.core.permissions import Permission, RoleName
 from app.models import (
@@ -103,7 +104,7 @@ def _is_participant(current: CurrentUser, ticket: Ticket) -> bool:
     return _is_creator(current, ticket) or _is_assigned(current, ticket)
 
 
-def _may_assign(current: CurrentUser, ticket: Ticket) -> bool:
+def may_assign(current: CurrentUser, ticket: Ticket) -> bool:
     """Your own ticket can be passed on; a ticket in the queue can be given to any mentor."""
     if not current.can(Permission.WORK_TICKETS) or _is_creator(current, ticket):
         return False
@@ -151,7 +152,7 @@ _RULES: dict[str, tuple[Callable[[CurrentUser, Ticket], bool], frozenset[str]]] 
     # A routed ticket waits for its mentor to accept or decline it (slice 3.4).
     "accept": (_is_assigned, frozenset({"assigned"})),
     "decline": (_is_assigned, frozenset({"assigned"})),
-    "assign": (_may_assign, frozenset({"open", "assigned", "in_progress"})),
+    "assign": (may_assign, frozenset({"open", "assigned", "in_progress"})),
     "request_information": (_is_assigned, frozenset({"in_progress"})),
     "resume": (_is_assigned, frozenset({"waiting_for_employee"})),
     "resolve": (_is_assigned, frozenset({"in_progress", "waiting_for_employee"})),
@@ -419,6 +420,12 @@ def _change_status(
     audit.record(db, "ticket.status_changed", "ticket", ticket.id, actor_id, old=old, new=target)
 
 
+# After these a ticket may have entered or left the queue that every mentor sees.
+_QUEUE_CHANGES = frozenset(
+    {"submitted", "claimed", "declined", "assigned", "reopened", "cancelled", "rejected"}
+)
+
+
 def _after_change(
     db: Session,
     current: CurrentUser,
@@ -436,10 +443,21 @@ def _after_change(
 
     `internal` is set for an internal note, which must leave no trace that the employee can see.
     It posts nothing in the conversation, not even a notice that an older ticket never got, and
-    sends no notification.
+    sends no notification. Only the mentor's own open pages are told to read the ticket again.
+
+    Everyone else who can see the ticket has their open pages updated (slice 7.2).
     """
+    mentor_id = ticket.assigned_to_user_id
     if internal:
+        live.tell(db, "tickets", [mentor_id])
         return
+    # The person who made the change may have the ticket open in another window.
+    live.tell(
+        db,
+        "tickets",
+        [ticket.created_by_user_id, mentor_id, current.id],
+        mentors=action in _QUEUE_CHANGES,
+    )
     resolved_by = current.id if action == "resolved" else None
     chat.post_updates(db, ticket, resolved_by=resolved_by)
     if action is not None:
@@ -454,7 +472,7 @@ def _mentors_to_alert(db: Session, ticket: Ticket, action: notices.Action) -> li
     entered_queue = action in ("submitted", "declined", "reopened") and ticket.status == "open"
     if not entered_queue or ticket.priority != "urgent":
         return []
-    return [mentor.id for mentor in _candidates(db, ticket) if mentor.can_take]
+    return [mentor.id for mentor in candidates(db, ticket) if mentor.can_take]
 
 
 def create(db: Session, current: CurrentUser, form: TicketIn) -> Ticket:
@@ -517,9 +535,12 @@ def _workloads(db: Session) -> dict[uuid.UUID, int]:
     return {mentor: count for mentor, count in rows}
 
 
-def _candidates(db: Session, ticket: Ticket) -> list[routing.Candidate]:
+def candidates(db: Session, ticket: Ticket) -> list[routing.Candidate]:
     """Every mentor who could work on this ticket. Never the employee who asked."""
     workloads = _workloads(db)
+    limit = int(app_settings.get(db, app_settings.MENTOR_TICKET_LIMIT))
+    by_hours = bool(app_settings.get(db, app_settings.RESPECT_WORKING_HOURS))
+    now = utcnow()
     return [
         routing.Candidate(
             id=user.id,
@@ -529,10 +550,18 @@ def _candidates(db: Session, ticket: Ticket) -> list[routing.Candidate]:
             availability=profile.availability_status if profile else "available",
             accepting=profile.accepting_requests if profile else True,
             workload=workloads.get(user.id, 0),
+            on_duty=not by_hours or routing.on_duty(schedule_of(profile), now),
+            full=limit > 0 and workloads.get(user.id, 0) >= limit,
         )
         for user, profile in list_mentors(db)
         if user.id != ticket.created_by_user_id
     ]
+
+
+def schedule_of(profile: MentorProfile | None) -> dict[str, Any] | None:
+    """The mentor's regular working hours, if they gave them (slice 7.4)."""
+    hours = profile.working_hours_json if profile else None
+    return hours.get("schedule") if isinstance(hours, dict) else None
 
 
 def _rules(db: Session) -> tuple[routing.Rule, ...]:
@@ -556,10 +585,20 @@ def _rules(db: Session) -> tuple[routing.Rule, ...]:
 def _route(db: Session, ticket: Ticket) -> None:
     """The system chooses the mentor by fixed rules (routing.py), or leaves the ticket in the
     queue."""
+    route = routing.choose(routing_request(db, ticket), candidates(db, ticket))
+    ticket.routing_reason = route.reason
+    if route.mentor_id is None:
+        _change_status(db, ticket, None, "open")
+    else:
+        _assign(db, ticket, None, route.mentor_id, reason=route.reason)
+
+
+def routing_request(db: Session, ticket: Ticket) -> routing.Request:
+    """What the rules know about the ticket."""
     # Read by ID: an edited draft may still hold the category it had before.
     category = db.get(Category, ticket.category_id) if ticket.category_id else None
     team = db.get(Team, ticket.preferred_team_id) if ticket.preferred_team_id else None
-    request = routing.Request(
+    return routing.Request(
         category=category.name if category else None,
         tags=tuple(tag.name for tag in ticket.tags),
         preferred_mentor_id=ticket.preferred_mentor_id,
@@ -567,12 +606,6 @@ def _route(db: Session, ticket: Ticket) -> None:
         preferred_team=team.name if team else None,
         rules=_rules(db),
     )
-    route = routing.choose(request, _candidates(db, ticket))
-    ticket.routing_reason = route.reason
-    if route.mentor_id is None:
-        _change_status(db, ticket, None, "open")
-    else:
-        _assign(db, ticket, None, route.mentor_id, reason=route.reason)
 
 
 def _invalid(field: str, code: str, message: str) -> AppError:
@@ -1063,11 +1096,23 @@ def assign(
     if target is None or mentor_id in (ticket.created_by_user_id, current.id):
         message = "Choose another senior mentor from the list."
         raise _invalid("mentor_id", "UNKNOWN_MENTOR", message)
-    _assign(db, ticket, current.id, mentor_id, reason=reason)
-    ticket.routing_reason = f"{current.user.name} assigned it to {target.name}."
-    _after_change(db, current, ticket, "assigned")
+    reassign(db, current, ticket, target, reason)
     db.commit()
     return ticket
+
+
+def reassign(
+    db: Session, current: CurrentUser, ticket: Ticket, mentor: User, reason: str | None = None
+) -> None:
+    """The caller has checked the right to do this, and saves. An earlier mentor who did not make
+    the change themselves is told, without the title: they cannot open the ticket any more."""
+    before = ticket.assigned_to_user_id
+    _assign(db, ticket, current.id, mentor.id, reason=reason)
+    ticket.routing_reason = f"{current.user.name} assigned it to {mentor.name}."
+    _after_change(db, current, ticket, "assigned")
+    if before is not None:
+        notices.tell_earlier_mentor(db, ticket, current.user, before, mentor)
+        live.tell(db, "tickets", [before])
 
 
 def cancel(db: Session, current: CurrentUser, ticket_id: uuid.UUID, reason: str | None) -> Ticket:

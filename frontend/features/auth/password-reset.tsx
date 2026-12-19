@@ -48,8 +48,8 @@ export function ForgotPasswordForm() {
       title="Forgot your password?"
       intro={
         <p>
-          The application does not send email yet. An administrator is told of your request and
-          gives you a link to choose a new password, once they have confirmed it is you.
+          Enter your work email. You get a link to choose a new password, by email or from an
+          administrator once they have confirmed it is you.
         </p>
       }
     >

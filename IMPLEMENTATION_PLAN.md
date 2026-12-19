@@ -780,14 +780,25 @@ Administrators manage everything on **Escalation**. A routing rule matches a cat
 
 Build one at a time after Phase 6, in this order unless priorities change. Each is still a full slice through every layer it needs, so write its "Done when" line before starting it. Anything not built stays hidden in the interface and is recorded as deferred.
 
-- [ ] **Slice 7.1** `P2` **Mentoring sessions** (§7.10): request with topic, preferred times and notes; accept, propose another time or decline; time zones; notifications; upcoming and past sessions
-- [ ] **Slice 7.2** `P2` **Live updates:** WebSocket or SSE for tickets and notifications, with polling as fallback
-- [ ] **Slice 7.3** `P2` **Reranking:** cross-encoder behind the `Reranker` interface, kept only if evaluation results improve
-- [ ] **Slice 7.4** `P2` **Advanced routing:** workload balancing, working hours and automatic reassignment suggestions
-- [ ] **Slice 7.5** `P2` **Advanced recommendations:** learning paths and prerequisites, still rule-based and explained
-- [ ] **Slice 7.6** `P2` **Multilingual support:** multilingual embeddings, answer language and interface translation
-- [ ] **Slice 7.7** `P2` **Email notifications:** password resets, invitations and selected events
+- [x] **Slice 7.1** `P2` **Mentoring sessions** (§7.10): request with topic, preferred times and notes; accept, propose another time or decline; time zones; notifications; upcoming and past sessions
+  - **Done when:** a junior asks a mentor for a session with up to three times, the mentor accepts one, proposes another or declines with a reason, both see the agreed time in their own time zone and are notified, and nobody else can see the session
+- [x] **Slice 7.2** `P2` **Live updates:** WebSocket or SSE for tickets and notifications, with polling as fallback
+  - **Done when:** a change to a ticket, notification or session shows on the other person's open page without waiting for the interval, and without the live connection pages still update at intervals
+- [x] **Slice 7.3** `P2` **Reranking:** cross-encoder behind the `Reranker` interface, kept only if evaluation results improve
+  - **Done when:** the evaluation command compares search with and without a reranker, and the reranker stays off until a run shows that it is better
+- [x] **Slice 7.4** `P2` **Advanced routing:** workload balancing, working hours and automatic reassignment suggestions
+  - **Done when:** a mentor at the limit gets no new tickets by routing, mentors at work can come first, and a ticket that waits too long shows a suggested mentor with the reason, which a person applies
+- [x] **Slice 7.5** `P2` **Advanced recommendations:** learning paths and prerequisites, still rule-based and explained
+  - **Done when:** a learner sees a path with the next module and what to complete first, each with its reason, and an admin manages paths and prerequisites
+- [x] **Slice 7.6** `P2` **Multilingual support:** multilingual embeddings, answer language and interface translation
+  - **Done when:** a person chooses the language of the interface and of AI answers, and questions in another language can find English documents once a multilingual search model is set
+- [x] **Slice 7.7** `P2` **Email notifications:** password resets, invitations and selected events
+  - **Done when:** with a mail server set, invitations, reset links and chosen notifications arrive by email, and without one everything works as before
 - [ ] **Slice 7.8** `P2` **Calendar integration:** after mentoring sessions, and only if credentials are available
+  - **Done when:** a confirmed session can be added to any calendar with a file. Two-way Google or Microsoft sync needs credentials
+  - **Deferred:** the sync, because there are no credentials. Only the calendar file (`.ics`) is built, and the interface offers nothing else
+
+Ticked means built and compiled (19 December 2026). The automated tests for this phase are not written or run yet.
 
 **Out of scope (§4.3), not to be built:** automatic code changes or deployments, autonomous access to private repositories, hiring, firing, promotion or pay decisions, emotion, personality or productivity surveillance, employee ranking, publishing unreviewed AI content, and broad corporate integrations.
 

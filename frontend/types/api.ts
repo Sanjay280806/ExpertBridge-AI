@@ -50,11 +50,30 @@ export type Me = {
   department: string | null;
   /** False until the welcome steps are done. Until then every page leads to /welcome. */
   onboarding_completed: boolean;
+  /** Such as "Asia/Kolkata". Empty: the time zone of the device (slice 7.1). */
+  time_zone?: string | null;
+  language?: Language;
+  answer_language?: AnswerLanguage;
 };
+
+/** The languages of the interface (slice 7.6). */
+export type Language = "en" | "hi" | "ta";
+/** "auto" answers in the language of the question. */
+export type AnswerLanguage = "auto" | Language;
 
 /** The fields a person may change in their own profile. Roles and teams are not among them. */
 export type ProfileChanges = Partial<
-  Pick<Me, "name" | "email" | "job_title" | "experience_level" | "onboarding_date">
+  Pick<
+    Me,
+    | "name"
+    | "email"
+    | "job_title"
+    | "experience_level"
+    | "onboarding_date"
+    | "time_zone"
+    | "language"
+    | "answer_language"
+  >
 > & { current_password?: string };
 
 export type Team = { id: string; name: string; department: string };
@@ -641,7 +660,13 @@ export type NotificationType =
   /** An administrator chose your mentor, or made you someone's mentor (slice 6.3). */
   | "mentor_assigned"
   | "mentee_assigned"
-  | "announcement";
+  | "announcement"
+  /** Mentoring sessions (slice 7.1). */
+  | "session_requested"
+  | "session_proposed"
+  | "session_confirmed"
+  | "session_declined"
+  | "session_cancelled";
 
 /** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
@@ -657,7 +682,8 @@ export type AppNotification = {
     | "learning_module"
     | "mentor_request"
     | "user"
-    | "announcement";
+    | "announcement"
+    | "mentoring_session";
   target_id: string;
   /** Null while unread. */
   read_at: string | null;
@@ -672,6 +698,8 @@ export type NotificationPreference = {
   label: string;
   description: string;
   enabled: boolean;
+  /** Sent by email too (slice 7.7). Null when email is not set up or cannot reach you. */
+  email?: boolean | null;
 };
 
 /** Something a mentor did on one of the user's own tickets. Never an internal note. */
@@ -858,6 +886,25 @@ export type LearningModuleDetail = LearningModule & {
   /** Newest first. */
   attempts: QuizAttempt[];
   pass_percent: number;
+  /** Modules to complete first (slice 7.5). Advice: it never locks anything. */
+  prerequisites?: { id: string; title: string; completed: boolean }[];
+};
+
+/** Modules in a recommended order, with your own progress (slice 7.5). */
+export type LearningPath = {
+  id: string;
+  title: string;
+  description: string;
+  steps: {
+    module: LearningModule;
+    /** Titles of modules to complete first that you have not completed. */
+    complete_first: string[];
+  }[];
+  completed_steps: number;
+  estimated_minutes: number;
+  /** Null when the path is done. */
+  next_module_id: string | null;
+  reasons: string[];
 };
 
 export type QuizQuestionResult = {
@@ -965,6 +1012,26 @@ export type ManagedQuestion = {
 export type ManagedModule = ManagedModuleSummary & {
   lessons: ManagedLesson[];
   questions: ManagedQuestion[];
+  prerequisites?: ModuleRef[];
+};
+
+export type ModuleRef = { id: string; title: string; status: ModuleStatus };
+
+export type ManagedPath = {
+  id: string;
+  title: string;
+  description: string;
+  status: ModuleStatus;
+  steps: ModuleRef[];
+  updated_at: string;
+};
+
+/** `module_ids` is the whole path in its order. */
+export type PathFields = {
+  title?: string;
+  description?: string;
+  module_ids?: string[];
+  status?: ModuleStatus;
 };
 
 export type ModuleFields = Pick<
@@ -1085,7 +1152,16 @@ export type ConfidenceCheck = {
 export type Availability = "available" | "busy" | "away";
 
 /** Only what the organisation permits: no email, no workload, no tickets. */
-export type MentorProfile = Mentor & { bio: string; working_hours: string | null };
+export type MentorProfile = Mentor & {
+  bio: string;
+  /** For people to read. */
+  working_hours: string | null;
+  /** For routing and the session form (slice 7.4). */
+  schedule?: WorkSchedule | null;
+};
+
+/** Days count from 0 for Monday. An end before the start means past midnight. */
+export type WorkSchedule = { days: number[]; start: string; end: string; time_zone: string };
 
 export type MentorFilterOptions = {
   skills: { id: string; name: string }[];
@@ -1100,7 +1176,55 @@ export type MentorProfileFields = {
   expertise_tags: string[];
   availability_status: Availability;
   working_hours: string | null;
+  schedule: WorkSchedule | null;
   accepting_requests: boolean;
+};
+
+// --- Mentoring sessions (slice 7.1) --------------------------------------------------------------
+
+export type SessionSlot = { start_at: string; end_at: string };
+
+export type SessionAction =
+  "accept" | "propose" | "decline" | "confirm" | "cancel" | "set_location";
+
+export type MentoringSession = {
+  id: string;
+  junior: Person;
+  mentor: Person;
+  topic: string;
+  notes: string;
+  status: "requested" | "proposed" | "confirmed" | "declined" | "cancelled";
+  /** The times the junior asked for. */
+  slots: SessionSlot[];
+  /** The proposed or agreed time. Null while it is only requested. */
+  start_at: string | null;
+  end_at: string | null;
+  time_zone: string;
+  location: string | null;
+  response_note: string | null;
+  cancelled_by_me: boolean;
+  ticket_id: string | null;
+  ticket_number: string | null;
+  is_over: boolean;
+  /** What you may do now. */
+  allowed_actions: SessionAction[];
+  created_at: string;
+};
+
+export type NewMentoringSession = {
+  mentor_id: string;
+  topic: string;
+  notes: string;
+  slots: SessionSlot[];
+  time_zone: string;
+  ticket_id: string | null;
+};
+
+export type SessionChange = {
+  action: SessionAction;
+  slot?: SessionSlot;
+  note?: string;
+  location?: string;
 };
 
 export type MentorRequestStatus = "pending" | "accepted" | "declined" | "cancelled";
@@ -1176,7 +1300,8 @@ export type Invitation = {
 };
 
 /** The link is returned only once, when the invitation is made. */
-export type CreatedInvitation = Invitation & { link: string };
+/** `emailed`: the person also got the link by email (slice 7.7). */
+export type CreatedInvitation = Invitation & { link: string; emailed?: boolean };
 
 export type InvitationFields = {
   email: string;
@@ -1200,7 +1325,12 @@ export type Registration = { enabled: boolean };
 // --- Password resets (slice 6.2) ------------------------------------------------------------
 
 /** Returned once to the administrator who issues it. */
-export type ResetLink = { link: string; expires_at: string };
+export type ResetLink = {
+  link: string;
+  expires_at: string;
+  /** The person also got it by email (slice 7.7). */
+  emailed?: boolean;
+};
 
 /** What the person sees before choosing a new password. */
 export type ResetLookup = { name: string; email: string; expires_at: string };
@@ -1244,6 +1374,26 @@ export type EscalationSettings = {
   unresolved_attempts: number;
   default_priority: "low" | "normal" | "high";
   team_leads_manage: boolean;
+  /** Open tickets a mentor gets at most from routing (slice 7.4). 0: no limit. */
+  mentor_ticket_limit?: number;
+  respect_working_hours?: boolean;
+  /** After how many hours a waiting ticket gets a suggestion. 0: never. */
+  suggest_after_hours?: number;
+};
+
+/** A ticket that may be better off with another mentor (slice 7.4). Never its title. */
+export type TicketSuggestion = {
+  ticket_id: string;
+  ticket_number: string;
+  category: string | null;
+  priority: TicketPriority;
+  status: "open" | "assigned" | "in_progress";
+  waiting_hours: number;
+  current_mentor: Person | null;
+  suggested_mentor: Person;
+  reason: string;
+  /** False for an administrator, who may move the ticket but not read it. */
+  can_open: boolean;
 };
 
 export type RoutingRule = {
@@ -1302,6 +1452,8 @@ export type Configuration = {
   environment: string;
   ai: Record<string, string | number | null>;
   file_storage?: string;
+  /** Whether email is set up. */
+  email?: boolean;
   secrets: { name: string; set: boolean }[];
   limits: Record<string, string | number>;
   settings: Record<string, unknown>;

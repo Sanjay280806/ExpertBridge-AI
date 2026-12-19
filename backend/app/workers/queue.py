@@ -21,7 +21,14 @@ def enqueue_article(article_id: uuid.UUID) -> None:
     _send(index_article, article_id)
 
 
-def _send(task: Any, record_id: uuid.UUID) -> None:
+def enqueue_emails() -> None:
+    """Sends the notifications that wait for email (slice 7.7)."""
+    from app.workers.tasks import send_emails
+
+    _send(send_emails)
+
+
+def _send(task: Any, record_id: uuid.UUID | None = None) -> None:
     from kombu.exceptions import OperationalError
     from redis.exceptions import RedisError
 
@@ -29,7 +36,7 @@ def _send(task: Any, record_id: uuid.UUID) -> None:
 
     try:
         task.apply_async(
-            args=[str(record_id)],
+            args=[str(record_id)] if record_id else [],
             kwargs={"request_id": request_id_var.get()},
             retry=True,
             retry_policy={"max_retries": 2, "interval_start": 0.2},

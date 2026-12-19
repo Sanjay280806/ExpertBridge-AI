@@ -28,7 +28,7 @@ from app.schemas import (
     ResetLookupOut,
     ResetPasswordIn,
 )
-from app.services import auth, password_reset, people_admin
+from app.services import auth, email, password_reset, people_admin
 
 router = APIRouter(tags=["auth"])
 
@@ -156,13 +156,19 @@ FORGOT_ANSWER = (
     "If this email belongs to an active account, an administrator has been told. They will "
     "confirm it is you and give you a link to choose a new password."
 )
+# With email (slice 7.7). An administrator can still help those whom email cannot reach.
+FORGOT_ANSWER_EMAIL = (
+    "If this email belongs to an active account, a link to choose a new password is on its way. "
+    "Look in your spam folder too. If nothing arrives, ask an administrator for a link."
+)
 
 
 @router.post("/auth/forgot-password", status_code=202, dependencies=[Depends(check_origin)])
 def forgot_password(body: ForgotPasswordIn, request: Request, db: Db) -> ForgotPasswordOut:
-    """The same answer whether or not the email exists. Administrators are told in the app."""
+    """The same answer whether or not the email exists. With email set up, the person gets a link;
+    otherwise administrators are told in the app."""
     password_reset.request(db, body.email, _client(request))
-    return ForgotPasswordOut(message=FORGOT_ANSWER)
+    return ForgotPasswordOut(message=FORGOT_ANSWER_EMAIL if email.enabled() else FORGOT_ANSWER)
 
 
 @router.get("/auth/password-resets/{token}")

@@ -47,6 +47,25 @@ export function ModuleView({ id }: { id: string }) {
             <CircleCheck aria-hidden className="size-5 text-primary" /> You completed this module.
           </p>
         )}
+        {!!data.prerequisites?.length && (
+          <p className="text-sm">
+            <span className="font-medium">Builds on: </span>
+            {data.prerequisites.map((before, index) => (
+              <span key={before.id}>
+                {index > 0 && ", "}
+                <Link
+                  href={`/learning/modules/${before.id}`}
+                  className="text-primary underline-offset-4 hover:underline"
+                >
+                  {before.title}
+                </Link>
+                {before.completed && " (completed)"}
+              </span>
+            ))}
+            {data.prerequisites.some((before) => !before.completed) &&
+              ". Starting there makes this one easier, but you can begin now."}
+          </p>
+        )}
         {!enrolled && (
           <p className="text-sm text-muted-foreground">
             Enrol to mark lessons as done and take the quiz. You can read the lessons first.

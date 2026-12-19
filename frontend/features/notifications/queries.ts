@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { isAnswering } from "@/features/assistant/queries";
 import { api } from "@/lib/api";
+import { unlessLive } from "@/lib/live";
 import { pollEvery } from "@/lib/polling";
 import type {
   AppNotification,
@@ -23,7 +24,7 @@ export function useUnreadCount(): number | undefined {
   const { data } = useQuery({
     queryKey: ["notifications", "unread-count"],
     queryFn: () => api<{ unread: number }>("/notifications/unread-count"),
-    refetchInterval: pollEvery(() => UNREAD_EVERY_MS),
+    refetchInterval: pollEvery(() => unlessLive(UNREAD_EVERY_MS)),
   });
   return data?.unread;
 }
@@ -47,7 +48,7 @@ export function useRefreshOnNotification(): string {
     const isNew = before.current !== undefined && unread > before.current;
     before.current = unread;
     if (!isNew) return;
-    const keys = [LISTS, ["tickets"], ["articles"], ["dashboard"]];
+    const keys = [LISTS, ["tickets"], ["articles"], ["dashboard"], ["sessions"]];
     // While an answer is being written the chat is left alone. It is read again when that ends.
     if (!isAnswering(queryClient)) keys.push(["conversations"]);
     for (const queryKey of keys) {
@@ -113,28 +114,32 @@ export function usePreferences() {
   });
 }
 
+type Choice = { key: NotificationType; enabled: boolean; by?: "app" | "email" };
+
 /** Saves one switch at once. It moves immediately, and moves back when saving fails. */
 export function useSavePreference() {
   const queryClient = useQueryClient();
-  const show = (key: NotificationType, enabled: boolean) =>
+  const show = ({ key, enabled, by = "app" }: Choice) =>
     queryClient.setQueryData<NotificationPreference[]>(PREFERENCES, (list) =>
-      list?.map((item) => (item.key === key ? { ...item, enabled } : item)),
+      list?.map((item) =>
+        item.key === key ? { ...item, [by === "app" ? "enabled" : "email"]: enabled } : item,
+      ),
     );
   return useMutation({
     mutationKey: PREFERENCES,
     // One after the other, so that the last choice is also the last one saved.
     scope: { id: "notification-preferences" },
-    mutationFn: ({ key, enabled }: { key: NotificationType; enabled: boolean }) =>
+    mutationFn: ({ key, enabled, by = "app" }: Choice) =>
       api<NotificationPreference[]>("/notification-preferences", {
         method: "PATCH",
-        body: { preferences: { [key]: enabled } },
+        body: { [by === "app" ? "preferences" : "email"]: { [key]: enabled } },
       }),
-    onMutate: async ({ key, enabled }) => {
+    onMutate: async (choice) => {
       await queryClient.cancelQueries({ queryKey: PREFERENCES });
-      show(key, enabled);
+      show(choice);
     },
     onSuccess: () => toast.success("Notification settings saved"),
-    onError: (_error, { key, enabled }) => show(key, !enabled),
+    onError: (_error, choice) => show({ ...choice, enabled: !choice.enabled }),
     onSettled: () => {
       // Reading the list again in between would undo a switch that is still being saved.
       if (queryClient.isMutating({ mutationKey: PREFERENCES }) === 1) {

@@ -134,6 +134,7 @@ def update_profile(
     expertise_tags: list[str],
     availability_status: str,
     working_hours: str | None,
+    schedule: dict | None = None,
     accepting_requests: bool,
 ) -> MentorProfile:
     profile = own_profile(db, current)
@@ -144,7 +145,9 @@ def update_profile(
     profile.bio = bio
     profile.expertise_tags = tags
     profile.availability_status = availability_status
-    profile.working_hours_json = {"text": working_hours} if working_hours else None
+    # The text is for people to read; routing uses the regular hours in `schedule` (slice 7.4).
+    hours = {"text": working_hours, "schedule": schedule}
+    profile.working_hours_json = {key: value for key, value in hours.items() if value} or None
     profile.accepting_requests = accepting_requests
     audit.record(
         db,
@@ -354,6 +357,7 @@ def profile_out(user: User, profile: MentorProfile | None) -> MentorProfileOut:
         accepting_requests=profile.accepting_requests if profile else True,
         bio=profile.bio if profile else "",
         working_hours=working_hours(profile),
+        schedule=tickets.schedule_of(profile),
     )
 
 

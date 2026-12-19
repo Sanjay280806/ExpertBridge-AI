@@ -4,6 +4,7 @@ import { Inbox, SearchX, TicketCheck } from "lucide-react";
 import { useState } from "react";
 
 import { EmptyState, PageHeader } from "@/components/states";
+import { TicketSuggestions } from "@/features/escalation/suggestions";
 import type { TicketStatus } from "@/types/api";
 
 import { EscalateDialog } from "./escalate-dialog";
@@ -83,6 +84,7 @@ export function MentorQueueView() {
       />
       <div className="space-y-6">
         <WorkloadSummary />
+        <TicketSuggestions hideWhenEmpty />
         <TicketFilterBar
           id="queue"
           value={filters}

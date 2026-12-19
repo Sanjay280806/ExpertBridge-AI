@@ -37,8 +37,11 @@ from app.models.learning import (
     LearningEnrollment,
     LearningLesson,
     LearningModule,
+    LearningPath,
+    LearningPathStep,
     LearningShare,
     LessonProgress,
+    ModulePrerequisite,
     QuizAttempt,
     QuizQuestion,
     Skill,
@@ -46,7 +49,7 @@ from app.models.learning import (
     UserInterest,
     UserSkill,
 )
-from app.models.mentoring import MentorRequest
+from app.models.mentoring import MentoringSession, MentorRequest
 from app.models.notification import Notification, NotificationPreference
 from app.models.review import AIAnswerReview
 from app.models.settings import AppSetting
@@ -89,14 +92,18 @@ __all__ = [
     "LearningEnrollment",
     "LearningLesson",
     "LearningModule",
+    "LearningPath",
+    "LearningPathStep",
     "LearningShare",
     "LessonProgress",
     "MentorAssignment",
     "MentorProfile",
     "MentorRequest",
+    "MentoringSession",
     "Message",
     "MessageFeedback",
     "MessageSource",
+    "ModulePrerequisite",
     "Notification",
     "NotificationPreference",
     "PasswordReset",

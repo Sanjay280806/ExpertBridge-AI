@@ -18,6 +18,7 @@ from app.services.rag.embeddings import (
     EmbeddingProvider,
     SentenceTransformerEmbeddings,
 )
+from app.services.rag.rerank import CrossEncoderReranker, Reranker, RerankError
 from app.services.rag.vector_store import ChromaVectorStore, VectorStore
 
 logger = logging.getLogger("app")
@@ -77,6 +78,12 @@ def _build_embeddings() -> EmbeddingProvider:
 
 
 @lru_cache
+def _build_reranker() -> Reranker | None:
+    model = get_settings().reranker_model.strip()
+    return CrossEncoderReranker(model) if model else None
+
+
+@lru_cache
 def _build_vector_store() -> VectorStore:
     s = get_settings()
     return ChromaVectorStore(s.chroma_host, s.chroma_port, s.embedding_model)
@@ -106,6 +113,11 @@ def embeddings() -> EmbeddingProvider:
     return _overrides.get("embeddings") or _build_embeddings()
 
 
+def reranker() -> Reranker | None:
+    """None when the order of the search is kept (slice 7.3). It can be replaced by None too."""
+    return _overrides["reranker"] if "reranker" in _overrides else _build_reranker()
+
+
 def vector_store() -> VectorStore:
     return _overrides.get("vector_store") or _build_vector_store()
 
@@ -124,5 +136,11 @@ def warm_up_search() -> None:
                 provider.load()
             except EmbeddingError:
                 logger.warning("The search model could not be loaded yet", exc_info=True)
+        sorter = reranker()
+        if isinstance(sorter, CrossEncoderReranker):
+            try:
+                sorter.load()
+            except RerankError:
+                logger.warning("The reranking model could not be loaded yet", exc_info=True)
 
     threading.Thread(target=load, daemon=True).start()

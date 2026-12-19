@@ -1,6 +1,6 @@
 """Choosing a new password with a single-use link (slice 6.2, spec §7.1, decision D22).
 
-The application does not send email yet. Instead:
+Without email (slice 7.7), or for someone whom email cannot reach:
 
 1. Someone who forgot their password asks on the sign-in page. The answer is the same whether or
    not the email belongs to an account. For an active account, administrators are told in the
@@ -8,6 +8,9 @@ The application does not send email yet. Instead:
 2. An administrator issues a reset link and passes it on. Issuing is audited.
 3. The link works once and expires. Using it ends every session of the person, withdraws their
    other links, and tells them in the application that their password was changed.
+
+With email, the person gets the link themselves and administrators are not asked. If the email
+cannot be sent, administrators are told after all.
 
 Demo accounts keep their public password, so they cannot be reset.
 """
@@ -20,12 +23,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.db import session_scope
 from app.core.errors import AppError, conflict, not_found
 from app.core.permissions import Permission
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.core.security import hash_password, password_reset_hash
 from app.models import AuditLog, PasswordReset, User, utcnow
-from app.services import audit, notifications
+from app.services import audit, email, notifications
 from app.services.auth import CurrentUser, is_demo_account
 from app.services.people import who_may
 from app.services.people_admin import end_sessions
@@ -33,6 +37,8 @@ from app.services.people_admin import end_sessions
 RESET_PATH = "/reset-password/"
 # Administrators hear about one request per person an hour, however often it is sent.
 _REQUEST_QUIET = timedelta(hours=1)
+# An email can get lost, so a new one may be asked for sooner.
+_EMAIL_QUIET = timedelta(minutes=5)
 REQUEST_ACTION = "auth.password_reset_requested"
 
 
@@ -42,14 +48,15 @@ def _limits(email: str, client: str) -> None:
     check_rate_limit("login-client", client, limit * 12)
 
 
-def request(db: Session, email: str, client: str) -> None:
+def request(db: Session, address: str, client: str) -> None:
     """Always returns nothing, so the answer does not reveal which accounts exist."""
-    email = email.strip().lower()
-    _limits(email, client)
-    user = db.scalar(select(User).where(User.email == email))
+    address = address.strip().lower()
+    _limits(address, client)
+    user = db.scalar(select(User).where(User.email == address))
     if user is None or not user.is_active or is_demo_account(user.email):
         return
-    since = utcnow() - _REQUEST_QUIET
+    by_email = email.can_reach(user.email)
+    since = utcnow() - (_EMAIL_QUIET if by_email else _REQUEST_QUIET)
     recent = db.scalar(
         select(func.count()).where(
             AuditLog.action == REQUEST_ACTION,
@@ -60,6 +67,34 @@ def request(db: Session, email: str, client: str) -> None:
     if recent:
         return
     audit.record(db, REQUEST_ACTION, "user", user.id, None)
+    if by_email:
+        db.commit()
+        # Afterwards, so that the time this takes does not show that the account exists.
+        email.in_background(_email_link, user.id)
+        return
+    _tell_admins(db, user)
+    db.commit()
+
+
+def _email_link(user_id: uuid.UUID) -> None:
+    """Earlier links keep working until one is used: otherwise anyone who knows the address could
+    make a link useless that an administrator just passed on."""
+    with session_scope() as db:
+        user = db.get(User, user_id)
+        if user is None or not user.is_active:
+            return
+        reset, token = _new_reset(user.id, None)
+        db.add(reset)
+        db.flush()
+        audit.record(db, "password_reset.emailed", "user", user.id, None, reset_id=str(reset.id))
+        db.commit()
+        if not email.send_reset_link(user.email, user.name, f"{RESET_PATH}{token}"):
+            reset.revoked_at = utcnow()
+            _tell_admins(db, user)
+            db.commit()
+
+
+def _tell_admins(db: Session, user: User) -> None:
     admins = db.scalars(who_may(Permission.MANAGE_USERS).with_only_columns(User.id)).all()
     notifications.create(
         db,
@@ -72,7 +107,20 @@ def request(db: Session, email: str, client: str) -> None:
         target_type="user",
         target_id=user.id,
     )
-    db.commit()
+
+
+def _new_reset(user_id: uuid.UUID, issued_by: uuid.UUID | None) -> tuple[PasswordReset, str]:
+    """The record, and the token that only the link holds."""
+    token = secrets.token_urlsafe(32)
+    now = utcnow()
+    reset = PasswordReset(
+        user_id=user_id,
+        token_hash=password_reset_hash(token),
+        issued_by_user_id=issued_by,
+        created_at=now,
+        expires_at=now + timedelta(hours=get_settings().password_reset_expire_hours),
+    )
+    return reset, token
 
 
 def _open(query):
@@ -111,15 +159,7 @@ def issue(db: Session, current: CurrentUser, user_id: uuid.UUID) -> tuple[Passwo
         )
     # Only the newest link works.
     _withdraw_open(db, user.id)
-    token = secrets.token_urlsafe(32)
-    now = utcnow()
-    reset = PasswordReset(
-        user_id=user.id,
-        token_hash=password_reset_hash(token),
-        issued_by_user_id=current.id,
-        created_at=now,
-        expires_at=now + timedelta(hours=get_settings().password_reset_expire_hours),
-    )
+    reset, token = _new_reset(user.id, current.id)
     db.add(reset)
     db.flush()
     audit.record(db, "password_reset.issued", "user", user.id, current.id, reset_id=str(reset.id))

@@ -36,6 +36,7 @@ import {
   useEscalationSettings,
 } from "./queries";
 import { RulesSection } from "./rules-section";
+import { TicketSuggestions } from "./suggestions";
 
 const DIALOG = "max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-lg";
 
@@ -51,6 +52,7 @@ export function EscalationView() {
         description="How questions become tickets and who gets them. Changes apply to the next question and the next ticket."
       />
       <div className="space-y-10">
+        <TicketSuggestions />
         <SettingsSection />
         <Categories />
         <RulesSection
@@ -81,10 +83,16 @@ function SettingsForm({ saved }: { saved: EscalationSettings }) {
   const [values, setValues] = useState(saved);
   const save = useEscalationChange<EscalationSettings>("Settings saved");
   const ids = { attempts: useId(), priority: useId(), leads: useId(), help: useId() };
+  const more = useId();
   const attemptsValid =
     Number.isInteger(values.unresolved_attempts) &&
     values.unresolved_attempts >= 2 &&
     values.unresolved_attempts <= 10;
+  const limit = values.mentor_ticket_limit ?? 0;
+  const after = values.suggest_after_hours ?? 0;
+  const inRange = (value: number, max: number) =>
+    Number.isInteger(value) && value >= 0 && value <= max;
+  const routingValid = inRange(limit, 100) && inRange(after, 720);
   const changed = (Object.keys(saved) as (keyof EscalationSettings)[]).some(
     (key) => saved[key] !== values[key],
   );
@@ -153,8 +161,68 @@ function SettingsForm({ saved }: { saved: EscalationSettings }) {
           </span>
         </span>
       </label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor={`${more}-limit`}>Open tickets for each mentor, at most</FieldLabel>
+          <Input
+            id={`${more}-limit`}
+            type="number"
+            min={0}
+            max={100}
+            aria-describedby={`${more}-limit-help`}
+            aria-invalid={!inRange(limit, 100)}
+            value={Number.isNaN(limit) ? "" : limit}
+            onChange={(event) =>
+              setValues({ ...values, mentor_ticket_limit: event.target.valueAsNumber })
+            }
+          />
+          <FieldDescription id={`${more}-limit-help`}>
+            0 means no limit. A mentor with this many gets a new one only when an employee asks for
+            them by name.
+          </FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={`${more}-after`}>Suggest another mentor after (hours)</FieldLabel>
+          <Input
+            id={`${more}-after`}
+            type="number"
+            min={0}
+            max={720}
+            aria-describedby={`${more}-after-help`}
+            aria-invalid={!inRange(after, 720)}
+            value={Number.isNaN(after) ? "" : after}
+            onChange={(event) =>
+              setValues({ ...values, suggest_after_hours: event.target.valueAsNumber })
+            }
+          />
+          <FieldDescription id={`${more}-after-help`}>
+            For tickets that wait this long. 0 turns suggestions off. Nothing moves by itself.
+          </FieldDescription>
+        </Field>
+      </div>
+      <label htmlFor={`${more}-hours`} className="flex items-start gap-3 text-sm">
+        <input
+          id={`${more}-hours`}
+          type="checkbox"
+          className="mt-1 size-4"
+          checked={values.respect_working_hours ?? false}
+          onChange={(event) =>
+            setValues({ ...values, respect_working_hours: event.target.checked })
+          }
+        />
+        <span>
+          <span className="font-medium">Mentors who are at work come first</span>
+          <span className="block text-muted-foreground">
+            Between mentors who fit equally well, by the regular hours in their profile. Someone
+            without regular hours counts as at work.
+          </span>
+        </span>
+      </label>
       <div className="flex justify-end">
-        <Button type="submit" disabled={!changed || !attemptsValid || save.isPending}>
+        <Button
+          type="submit"
+          disabled={!changed || !attemptsValid || !routingValid || save.isPending}
+        >
           {save.isPending ? "Saving…" : "Save settings"}
         </Button>
       </div>

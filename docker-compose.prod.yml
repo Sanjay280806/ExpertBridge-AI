@@ -29,6 +29,8 @@ x-backend: &backend
     # Empty files unless the model server needs a key, or Gemini is used.
     LOCAL_LLM_API_KEY_FILE: /run/secrets/local_llm_api_key
     GEMINI_API_KEY_FILE: /run/secrets/gemini_api_key
+    # Empty unless email is used and the mail server needs a password (SMTP_HOST in .env.prod).
+    SMTP_PASSWORD_FILE: /run/secrets/smtp_password
     REDIS_URL: redis://redis:6379/0
     CHROMA_HOST: chroma
     CHROMA_PORT: "8000"
@@ -39,7 +41,13 @@ x-backend: &backend
     # trusted, so a visitor cannot choose their own address for the sign-in limit.
     TRUSTED_PROXIES: 172.30.0.0/24
   secrets:
-    [secret_key, database_url, minio_user, minio_password, local_llm_api_key, gemini_api_key]
+    - secret_key
+    - database_url
+    - minio_user
+    - minio_password
+    - local_llm_api_key
+    - gemini_api_key
+    - smtp_password
   volumes:
     - models:/srv/models
   networks: [internal]
@@ -250,6 +258,8 @@ secrets:
     file: ./secrets/local_llm_api_key
   gemini_api_key:
     file: ./secrets/gemini_api_key
+  smtp_password:
+    file: ./secrets/smtp_password
 
 networks:
   internal:

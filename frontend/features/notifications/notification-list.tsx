@@ -5,6 +5,9 @@ import {
   BadgeCheck,
   Bell,
   BookText,
+  CalendarCheck,
+  CalendarClock,
+  CalendarX,
   Check,
   ChevronsUp,
   CircleCheck,
@@ -50,6 +53,11 @@ const TYPES: Record<NotificationType, { label: string; icon: LucideIcon }> = {
   mentor_assigned: { label: "New mentor", icon: UserCheck },
   mentee_assigned: { label: "New mentee", icon: Users },
   announcement: { label: "Announcement", icon: Megaphone },
+  session_requested: { label: "Session request", icon: CalendarClock },
+  session_proposed: { label: "New time proposed", icon: CalendarClock },
+  session_confirmed: { label: "Session confirmed", icon: CalendarCheck },
+  session_declined: { label: "Session declined", icon: CalendarX },
+  session_cancelled: { label: "Session cancelled", icon: CalendarX },
   article_submitted: { label: "Article to review", icon: Inbox },
   article_reviewed: { label: "Article reviewed", icon: BadgeCheck },
   article_assigned: { label: "Article given to you", icon: BookText },
@@ -66,6 +74,7 @@ const TARGETS: Record<AppNotification["target_type"], { page: string; data: stri
   mentor_request: { page: "/mentors", data: "mentors" },
   user: { page: "/admin/users", data: "people" },
   announcement: { page: "/", data: "dashboard" },
+  mentoring_session: { page: "/sessions", data: "sessions" },
 };
 
 /** The page a notification opens. That page checks access again. */
@@ -83,6 +92,7 @@ export function notificationHref({ type, target_type, target_id }: AppNotificati
   }
   // Announcements stay on everyone's home page while they show.
   if (target_type === "announcement") return "/";
+  if (target_type === "mentoring_session") return "/sessions";
   return `${TARGETS[target_type].page}/${target_id}`;
 }
 
@@ -116,7 +126,10 @@ export function NotificationRows({ notifications, onOpen, unreadOnly = false }: 
                 // left alone while an answer is written, and is read again when that ends.
                 if (target_type !== "conversation" || !isAnswering(queryClient)) {
                   void queryClient.invalidateQueries({
-                    queryKey: target_type === "article" ? [data] : [data, target_id],
+                    queryKey:
+                      target_type === "article" || target_type === "mentoring_session"
+                        ? [data]
+                        : [data, target_id],
                   });
                 }
                 onOpen?.();

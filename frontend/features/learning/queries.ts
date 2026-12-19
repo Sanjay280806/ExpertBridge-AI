@@ -7,6 +7,7 @@ import type {
   Interests,
   LearningModule,
   LearningModuleDetail,
+  LearningPath,
   LearningProgress,
   MyAssignment,
   QuizResult,
@@ -71,6 +72,14 @@ export function useModule(id: string) {
   return useQuery({
     queryKey: ["learning", "modules", id],
     queryFn: () => api<LearningModuleDetail>(`/learning/modules/${id}`),
+  });
+}
+
+/** Published paths with your progress (slice 7.5). */
+export function usePaths() {
+  return useQuery({
+    queryKey: ["learning", "paths"],
+    queryFn: () => api<LearningPath[]>("/learning/paths"),
   });
 }
 

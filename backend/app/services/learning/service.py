@@ -16,6 +16,7 @@ from app.models import (
     LearningLesson,
     LearningModule,
     LessonProgress,
+    ModulePrerequisite,
     QuizAttempt,
     Skill,
     SkillAssessment,
@@ -427,6 +428,19 @@ def _failed_quizzes(db: Session, current: CurrentUser) -> dict[uuid.UUID, tuple[
     return latest
 
 
+def prerequisite_map(db: Session) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """For each module, the modules to complete before it (slice 7.5)."""
+    found: dict[uuid.UUID, list[uuid.UUID]] = {}
+    rows = db.execute(
+        select(ModulePrerequisite.module_id, ModulePrerequisite.prerequisite_id)
+        .join(LearningModule, LearningModule.id == ModulePrerequisite.prerequisite_id)
+        .order_by(LearningModule.title)
+    )
+    for module_id, prerequisite_id in rows:
+        found.setdefault(module_id, []).append(prerequisite_id)
+    return found
+
+
 def recommendations(
     db: Session, current: CurrentUser
 ) -> list[tuple[rules.Recommendation, ModuleView]]:
@@ -448,6 +462,7 @@ def recommendations(
         for skill, own in list_skills(db, current)
     ]
     views = {view.module.id: view for view in list_modules(db, current)}
+    before = prerequisite_map(db)
     options = [
         rules.ModuleOption(
             view.module.id,
@@ -456,6 +471,7 @@ def recommendations(
             view.module.difficulty,
             completed=bool(view.enrollment and view.enrollment.status == "completed"),
             enrolled=view.enrollment is not None,
+            prerequisites=tuple(before.get(view.module.id, ())),
         )
         for view in views.values()
     ]

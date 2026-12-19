@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Columns, Section } from "@/features/dashboard/section";
 import { ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { DAYS, timeZones, useTimeZone } from "@/lib/time-zones";
 import type { Availability, MentorProfile, MentorRequest } from "@/types/api";
 
 import { REQUEST_STATUS } from "./parts";
@@ -196,6 +197,17 @@ function ProfileForm({ profile }: { profile: MentorProfile }) {
   const [tags, setTags] = useState(profile.expertise_tags.join(", "));
   const [availability, setAvailability] = useState<Availability>(profile.availability_status);
   const [hours, setHours] = useState(profile.working_hours ?? "");
+  const zone = useTimeZone();
+  const [hasSchedule, setHasSchedule] = useState(!!profile.schedule);
+  const [schedule, setSchedule] = useState(
+    profile.schedule ?? { days: [0, 1, 2, 3, 4], start: "09:00", end: "17:00", time_zone: zone },
+  );
+  const scheduleProblem =
+    hasSchedule &&
+    (schedule.days.length === 0 ||
+      !schedule.start ||
+      !schedule.end ||
+      schedule.start === schedule.end);
   const [accepting, setAccepting] = useState(profile.accepting_requests);
   const [problems, setProblems] = useState<Problems>({});
 
@@ -213,12 +225,13 @@ function ProfileForm({ profile }: { profile: MentorProfile }) {
     if (hours.trim().length > MAX_HOURS)
       found.working_hours = `Use at most ${MAX_HOURS} characters`;
     setProblems(found);
-    if (Object.keys(found).length > 0) return;
+    if (Object.keys(found).length > 0 || scheduleProblem) return;
     save.mutate({
       bio: bio.trim(),
       expertise_tags: list,
       availability_status: availability,
       working_hours: hours.trim() || null,
+      schedule: hasSchedule ? schedule : null,
       accepting_requests: accepting,
     });
   }
@@ -273,8 +286,81 @@ function ProfileForm({ profile }: { profile: MentorProfile }) {
           aria-invalid={!!problems.working_hours || undefined}
           onChange={(event) => setHours(event.target.value)}
         />
+        <FieldDescription>In your own words, for juniors to read.</FieldDescription>
         {problems.working_hours && <FieldError>{problems.working_hours}</FieldError>}
       </Field>
+      <fieldset className="space-y-3">
+        <label className="flex w-fit items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={hasSchedule}
+            aria-describedby={`${id}-schedule-help`}
+            onChange={(event) => setHasSchedule(event.target.checked)}
+          />
+          I have regular working hours
+        </label>
+        <p id={`${id}-schedule-help`} className="text-sm text-muted-foreground">
+          Shown to juniors who ask for a session. If your organisation chooses so, new tickets go
+          first to mentors who are at work.
+        </p>
+        {hasSchedule && (
+          <>
+            <div role="group" aria-label="Working days" className="flex flex-wrap gap-3">
+              {DAYS.map((name, day) => (
+                <label key={name} className="flex items-center gap-1.5 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={schedule.days.includes(day)}
+                    onChange={(event) =>
+                      setSchedule({
+                        ...schedule,
+                        days: event.target.checked
+                          ? [...schedule.days, day].toSorted()
+                          : schedule.days.filter((item) => item !== day),
+                      })
+                    }
+                  />
+                  {name}
+                </label>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(["start", "end"] as const).map((part) => (
+                <Field key={part}>
+                  <FieldLabel htmlFor={`${id}-${part}`}>
+                    {part === "start" ? "From" : "Until"}
+                  </FieldLabel>
+                  <Input
+                    id={`${id}-${part}`}
+                    type="time"
+                    value={schedule[part]}
+                    onChange={(event) => setSchedule({ ...schedule, [part]: event.target.value })}
+                  />
+                </Field>
+              ))}
+            </div>
+            <Field>
+              <FieldLabel htmlFor={`${id}-zone`}>Time zone</FieldLabel>
+              <NativeSelect
+                id={`${id}-zone`}
+                value={schedule.time_zone}
+                onChange={(event) => setSchedule({ ...schedule, time_zone: event.target.value })}
+              >
+                {timeZones([schedule.time_zone]).map((name) => (
+                  <NativeSelectOption key={name} value={name}>
+                    {name.replaceAll("_", " ")}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+            {scheduleProblem && (
+              <FieldError>Choose at least one day, and two different times.</FieldError>
+            )}
+          </>
+        )}
+      </fieldset>
       <label className="flex w-fit items-center gap-2 text-sm">
         <input
           type="checkbox"

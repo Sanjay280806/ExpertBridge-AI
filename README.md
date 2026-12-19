@@ -130,7 +130,7 @@ A private browser window lets you stay signed in as two people at once. You then
 - **News arrives by itself.** Open pages ask the server at intervals: the bell and an open ticket every 15 seconds, a chat with an open ticket and the ticket lists every 30 seconds, and the home page every minute. They stop in a background tab, and when nobody has touched the page for 30 minutes.
 - **The home page** shows your role and team, quick links, open tickets, recent mentor feedback, recent conversations and notifications. Mentors also see the tickets that wait for their answer, the queue with counts, and their workload.
 
-Notifications are only in the application. There is no email yet.
+Notifications are in the application. Email is off until `SMTP_HOST` is set. To try it with a test inbox at <http://localhost:8025>, follow the email part of `.env.example`.
 
 ## Add knowledge documents
 
@@ -260,7 +260,7 @@ After both ways, start again with the second and third command from [Start the p
 
 All six phases of the plan are built. What is still limited:
 
-- **No email.** Invitations and password reset links are shown to an administrator, who passes them on (D22). People see notifications in the app only.
+- **Email is off by default.** Without a mail server, invitation and password reset links are shown to an administrator, who passes them on (D22). See the email part of `.env.example`.
 - **Scripts in the content security policy.** The website allows inline scripts, which Next.js needs; other parts of the policy are strict. See [docs/security-review.md](docs/security-review.md).
 - **Scanned PDFs** without selectable text cannot be read.
 - **The AI model** is only as good as the server it runs on. Without one, the application runs in limited mode.

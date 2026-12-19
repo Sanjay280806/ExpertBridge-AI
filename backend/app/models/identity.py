@@ -51,6 +51,11 @@ class User(Base):
     onboarding_completed: Mapped[bool] = mapped_column(default=False, server_default="false")
     # The day the person started, which they may correct (spec §7.1).
     onboarding_date: Mapped[date | None]
+    # An IANA name such as "Asia/Kolkata" (slice 7.1). Empty: the browser's own time zone.
+    time_zone: Mapped[str | None] = mapped_column(String(64))
+    # The language of the interface, and of AI answers (slice 7.6). "auto": as the question.
+    language: Mapped[str] = mapped_column(String(10), default="en", server_default="en")
+    answer_language: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), index=True
     )
@@ -177,7 +182,7 @@ class Invitation(Base):
 class PasswordReset(Base):
     """A single-use, expiring link to choose a new password (slice 6.2, D22).
 
-    An administrator issues it and passes it on, since the application does not send email yet.
+    An administrator issues it, or the person asks for it by email when email is set up (slice 7.7).
     Only a keyed hash of the token is stored. Using it ends every session of the person.
     """
 
