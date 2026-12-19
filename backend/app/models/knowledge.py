@@ -49,6 +49,8 @@ class Category(Base):
         ForeignKey("categories.id", ondelete="RESTRICT")
     )
     active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # Extra words that suggest this category for a question (slice 6.4), beside built-in ones.
+    keywords: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     created_at: Mapped[created]
 
 

@@ -1,0 +1,25 @@
+# HTTPS in front of the website (slice 6.12). The API is reached only through the website's
+# server, which forwards /api to the backend on the private network.
+{$SITE_ADDRESS} {
+	tls {$CADDY_TLS}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# The website waits up to 300 seconds for an AI answer; Caddy must not cut it off sooner.
+	reverse_proxy frontend:3000 {
+		transport http {
+			read_timeout 310s
+			write_timeout 310s
+		}
+	}
+
+	# Uploads above 25 MB are refused here already (the API's own limit is lower).
+	request_body {
+		max_size 25MB
+	}
+}

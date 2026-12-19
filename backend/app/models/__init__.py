@@ -1,5 +1,6 @@
 """Importing this package registers every table, which Alembic relies on."""
 
+from app.models.announcement import Announcement
 from app.models.article import (
     KnowledgeArticle,
     KnowledgeArticleReview,
@@ -13,7 +14,17 @@ from app.models.base import Base, utcnow
 from app.models.conversation import Conversation, Message, MessageSource
 from app.models.evaluation import EvaluationRun
 from app.models.feedback import AnswerReport, MessageFeedback
-from app.models.identity import AuditLog, Department, Role, Team, User, UserRole, UserSession
+from app.models.identity import (
+    AuditLog,
+    Department,
+    Invitation,
+    PasswordReset,
+    Role,
+    Team,
+    User,
+    UserRole,
+    UserSession,
+)
 from app.models.knowledge import (
     Category,
     KnowledgeAccessGrant,
@@ -42,6 +53,7 @@ from app.models.settings import AppSetting
 from app.models.ticket import (
     MentorAssignment,
     MentorProfile,
+    RoutingRule,
     Tag,
     Ticket,
     TicketAttachment,
@@ -53,6 +65,7 @@ from app.models.ticket import (
 
 __all__ = [
     "AIAnswerReview",
+    "Announcement",
     "AnswerReport",
     "AppSetting",
     "ArticleFeedback",
@@ -65,6 +78,7 @@ __all__ = [
     "Conversation",
     "Department",
     "EvaluationRun",
+    "Invitation",
     "KnowledgeAccessGrant",
     "KnowledgeArticle",
     "KnowledgeArticleReview",
@@ -85,9 +99,11 @@ __all__ = [
     "MessageSource",
     "Notification",
     "NotificationPreference",
+    "PasswordReset",
     "QuizAttempt",
     "QuizQuestion",
     "Role",
+    "RoutingRule",
     "Skill",
     "SkillAssessment",
     "Tag",

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import Db, SignedIn, check_origin
+from app.core.client_ip import client_ip
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.security import (
@@ -15,8 +16,19 @@ from app.core.security import (
     read_refresh_token,
     refresh_token,
 )
-from app.schemas import LoginIn, Me
-from app.services import auth
+from app.schemas import (
+    AcceptInvitationIn,
+    ForgotPasswordIn,
+    ForgotPasswordOut,
+    InvitationLookupOut,
+    LoginIn,
+    Me,
+    RegisterIn,
+    RegistrationOut,
+    ResetLookupOut,
+    ResetPasswordIn,
+)
+from app.services import auth, password_reset, people_admin
 
 router = APIRouter(tags=["auth"])
 
@@ -53,7 +65,7 @@ def _clear_cookies(response: Response) -> None:
 
 @router.post("/auth/login", dependencies=[Depends(check_origin)])
 def login(body: LoginIn, request: Request, response: Response, db: Db) -> Me:
-    client = request.client.host if request.client else "unknown"
+    client = client_ip(request)
     tokens = auth.login(db, body.email, body.password, client)
     _set_cookies(response, tokens)
     return Me.of(auth.load_session(db, tokens.session.id))
@@ -92,3 +104,78 @@ def logout(response: Response, db: Db, current: SignedIn) -> None:
 @router.get("/users/me")
 def me(current: SignedIn) -> Me:
     return Me.of(current)
+
+
+def _client(request: Request) -> str:
+    return client_ip(request)
+
+
+# --- Invitations and self-registration (slice 6.1) ---------------------------------------------
+
+
+@router.get("/auth/invitations/{token}")
+def invitation(token: str, db: Db) -> InvitationLookupOut:
+    """Who the link is for. `404 INVITATION_INVALID` for a used, expired or withdrawn link."""
+    found = people_admin.find_invitation(db, token)
+    return InvitationLookupOut(
+        name=found.name,
+        email=found.email,
+        role=found.role,
+        team=found.team.name if found.team else None,
+        expires_at=found.expires_at,
+    )
+
+
+@router.post("/auth/invitations/{token}/accept", dependencies=[Depends(check_origin)])
+def accept_invitation(
+    token: str, body: AcceptInvitationIn, request: Request, response: Response, db: Db
+) -> Me:
+    """Sets the password, uses up the link and signs the new person in."""
+    tokens = people_admin.accept(db, token, body.password, _client(request))
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))
+
+
+@router.get("/auth/registration")
+def registration(db: Db) -> RegistrationOut:
+    """Whether the sign-in page offers to create an account."""
+    return RegistrationOut(enabled=people_admin.registration_open(db))
+
+
+@router.post("/auth/register", status_code=201, dependencies=[Depends(check_origin)])
+def register(body: RegisterIn, request: Request, response: Response, db: Db) -> Me:
+    """Creates a junior account, only while self-registration is on (`403` otherwise)."""
+    tokens = people_admin.register(db, body.name, body.email, body.password, _client(request))
+    _set_cookies(response, tokens)
+    return Me.of(auth.load_session(db, tokens.session.id))
+
+
+# --- Password resets (slice 6.2) ---------------------------------------------------------------
+
+FORGOT_ANSWER = (
+    "If this email belongs to an active account, an administrator has been told. They will "
+    "confirm it is you and give you a link to choose a new password."
+)
+
+
+@router.post("/auth/forgot-password", status_code=202, dependencies=[Depends(check_origin)])
+def forgot_password(body: ForgotPasswordIn, request: Request, db: Db) -> ForgotPasswordOut:
+    """The same answer whether or not the email exists. Administrators are told in the app."""
+    password_reset.request(db, body.email, _client(request))
+    return ForgotPasswordOut(message=FORGOT_ANSWER)
+
+
+@router.get("/auth/password-resets/{token}")
+def reset_link(token: str, db: Db) -> ResetLookupOut:
+    """Who the link is for. `404 RESET_LINK_INVALID` for a used, expired or unknown link."""
+    found = password_reset.find(db, token)
+    return ResetLookupOut(name=found.user.name, email=found.user.email, expires_at=found.expires_at)
+
+
+@router.post("/auth/password-resets/{token}", status_code=204, dependencies=[Depends(check_origin)])
+def reset_password(
+    token: str, body: ResetPasswordIn, request: Request, response: Response, db: Db
+) -> None:
+    """Sets the new password and ends every session, so the person signs in again."""
+    password_reset.use(db, token, body.password, _client(request))
+    _clear_cookies(response)

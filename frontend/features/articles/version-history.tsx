@@ -106,7 +106,10 @@ function VersionRow({ version, isCurrent }: { version: ArticleVersion; isCurrent
         </time>
       </p>
       <p className="wrap-break-word whitespace-pre-wrap">
-        {version.change_summary ?? "The first approved version"}
+        {version.change_summary ??
+          (version.version === 1
+            ? "The first approved version"
+            : "What changed is shown to the author, the owner and reviewers")}
       </p>
       <p className="text-xs text-muted-foreground">
         Changed by {version.changed_by.name}

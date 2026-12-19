@@ -9,10 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
     admin,
+    analytics,
+    announcements,
     answers,
     articles,
+    audit,
     auth,
     conversations,
+    escalation,
     knowledge,
     learning,
     learning_assign,
@@ -20,7 +24,10 @@ from app.api.v1 import (
     learning_progress,
     mentors,
     notifications,
+    people,
+    privacy,
     profile,
+    search,
     system,
     tickets,
 )
@@ -74,6 +81,13 @@ def create_app() -> FastAPI:
         learning_progress,
         profile,
         admin,
+        people,
+        escalation,
+        announcements,
+        audit,
+        privacy,
+        analytics,
+        search,
     ):
         api.include_router(module.router)
     app.include_router(api)

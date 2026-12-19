@@ -24,12 +24,14 @@ from app.models import (
     ArticleFeedback,
     ArticleFlag,
     EvaluationRun,
+    Invitation,
     KnowledgeAccessGrant,
     KnowledgeArticle,
     KnowledgeArticleReview,
     KnowledgeArticleVersion,
     KnowledgeSource,
     Message,
+    Role,
     Team,
     Ticket,
     TicketEvent,
@@ -562,10 +564,15 @@ class NextVersion(ArticleLink):
 
 
 class ArticleVersionOut(BaseModel):
-    """An approved version. Its text is only for people who write or review the article."""
+    """An approved version. Its text is only for people who write or review the article.
+
+    So are the title and the change summary of every earlier version: an earlier version may have
+    been for fewer people, and these can name a customer too. Others see the live version's title,
+    and who changed and approved each version, and when.
+    """
 
     version: int
-    title: str
+    title: str | None
     change_summary: str | None
     changed_by: Person
     approved_by: Person | None
@@ -574,11 +581,14 @@ class ArticleVersionOut(BaseModel):
     body_markdown: str | None
 
     @classmethod
-    def of(cls, version: KnowledgeArticleVersion, *, with_text: bool) -> "ArticleVersionOut":
+    def of(
+        cls, version: KnowledgeArticleVersion, *, with_text: bool, live: bool
+    ) -> "ArticleVersionOut":
+        shown = with_text or live
         return cls(
             version=version.version_number,
-            title=version.title,
-            change_summary=version.change_summary,
+            title=version.title if shown else None,
+            change_summary=version.change_summary if shown else None,
             changed_by=Person.model_validate(version.changed_by),
             approved_by=Person.model_validate(version.approver) if version.approver else None,
             approved_at=version.created_at,
@@ -969,7 +979,8 @@ class TicketIn(BaseModel):
 
     title: _text(200, 3)
     description: _text(5000, 3)
-    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    # Left out: the organisation's default priority (slice 6.4), normal unless changed.
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
     # Urgent needs a reason, and is not a promise of an immediate answer (D18).
     urgent_reason: _text(1000, 3) | None = None
     category_id: uuid.UUID | None = None
@@ -1315,6 +1326,8 @@ class TicketFormOptions(BaseModel):
     categories: list[CategoryOut]
     teams: list[TeamOut]
     mentors: list[MentorOut]
+    # The organisation's default priority (slice 6.4), preselected in the form.
+    default_priority: Literal["low", "normal", "high"] = "normal"
 
 
 class TicketEventOut(BaseModel):
@@ -1372,6 +1385,11 @@ NotificationType = Literal[
     "mentor_request_received",
     "mentor_request_accepted",
     "mentor_request_declined",
+    "password_reset_requested",
+    "password_changed",
+    "mentor_assigned",
+    "mentee_assigned",
+    "announcement",
 ]
 
 
@@ -1381,7 +1399,15 @@ class NotificationOut(Schema):
     title: str
     body: str
     # What opens on a click. Opening it checks access again.
-    target_type: Literal["ticket", "article", "conversation", "learning_module", "mentor_request"]
+    target_type: Literal[
+        "ticket",
+        "article",
+        "conversation",
+        "learning_module",
+        "mentor_request",
+        "user",
+        "announcement",
+    ]
     target_id: uuid.UUID
     read_at: datetime | None
     created_at: datetime
@@ -1941,9 +1967,78 @@ class ReviewerPanel(BaseModel):
     reported_articles: int
 
 
+class AnnouncementOut(BaseModel):
+    """What everyone sees on the home page (slice 6.5)."""
+
+    id: uuid.UUID
+    title: str
+    body: str
+    starts_at: datetime
+    ends_at: datetime | None
+    author: Person | None
+
+    @classmethod
+    def of(cls, item: Any) -> "AnnouncementOut":
+        return cls(
+            id=item.id,
+            title=item.title,
+            body=item.body,
+            starts_at=item.starts_at,
+            ends_at=item.ends_at,
+            author=Person.model_validate(item.created_by) if item.created_by else None,
+        )
+
+
+class AnnouncementAdminOut(AnnouncementOut):
+    status: Literal["scheduled", "showing", "ended", "withdrawn"]
+    notified_at: datetime | None
+    withdrawn_at: datetime | None
+    created_at: datetime
+
+    @classmethod
+    def of_admin(cls, item: Any, status: str) -> "AnnouncementAdminOut":
+        return cls(
+            **AnnouncementOut.of(item).model_dump(),
+            status=status,
+            notified_at=item.notified_at,
+            withdrawn_at=item.withdrawn_at,
+            created_at=item.created_at,
+        )
+
+
+class AnnouncementIn(BaseModel):
+    """Without `starts_at`, or with a time already past, it starts now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: _text(200)
+    body: _text(5000)
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+
+
+class AnnouncementPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: _text(200) | None = None
+    body: _text(5000) | None = None
+    starts_at: AwareDatetime | None = None
+    # `null` removes the end.
+    ends_at: AwareDatetime | None = None
+
+    @field_validator("title", "body", "starts_at")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
 class DashboardOut(BaseModel):
     """Each part is present only when the signed-in user's roles allow it."""
 
+    # For everyone (slice 6.5): announcements showing now, newest first.
+    announcements: list[AnnouncementOut] = []
     employee: JuniorPanel
     mentor: MentorPanel | None
     reviewer: ReviewerPanel | None
@@ -2019,3 +2114,676 @@ class IngestionHealthOut(BaseModel):
     worker_status: ComponentStatus
     counts: dict[str, int]
     failed: PageOf[KnowledgeSourceOut]
+
+
+# --- People (slice 6.1) ------------------------------------------------------------------------
+
+# Long rather than complicated: 12 characters or more, as NIST SP 800-63B suggests.
+NewPassword = Annotated[str, Field(min_length=12, max_length=200)]
+RoleChoice = Literal["junior", "mentor", "reviewer", "admin"]
+
+
+def _valid_email(value: str) -> str:
+    if not EMAIL.match(value):
+        raise ValueError("Enter a valid email address.")
+    return value.lower()
+
+
+class DepartmentRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class AdminUserOut(BaseModel):
+    """What an administrator sees about a person: no conversations, tickets or progress (D17)."""
+
+    id: uuid.UUID
+    name: str
+    email: str
+    job_title: str | None
+    experience_level: str | None
+    roles: list[str]
+    team: TeamOut | None
+    # The team's department, or the person's own without a team (slice 6.3).
+    department: DepartmentRef | None
+    # A junior's active mentor, and a mentor's expertise tags (slice 6.3).
+    mentor: Person | None
+    expertise_tags: list[str]
+    is_active: bool
+    is_demo: bool
+    onboarding_completed: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+    @classmethod
+    def of(
+        cls,
+        user: User,
+        mentor: User | None = None,
+        expertise_tags: list[str] | None = None,
+    ) -> "AdminUserOut":
+        department = user.team.department if user.team else user.department
+        return cls(
+            id=user.id,
+            name=user.name,
+            email=user.email,
+            job_title=user.job_title,
+            experience_level=user.experience_level,
+            roles=[role.name for role in user.roles],
+            team=TeamOut.of(user.team) if user.team else None,
+            department=DepartmentRef(id=department.id, name=department.name)
+            if department
+            else None,
+            mentor=Person.model_validate(mentor) if mentor else None,
+            expertise_tags=expertise_tags or [],
+            is_active=user.is_active,
+            is_demo=is_demo_account(user.email),
+            onboarding_completed=user.onboarding_completed,
+            created_at=user.created_at,
+            last_login_at=user.last_login_at,
+        )
+
+
+class RoleOut(BaseModel):
+    name: str
+    description: str
+
+    @classmethod
+    def of(cls, role: Role) -> "RoleOut":
+        return cls(name=role.name, description=role.description)
+
+
+class PeopleOptionsOut(BaseModel):
+    roles: list[RoleOut]
+    teams: list[TeamOut]
+    departments: list[DepartmentRef]
+    # Active people with the mentor role, to choose a junior's mentor (slice 6.3).
+    mentors: list[Person]
+
+
+class AdminUserIn(BaseModel):
+    """Only the fields sent change. Roles and teams are changed in slice 6.3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(200, 1) | None = None
+    email: _text(320, 3) | None = None
+    job_title: _text(200, 0) | None = None
+    experience_level: _text(50, 0) | None = None
+
+    @field_validator("name", "email")
+    @classmethod
+    def _required(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+    @field_validator("job_title", "experience_level")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class InvitationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: _text(320, 3)
+    name: _text(200, 1)
+    role: RoleChoice = "junior"
+    team_id: uuid.UUID | None = None
+    job_title: _text(200, 0) | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+    @field_validator("job_title")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class InvitationOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str
+    role: str
+    team: TeamOut | None
+    job_title: str | None
+    invited_by: Person | None
+    created_at: datetime
+    expires_at: datetime
+    status: Literal["pending", "expired", "accepted", "revoked"]
+
+    @classmethod
+    def of(cls, invitation: Invitation, status: str) -> "InvitationOut":
+        return cls(
+            id=invitation.id,
+            email=invitation.email,
+            name=invitation.name,
+            role=invitation.role,
+            team=TeamOut.of(invitation.team) if invitation.team else None,
+            job_title=invitation.job_title,
+            invited_by=Person.model_validate(invitation.invited_by)
+            if invitation.invited_by
+            else None,
+            created_at=invitation.created_at,
+            expires_at=invitation.expires_at,
+            status=status,
+        )
+
+
+class InvitationCreatedOut(InvitationOut):
+    """The link is shown once. Only a hash of it is stored."""
+
+    link: str
+
+
+class InvitationLookupOut(BaseModel):
+    """What the invited person sees before choosing a password."""
+
+    name: str
+    email: str
+    role: str
+    team: str | None
+    expires_at: datetime
+
+
+class AcceptInvitationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: NewPassword
+
+
+class RegisterIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(200, 1)
+    email: _text(320, 3)
+    password: NewPassword
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _valid_email(value)
+
+
+class RegistrationOut(BaseModel):
+    enabled: bool
+
+
+class RegistrationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+# --- Password resets (slice 6.2) ---------------------------------------------------------------
+
+
+class ForgotPasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: _text(320, 3)
+
+
+class ForgotPasswordOut(BaseModel):
+    """The same whether or not the email belongs to an account."""
+
+    message: str
+
+
+class ResetLinkOut(BaseModel):
+    """Shown once to the administrator. Only a hash is stored."""
+
+    link: str
+    expires_at: datetime
+
+
+class ResetLookupOut(BaseModel):
+    """What the person sees before choosing a new password."""
+
+    name: str
+    email: str
+    expires_at: datetime
+
+
+class ResetPasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: NewPassword
+
+
+# --- Roles, teams and mentors (slice 6.3) ------------------------------------------------------
+
+
+class RolesIn(BaseModel):
+    """The complete set of roles the person should have. At least one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: Annotated[list[RoleChoice], Field(min_length=1, max_length=4)]
+
+
+class PersonTeamIn(BaseModel):
+    """A team brings its department. Without a team, a department may be given on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    team_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+
+
+class MentorIn(BaseModel):
+    """`null` ends the junior's mentor relationship."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mentor_user_id: uuid.UUID | None
+
+
+class ExpertiseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expertise_tags: Annotated[list[_text(50)], Field(max_length=20)]
+
+
+class DepartmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100)
+    description: _text(1000, 0) = ""
+
+
+class DepartmentPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100) | None = None
+    description: _text(1000, 0) | None = None
+
+    @field_validator("name", "description")
+    @classmethod
+    def _not_null(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class DepartmentOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    teams: int
+    people: int
+
+
+class TeamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100)
+    department_id: uuid.UUID
+    description: _text(1000, 0) = ""
+
+
+class TeamPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100) | None = None
+    department_id: uuid.UUID | None = None
+    description: _text(1000, 0) | None = None
+
+    @field_validator("name", "department_id", "description")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class TeamAdminOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    department: DepartmentRef
+    members: int
+
+
+# --- Categories, tags, routing and escalation settings (slice 6.4) ------------------------------
+
+Keywords = Annotated[list[_text(50)], Field(max_length=30)]
+
+
+class CategoryAdminOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    # Extra words that suggest this category for a question.
+    keywords: list[str]
+    active: bool
+    tickets: int
+    rules: int
+
+
+class CategoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100)
+    description: _text(1000, 0) = ""
+    keywords: Keywords = []
+
+
+class CategoryPatch(BaseModel):
+    """Only the fields sent change. `active: false` keeps every record that uses it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(100) | None = None
+    description: _text(1000, 0) | None = None
+    keywords: Keywords | None = None
+    active: StrictBool | None = None
+
+    @field_validator("name", "description", "keywords", "active")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class TagAdminOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    tickets: int
+    articles: int
+
+
+class TagRenameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _text(30)
+
+
+class TagMergeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    into_id: uuid.UUID
+
+
+class EscalationSettingsOut(BaseModel):
+    unresolved_attempts: int
+    default_priority: Literal["low", "normal", "high"]
+    team_leads_manage: bool
+
+
+class EscalationSettingsIn(BaseModel):
+    """Only the fields sent change. Urgent cannot be the default: it needs a reason (D18)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    unresolved_attempts: Annotated[int, Field(ge=2, le=10)] | None = None
+    default_priority: Literal["low", "normal", "high"] | None = None
+    team_leads_manage: StrictBool | None = None
+
+    @field_validator("unresolved_attempts", "default_priority", "team_leads_manage")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class RuleCategory(BaseModel):
+    id: uuid.UUID
+    name: str
+    active: bool
+
+
+class RoutingRuleOut(BaseModel):
+    id: uuid.UUID
+    position: int
+    category: RuleCategory | None
+    tag: str | None
+    mentor: Person
+    active: bool
+    created_at: datetime
+
+    @classmethod
+    def of(cls, rule: Any) -> "RoutingRuleOut":
+        category = rule.category
+        return cls(
+            id=rule.id,
+            position=rule.position,
+            category=RuleCategory(id=category.id, name=category.name, active=category.active)
+            if category
+            else None,
+            tag=rule.tag,
+            mentor=Person.model_validate(rule.mentor),
+            active=rule.active,
+            created_at=rule.created_at,
+        )
+
+
+class RoutingRuleIn(BaseModel):
+    """A category, a tag, or both, and the mentor who gets matching tickets."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: uuid.UUID | None = None
+    tag: _text(30) | None = None
+    mentor_user_id: uuid.UUID
+
+
+class RoutingRulePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    active: StrictBool | None = None
+    position: Annotated[int, Field(ge=1, le=10_000)] | None = None
+
+    @field_validator("active", "position")
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+
+class TeamMemberOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    job_title: str | None
+    mentor: Person | None
+
+
+class TeamMentorChoice(BaseModel):
+    id: uuid.UUID
+    name: str
+    job_title: str | None
+    # Routing rules of a team lead may only send tickets to mentors of their own team.
+    in_team: bool
+
+
+class TeamLeadOut(BaseModel):
+    """What a team lead manages, while the organisation allows it (slice 6.4)."""
+
+    team: TeamOut
+    members: list[TeamMemberOut]
+    mentors: list[TeamMentorChoice]
+    categories: list[CategoryOut]
+
+
+# --- Audit log and configuration (slice 6.6) ----------------------------------------------------
+
+
+class AuditActor(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class AuditEntryOut(BaseModel):
+    """One entry. `facts` holds IDs and small values, never message text."""
+
+    id: uuid.UUID
+    action: str
+    entity_type: str
+    entity_id: uuid.UUID | None
+    # The document's title, the person's name and so on; null for tickets and conversations.
+    entity_name: str | None
+    # Null for the system, or for a person whose account was removed.
+    actor: AuditActor | None
+    facts: dict[str, Any]
+    created_at: datetime
+
+
+class AuditFiltersOut(BaseModel):
+    actions: list[str]
+    entity_types: list[str]
+
+
+class SecretStatus(BaseModel):
+    name: str
+    set: bool
+
+
+class ConfigurationOut(BaseModel):
+    """Read-only. Never a secret's value or a service address."""
+
+    environment: str
+    ai: dict[str, Any]
+    file_storage: str = "local"
+    secrets: list[SecretStatus]
+    limits: dict[str, Any]
+    settings: dict[str, Any]
+
+
+# --- Privacy and retention (slice 6.7) ----------------------------------------------------------
+
+RetentionDays = Annotated[int, Field(ge=0, le=3650)]
+
+
+class PrivacyPolicyOut(BaseModel):
+    """Days each kind of record is kept; 0 keeps it for ever."""
+
+    conversation_days: int
+    notification_days: int
+    closed_ticket_days: int
+    audit_days: int
+    # Decision D17: off by default. When on, every opening is audited.
+    admin_private_access: bool
+
+
+class PrivacyPolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_days: RetentionDays | None = None
+    notification_days: RetentionDays | None = None
+    closed_ticket_days: RetentionDays | None = None
+    # At least 90 days, so a change cannot wipe the trail of who changed it.
+    audit_days: Annotated[int, Field(ge=0, le=3650)] | None = None
+    admin_private_access: StrictBool | None = None
+
+    @field_validator(
+        "conversation_days",
+        "notification_days",
+        "closed_ticket_days",
+        "audit_days",
+        "admin_private_access",
+    )
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("This field cannot be empty.")
+        return value
+
+    @field_validator("audit_days")
+    @classmethod
+    def _keep_some_audit(cls, value: int) -> int:
+        if 0 < value < 90:
+            raise ValueError("Keep the audit log for at least 90 days, or for ever (0).")
+        return value
+
+
+class RetentionCountsOut(BaseModel):
+    """What the job removes or anonymises now, or would with `dry_run`."""
+
+    dry_run: bool
+    conversations: int
+    notifications: int
+    tickets: int
+    audit_entries: int
+
+
+class PrivateConversationOut(BaseModel):
+    """A conversation opened by an administrator under the access policy. Read-only."""
+
+    id: uuid.UUID
+    title: str
+    owner: Person
+    created_at: datetime
+    messages: list[dict[str, Any]]
+
+
+# --- Analytics (slices 6.8 and 6.9). Definitions: docs/analytics.md -----------------------------
+
+
+class PersonalAnalyticsOut(BaseModel):
+    """Only the signed-in person's own records. `mentor` only for mentors."""
+
+    employee: dict[str, Any]
+    mentor: dict[str, Any] | None
+
+
+class MeasureOut(BaseModel):
+    """One §4.2 measure. `hidden` when it covers fewer than `min_group` records."""
+
+    model_config = ConfigDict(extra="allow")
+
+    key: str
+    label: str
+    unit: str
+    value: float | int | None
+    hidden: bool
+
+
+class OrganisationAnalyticsOut(BaseModel):
+    period: Literal["30d", "90d", "365d"]
+    since: datetime
+    # Null for the whole organisation.
+    team: dict[str, Any] | None
+    min_group: int
+    measures: list[MeasureOut]
+    weekly: list[dict[str, Any]]
+    unresolved: dict[str, Any]
+    articles: dict[str, Any]
+    # Organisation-wide only: documents belong to no team.
+    ingestion: dict[str, Any] | None
+    ai_quality: list[dict[str, Any]]
+
+
+# --- Search everything (slice 6.10) -------------------------------------------------------------
+
+
+class SearchHit(BaseModel):
+    id: str
+    title: str
+    detail: str
+    href: str
+
+
+class SearchGroup(BaseModel):
+    kind: Literal["articles", "conversations", "tickets", "modules", "mentors"]
+    label: str
+    # Everything the person may open that matches, of which `items` are the first few.
+    total: int
+    items: list[SearchHit]
+
+
+class SearchOut(BaseModel):
+    query: str
+    groups: list[SearchGroup]
+    suggestions: list[str]

@@ -19,6 +19,7 @@ from app.models import (
     MentorProfile,
     Message,
     Role,
+    RoutingRule,
     Team,
     Ticket,
     TicketAttachment,
@@ -33,6 +34,7 @@ from app.models.review import NEEDS_CORRECTION
 from app.models.ticket import TICKET_STATUSES
 from app.schemas import AnswerFacts, AnswerReviewIn, ReviewIn, TicketIn
 from app.services import audit, registry, tags
+from app.services import settings as app_settings
 from app.services.auth import CurrentUser
 from app.services.files import CheckedFile
 from app.services.tickets import chat, notices, reviews, routing
@@ -467,8 +469,10 @@ def create(db: Session, current: CurrentUser, form: TicketIn) -> Ticket:
     _fill(db, current, ticket, form)
     db.add(ticket)
     db.flush()
-    _event(db, ticket, current.id, "created", None, {"status": "draft", "priority": form.priority})
-    audit.record(db, "ticket.created", "ticket", ticket.id, current.id, priority=form.priority)
+    _event(
+        db, ticket, current.id, "created", None, {"status": "draft", "priority": ticket.priority}
+    )
+    audit.record(db, "ticket.created", "ticket", ticket.id, current.id, priority=ticket.priority)
     if form.submit:
         _submit(db, current, ticket)
     _after_change(db, current, ticket, "submitted" if form.submit else None)
@@ -531,6 +535,24 @@ def _candidates(db: Session, ticket: Ticket) -> list[routing.Candidate]:
     ]
 
 
+def _rules(db: Session) -> tuple[routing.Rule, ...]:
+    """The organisation's active routing rules, in order (slice 6.4)."""
+    rows = db.scalars(
+        select(RoutingRule)
+        .where(RoutingRule.active)
+        .options(selectinload(RoutingRule.category))
+        .order_by(RoutingRule.position, RoutingRule.created_at)
+    )
+    return tuple(
+        routing.Rule(
+            category=rule.category.name if rule.category else None,
+            tag=rule.tag,
+            mentor_id=rule.mentor_user_id,
+        )
+        for rule in rows
+    )
+
+
 def _route(db: Session, ticket: Ticket) -> None:
     """The system chooses the mentor by fixed rules (routing.py), or leaves the ticket in the
     queue."""
@@ -543,6 +565,7 @@ def _route(db: Session, ticket: Ticket) -> None:
         preferred_mentor_id=ticket.preferred_mentor_id,
         preferred_team_id=ticket.preferred_team_id,
         preferred_team=team.name if team else None,
+        rules=_rules(db),
     )
     route = routing.choose(request, _candidates(db, ticket))
     ticket.routing_reason = route.reason
@@ -575,7 +598,7 @@ def _fill(db: Session, current: CurrentUser, ticket: Ticket, form: TicketIn) -> 
 
     ticket.title = form.title
     ticket.description = form.description
-    ticket.priority = form.priority
+    ticket.priority = form.priority or app_settings.get(db, app_settings.DEFAULT_PRIORITY)
     ticket.urgent_reason = form.urgent_reason
     ticket.category_id = form.category_id
     ticket.attempted_steps = form.attempted_steps

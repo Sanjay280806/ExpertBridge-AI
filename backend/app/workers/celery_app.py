@@ -20,6 +20,15 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     broker_transport_options={"visibility_timeout": 3600},
+    # Scheduled jobs (Phase 6). The worker runs the scheduler itself (`--beat`), so this small
+    # setup needs no extra container. Times are UTC.
+    timezone="UTC",
+    beat_schedule={
+        "publish-announcements": {"task": "publish_announcements", "schedule": 300.0},
+        # Once a day. With every retention period at 0 (the default) it removes nothing.
+        "apply-retention": {"task": "apply_retention", "schedule": 24 * 3600.0},
+    },
+    beat_schedule_filename="/tmp/celerybeat-schedule",  # noqa: S108
 )
 
 

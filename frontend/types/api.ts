@@ -14,7 +14,21 @@ export type Permission =
   /** Write articles: from a ticket they resolved, or without a ticket. */
   | "articles.propose"
   /** Approve or reject articles, never one they wrote, own or changed (decision D16). */
-  | "articles.review";
+  | "articles.review"
+  /** List, invite, edit and deactivate people, and switch self-registration (slice 6.1). */
+  | "users.manage"
+  /** Categories, tags, routing rules and escalation settings (slice 6.4). */
+  | "escalation.manage"
+  /** A reviewer leading a team, while the organisation allows team leads to manage (slice 6.4). */
+  | "team.lead"
+  /** Write announcements (slice 6.5). */
+  | "announcements.manage"
+  /** Search the audit log and see the configuration (slice 6.6). */
+  | "audit.view"
+  /** Retention and the access policy for private content (slice 6.7). */
+  | "privacy.manage"
+  /** Figures for the whole organisation (slice 6.9). */
+  | "analytics.view";
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -341,6 +355,8 @@ export type TicketFormOptions = {
   categories: Category[];
   teams: Team[];
   mentors: Mentor[];
+  /** The organisation's default, preselected in a new ticket (slice 6.4). */
+  default_priority: "low" | "normal" | "high";
 };
 
 export type Ticket = TicketSummary & {
@@ -500,8 +516,9 @@ export type ArticleTopics = {
 /** GET /knowledge/articles/{id}/versions: an approved version. Newest first. */
 export type ArticleVersion = {
   version: number;
-  title: string;
-  /** Null for the first version. */
+  /** Of an earlier version, only for the author, the owner and reviewers: it may name more. */
+  title: string | null;
+  /** Null for the first version, and for an earlier version as for its title. */
   change_summary: string | null;
   changed_by: Person;
   approved_by: Person | null;
@@ -616,7 +633,15 @@ export type NotificationType =
   | "learning_assigned"
   | "mentor_request_received"
   | "mentor_request_accepted"
-  | "mentor_request_declined";
+  | "mentor_request_declined"
+  /** For administrators: someone asked for a new password (slice 6.2). */
+  | "password_reset_requested"
+  /** Your password was changed with a reset link. */
+  | "password_changed"
+  /** An administrator chose your mentor, or made you someone's mentor (slice 6.3). */
+  | "mentor_assigned"
+  | "mentee_assigned"
+  | "announcement";
 
 /** Never holds the text of a reply, note or review: only what it is about and who acted. */
 export type AppNotification = {
@@ -625,7 +650,14 @@ export type AppNotification = {
   title: string;
   body: string;
   /** What opens on a click. The page checks access again. */
-  target_type: "ticket" | "article" | "conversation" | "learning_module" | "mentor_request";
+  target_type:
+    | "ticket"
+    | "article"
+    | "conversation"
+    | "learning_module"
+    | "mentor_request"
+    | "user"
+    | "announcement";
   target_id: string;
   /** Null while unread. */
   read_at: string | null;
@@ -658,6 +690,8 @@ export type MentorFeedback = {
 };
 
 export type Dashboard = {
+  /** Showing now, newest first (slice 6.5). */
+  announcements?: Announcement[];
   employee: {
     recent_conversations: Conversation[];
     open_tickets: Page<TicketSummary>;
@@ -1081,4 +1115,310 @@ export type MentorRequest = {
   decision_reason: string | null;
   created_at: string;
   decided_at: string | null;
+};
+
+// --- People (slice 6.1) ---------------------------------------------------------------------
+
+export type RoleName = "junior" | "mentor" | "reviewer" | "admin";
+
+/** What an administrator sees about a person: never their conversations, tickets or progress. */
+export type AdminUser = {
+  id: string;
+  name: string;
+  email: string;
+  job_title: string | null;
+  experience_level: string | null;
+  roles: string[];
+  team: Team | null;
+  /** The team's department, or the person's own without a team. */
+  department: DepartmentRef | null;
+  /** A junior's active mentor. */
+  mentor: { id: string; name: string; job_title: string | null } | null;
+  /** A mentor's expertise. Empty for everyone else. */
+  expertise_tags: string[];
+  is_active: boolean;
+  is_demo: boolean;
+  onboarding_completed: boolean;
+  created_at: string;
+  last_login_at: string | null;
+};
+
+export type AdminUserFields = {
+  name?: string;
+  email?: string;
+  job_title?: string | null;
+  experience_level?: string | null;
+};
+
+export type DepartmentRef = { id: string; name: string };
+
+export type PeopleOptions = {
+  roles: { name: RoleName; description: string }[];
+  teams: Team[];
+  departments: DepartmentRef[];
+  /** Active people with the mentor role. */
+  mentors: { id: string; name: string; job_title: string | null }[];
+};
+
+export type InvitationStatus = "pending" | "expired" | "accepted" | "revoked";
+
+export type Invitation = {
+  id: string;
+  email: string;
+  name: string;
+  role: RoleName;
+  team: Team | null;
+  job_title: string | null;
+  invited_by: { id: string; name: string; job_title: string | null } | null;
+  created_at: string;
+  expires_at: string;
+  status: InvitationStatus;
+};
+
+/** The link is returned only once, when the invitation is made. */
+export type CreatedInvitation = Invitation & { link: string };
+
+export type InvitationFields = {
+  email: string;
+  name: string;
+  role: RoleName;
+  team_id: string | null;
+  job_title: string | null;
+};
+
+/** What the invited person sees before choosing a password. */
+export type InvitationLookup = {
+  name: string;
+  email: string;
+  role: RoleName;
+  team: string | null;
+  expires_at: string;
+};
+
+export type Registration = { enabled: boolean };
+
+// --- Password resets (slice 6.2) ------------------------------------------------------------
+
+/** Returned once to the administrator who issues it. */
+export type ResetLink = { link: string; expires_at: string };
+
+/** What the person sees before choosing a new password. */
+export type ResetLookup = { name: string; email: string; expires_at: string };
+
+// --- Teams and departments (slice 6.3) ------------------------------------------------------
+
+export type AdminDepartment = {
+  id: string;
+  name: string;
+  description: string;
+  teams: number;
+  /** Active people in it. */
+  people: number;
+};
+
+export type AdminTeam = {
+  id: string;
+  name: string;
+  description: string;
+  department: DepartmentRef;
+  /** Active members. */
+  members: number;
+};
+
+// --- Categories, tags, routing rules and escalation settings (slice 6.4) ----------------------
+
+export type AdminCategory = {
+  id: string;
+  name: string;
+  description: string;
+  /** Extra words that suggest this category for a question. */
+  keywords: string[];
+  active: boolean;
+  tickets: number;
+  rules: number;
+};
+
+export type AdminTag = { id: string; name: string; tickets: number; articles: number };
+
+export type EscalationSettings = {
+  unresolved_attempts: number;
+  default_priority: "low" | "normal" | "high";
+  team_leads_manage: boolean;
+};
+
+export type RoutingRule = {
+  id: string;
+  position: number;
+  category: { id: string; name: string; active: boolean } | null;
+  tag: string | null;
+  mentor: Person;
+  active: boolean;
+  created_at: string;
+};
+
+export type TeamLeadView = {
+  team: Team;
+  members: { id: string; name: string; job_title: string | null; mentor: Person | null }[];
+  mentors: { id: string; name: string; job_title: string | null; in_team: boolean }[];
+  categories: Category[];
+};
+
+// --- Announcements (slice 6.5) ------------------------------------------------------------------
+
+export type Announcement = {
+  id: string;
+  title: string;
+  body: string;
+  starts_at: string;
+  ends_at: string | null;
+  author: Person | null;
+};
+
+export type AdminAnnouncement = Announcement & {
+  status: "scheduled" | "showing" | "ended" | "withdrawn";
+  notified_at: string | null;
+  withdrawn_at: string | null;
+  created_at: string;
+};
+
+// --- Audit log and configuration (slice 6.6) ---------------------------------------------------
+
+export type AuditEntry = {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  /** A document's title, a person's name and so on; null for tickets and conversations. */
+  entity_name: string | null;
+  actor: { id: string; name: string } | null;
+  /** IDs and small values, never message text. */
+  facts: Record<string, unknown>;
+  created_at: string;
+};
+
+export type AuditFilters = { actions: string[]; entity_types: string[] };
+
+export type Configuration = {
+  environment: string;
+  ai: Record<string, string | number | null>;
+  file_storage?: string;
+  secrets: { name: string; set: boolean }[];
+  limits: Record<string, string | number>;
+  settings: Record<string, unknown>;
+};
+
+// --- Privacy and retention (slice 6.7) ---------------------------------------------------------
+
+export type PrivacyPolicy = {
+  /** Days kept; 0 keeps for ever. */
+  conversation_days: number;
+  notification_days: number;
+  closed_ticket_days: number;
+  audit_days: number;
+  /** Decision D17: off by default; every opening is audited when on. */
+  admin_private_access: boolean;
+};
+
+export type RetentionCounts = {
+  dry_run: boolean;
+  conversations: number;
+  notifications: number;
+  tickets: number;
+  audit_entries: number;
+};
+
+export type PrivateConversation = {
+  id: string;
+  title: string;
+  owner: Person;
+  created_at: string;
+  messages: { sender_type: string; content: string; created_at: string }[];
+};
+
+// --- Analytics (slices 6.8 and 6.9) --------------------------------------------------------------
+
+type TicketFigures = { by_status: Record<string, number>; open: number; resolved: number };
+
+export type PersonalAnalytics = {
+  employee: {
+    tickets: TicketFigures;
+    learning: {
+      enrolled: number;
+      completed: number;
+      in_progress: number;
+      average_quiz_score: number | null;
+      quiz_attempts: number;
+    };
+    feedback: {
+      helpful: number;
+      not_helpful: number;
+      reports: number;
+      recent: { created_at: string; rating: string; conversation: string }[];
+    };
+  };
+  mentor: {
+    tickets: TicketFigures;
+    average_first_response_hours: number | null;
+    average_resolution_hours: number | null;
+    mentoring: { active_mentees: number; requests_received: number; requests_accepted: number };
+    common_categories: { name: string; tickets: number }[];
+  } | null;
+};
+
+export type Measure = {
+  key: string;
+  label: string;
+  unit: string;
+  value: number | null;
+  hidden: boolean;
+  numerator?: number | null;
+  denominator?: number | null;
+  share_rated?: number | null;
+  count?: number | null;
+  average_quiz_score?: number | null;
+};
+
+export type OrganisationAnalytics = {
+  period: "30d" | "90d" | "365d";
+  since: string;
+  team: { id: string; name: string } | null;
+  min_group: number;
+  measures: Measure[];
+  weekly: {
+    week: string;
+    questions: number;
+    escalations: number;
+    helpful: number;
+    not_helpful: number;
+  }[];
+  unresolved: { count: number; by_age: { age: string; tickets: number }[] };
+  articles: {
+    uses: { kind: string; count: number }[];
+    helpful: { value: number | null; hidden: boolean };
+  };
+  ingestion: { by_status: { status: string; documents: number }[] } | null;
+  ai_quality: {
+    provider: string | null;
+    model: string | null;
+    prompt_version: string | null;
+    answers: number;
+    helpful: number;
+    not_helpful: number;
+    reports: number;
+    helpful_rate: number | null;
+    verdicts: Record<string, number>;
+  }[];
+};
+
+// --- Search everything (slice 6.10) ------------------------------------------------------------
+
+export type SearchResults = {
+  query: string;
+  groups: {
+    kind: "articles" | "conversations" | "tickets" | "modules" | "mentors";
+    label: string;
+    total: number;
+    items: { id: string; title: string; detail: string; href: string }[];
+  }[];
+  suggestions: string[];
 };

@@ -34,3 +34,8 @@ Thumbs.db
 
 # Claude Code personal settings
 .claude/settings.local.json
+!.env.prod.example
+
+# Production secrets and database backups (slice 6.12)
+/secrets/
+/backups/

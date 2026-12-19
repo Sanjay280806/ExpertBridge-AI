@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { Logo } from "@/components/logo";
 import { LoginForm } from "@/features/auth/login-form";
+import { RegisterLink } from "@/features/auth/new-account";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -18,6 +19,7 @@ export default function LoginPage() {
           <Suspense>
             <LoginForm />
           </Suspense>
+          <RegisterLink />
         </div>
         <Link
           href="/status"

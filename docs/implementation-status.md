@@ -7,9 +7,9 @@ Written for the project team and the reviewer. Each phase is described in [IMPLE
 | 1. Working end-to-end workflow | Built and tested. The demo for the reviewer is still open |
 | 2. Trustworthy AI help | In progress. Slices 2.1 to 2.11 are built and tested |
 | 3. Full mentor collaboration | Built and tested (slices 3.1 to 3.9). The demo for the reviewer is still open |
-| 4. Reusable knowledge | In progress. Slices 4.1 and 4.2 are built and tested |
+| 4. Reusable knowledge | Built and tested (slices 4.1 to 4.7), and Verify Phase 4 passed, including Journey C in the browser. Four failures left after the merge were fixed in slice 6.0 on 19 December 2026. The demo for the reviewer is still open |
 | 5. Learning, profiles and mentor discovery | Done. Slices 5.1 to 5.8 are built and tested, and Verify Phase 5 passed, including Journey D in the browser |
-| 6. Administration, analytics and release | Not started |
+| 6. Administration, analytics and release | In progress. Slice 6.0 (closing Phase 4), slice 6.1 (people, invitations and self-registration), slice 6.2 (password reset), slice 6.3 (roles, teams and mentors) and slice 6.4 (categories and escalation settings) are done |
 | 7. Optional extensions | Not started |
 
 Phase 4 was started on 18 December 2026 at the project owner's request, while the core workflow gate in section 9 of the plan is still open. On the same day the project owner decided to build all slices of a phase first and to test once at the end of the phase. Slices 4.1 and 4.2 were still tested one by one.
@@ -18,7 +18,7 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 
 - **Sign in:** four roles (junior, mentor, reviewer, administrator), each with its own home page. Signing out ends access at once.
 - **Documents:** upload of PDF, Word, text and Markdown files, processing in the background, and approval. Sources name the PDF page or the Word heading. Disguised, oversized, duplicate, damaged and password-protected files are refused with a clear message, and a failed document can be processed again. Each document has a details page with its category, description, expiry date and version history, and can be rejected, replaced by a new version, or archived. The AI stops using archived, expired, rejected and replaced documents from the next question.
-- **Team access:** documents can be shared with everyone, selected teams, or a restricted group of teams and roles. Others get no answers from them and see no sign of them. A cited document can be opened by those it is shared with. Two demo teams (Payments and Mobile apps) show this. Teams cannot yet be managed in the app (Phase 6), and sharing with single people is possible in the database but not on the page. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
+- **Team access:** documents can be shared with everyone, selected teams, or a restricted group of teams and roles. Others get no answers from them and see no sign of them. A cited document can be opened by those it is shared with. Two demo teams (Payments and Mobile apps) show this. Admins manage departments and teams on **Teams** (slice 6.3), and sharing with single people is possible in the database but not on the page. A shared set of 20 more fictional documents in `data/knowledge_base` is loaded with `python -m app.seed --knowledge-base`, so every team member has the same documents.
 - **AI assistant:** answers from approved documents with their sources. Each answer is labelled supported, partly supported, sources disagree, general knowledge only, or not enough evidence, and the page says when no relevant internal source was found. General explanation is shown apart from company facts. The AI can ask a clarifying question and suggest next steps. Invented sources never reach the user. Follow-up questions such as "How do I undo that?" work, and after three questions in a row without a clear answer a mentor is recommended. Conversations are saved and private, and can be renamed, archived, restored and searched. The latest question can be edited or asked again; the earlier version is kept. Answers appear while they are written, marked "Not checked yet"; the sources become clickable when the checked answer arrives. Code in answers is highlighted and has a copy button, and a whole answer can be copied with its sources.
 - **Rating and reporting:** answers can be rated helpful or not helpful, with an optional reason, and reported as inaccurate, unsafe or outdated. "Not helpful" opens the form to ask a senior employee; a report offers it. Reviewers see reported answers on their home page, with only the question and answer. Not-helpful and reported answers count towards the mentor recommendation after repeated attempts.
 - **Risky questions:** fixed rules mark questions about production data, secrets, security incidents, deleting shared work and rule exceptions as high risk. The AI then gives only safe, general guidance, and the page recommends a mentor with the reasons and a button. A ticket from a high-risk answer starts with high priority. Instructions hidden in documents have no effect, which the evaluation checks.
@@ -53,21 +53,19 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 | Scanned PDFs without selectable text cannot be read | Not planned yet |
 | Reported answers can be read by reviewers, but not yet reviewed or closed | 4.7 |
 | Notifications are only in the application. There is no email | 7.7 |
-| Only mentors read internal notes. Reviewers and team leads have no access to tickets or notes yet | 6.3 |
+| Only mentors read internal notes. Reviewers and team leads have no access to tickets or notes, as the specification (§5.3) intends. Team leads can, if permitted, choose mentors and routing rules for their team (slice 6.4); team-level figures follow | 6.9 |
 | Internal notes cannot be edited or deleted | Not planned yet |
 | "Suitable for reuse" is only noted. It does not start an article | Not planned yet |
 | Reviewers can approve or reject an article, but not ask for changes, and nobody is notified of a submission, a decision or a new owner | 4.3 |
 | An approved article cannot be changed | 4.4 |
 | Articles open from a ticket, an AI answer, or the lists of their author and reviewers. They cannot be browsed or searched, and there are no demo articles | 4.5 |
 | Articles cannot be archived, rated or reported as outdated | 4.6 |
-| Mentors are assigned by demo data or by a mentor accepting a request. Admins cannot assign them yet | 6.3 |
 | Only admins manage learning content. Ticket feedback from mentors is not used for recommendations, only their recommendations | 6.3 |
-| Demo accounts only: no registration, invitations or password reset | 5.3, 6.1, 6.2 |
 | Only you see your picture. Others see your name and job title | Not planned yet |
 
 ## Known limits of this version
 
-- **Sign-in limit behind the website.** The backend sees the address of the website container, not of each person. The wider limit of 60 sign-in attempts per minute is therefore shared by everyone. This is fine on one computer and must be solved for production (slice 6.12).
+- **Sign-in limit behind the website: fixed in slice 6.11.** The backend now reads the person's address from `X-Forwarded-For`, but believes it only from `TRUSTED_PROXIES` (the website container and, in production, Caddy). A made-up header from outside is ignored.
 - **Changing the search model needs one command.** After a change of `EMBEDDING_MODEL`, run `python -m app.reindex`. Until then the AI finds nothing in documents and articles that were added before.
 - **Documents are archived, never deleted.** An archived document disappears from the normal list and from answers, but its file stays in storage.
 - **Ticket files are documents only.** Following D19, ticket files accept the same types as documents: PDF, Word, text and Markdown. Screenshots and other images are refused. Files cannot be removed from a ticket yet.
@@ -86,7 +84,7 @@ Phase 4 was started on 18 December 2026 at the project owner's request, while th
 - **Names in an article are checked by people only.** The title comes from the employee and the text from the mentor. The author and the reviewer are reminded, but nothing finds names or passwords automatically.
 - **The article form can be left by accident.** Closing or reloading the tab with unsaved changes asks first. A link inside the application does not.
 - **Articles are shown a little more plainly than usual Markdown.** Single stars and underscores stay visible, so that commands such as `src/*.ts` are never changed. Bold text needs two stars.
-- **Not for the internet.** See "Deployment" in the [README](../README.md).
+- **The development setup is not for real users.** The production setup (slice 6.12) is in [deployment.md](deployment.md). It has been checked on one machine in a local network, not on the public internet.
 
 ## Checks
 
@@ -94,9 +92,13 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 
 | Check | Result |
 |---|---|
-| Backend: style, migrations and tests | After merging Phase 4 and Phase 5: 1286 passed, 2 failed. Both failures in `test_article_reviews.py` also fail on the Phase 4 branch alone |
-| Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Both failures (`article-editor`, `knowledge-base`) also fail on the Phase 4 branch alone. One notification bell test can time out when memory is short |
-| Browser tests, with simulated AI answers | Not run again after the merge. Before it, Phase 5: 10 passed, and Phase 4: 10 passed. One of them is the whole workflow, from a new document to a solved ticket. Journey B goes from missing evidence to a reviewed answer and a resolution, and Journey E checks that other people cannot open a conversation, ticket, file or internal note |
+| Backend: style, migrations and tests | After merging Phase 4 and Phase 5: 1286 passed, 2 failed. Slice 6.0 fixed both; the 263 tests of the 7 article, report and search test files now pass. The whole suite has not been run again since |
+| Slice 6.1 (people), 19 December 2026 | Backend: 368 tests in 9 files pass (the new people tests, access rules, migrations, sign-in, profile, onboarding, sharing, limits and resilience), and style is clean. Website: the 11 new people tests and the 115 workflow tests pass; types, lint and formatting are clean. In the running app, 17 read-only checks passed. Migration 0032 only adds the `invitations` table; every other table kept its row count |
+| Slice 6.2 (password reset), 19 December 2026 | Backend: 355 tests in 8 files pass (the new password reset tests, access rules, people, sign-in, migrations, notifications, mentoring and limits), and style is clean. Website: 18 people and password reset tests, 115 workflow tests, 11 notification tests and 37 mentor tests pass; types, lint and formatting are clean. In the running app, 7 read-only checks passed. Migration 0033 adds the `password_resets` table and two notification types; every other table kept its row count |
+| Slice 6.3 (roles, teams and mentors), 19 December 2026 | Backend: 447 tests in 12 files pass (the new roles, teams and mentors tests, access rules, people, migrations, mentoring, notifications, team access, sharing, sign-in, profile, onboarding and password reset), including a team move that changes AI answers in the same session; style is clean. Website: 6 new tests, and the people, password reset, workflow, notification, mentor and onboarding tests pass (191 in all); types, lint and formatting are clean. In the running app, 10 read-only checks passed. Migration 0034 only widens the list of notification types; every table kept its row count |
+| Slice 6.4 (categories and escalation settings), 19 December 2026 | Backend: 32 new tests pass (a new category and routing rule send the next matching ticket to the chosen mentor; tag rules and rules needing both; the employee's own choice still wins; away mentors are skipped; inactive categories keep their records; AI category keywords; the unclear-answers limit and default priority as settings; tag rename and merge; team leads only within their team and only while allowed), plus 530 tests in 12 related files (access rules, migrations, routing, safety, answering, conversations, follow-ups, feedback, escalation form, tickets, team access, roles and teams). Style is clean. Website: 11 new tests, and the workflow, roles and teams, people, answer review and notification tests pass (195 in all); types, lint and formatting are clean. In the running app, 12 read-only checks passed. Migration 0035 adds category keywords (empty for existing categories) and an empty routing rules table; every table kept its row count |
+| Website: style, types and tests | After merging Phase 4 and Phase 5: 455 passed, 2 failed. Slice 6.0 fixed both; the 131 article tests pass, and types, lint and formatting are clean. The whole suite has not been run again since. One notification bell test can time out when memory is short |
+| Browser tests, with simulated AI answers | 19 December 2026, slice 6.0: all 11 passed, on one worker, in separate runs. In the full run journey A, the role pages, the status page, the phone and keyboard checks, long texts and the explained problems passed. Journeys B, D and E passed when run again. The core workflow and Journey C (with the reviewer part of Journey E) passed on a fresh test system, after four outdated expectations in Journey C were corrected. On this computer, with little free memory, the first sign-in and the first search after start-up can take too long, so the core workflow needed a second try and a limit of three minutes |
 | The demo in [guide.md](../guide.md), with the real AI model | Passed in a browser on a newly created system in an earlier run, not repeated on 18 December |
 | Search and answer quality | See [evaluation.md](evaluation.md) |
 | GitHub Actions file | Checked with actionlint. It has not run on GitHub yet |
@@ -106,4 +108,3 @@ Last run of all backend and website tests: 18 December 2026, after slice 4.2, on
 - **Slices 4.1 and 4.2 with the real AI model:** the tests use simulated answers. One run with the real model is still open.
 - **Reviewer:** the demos of Phase 1 and Phase 3 have not been shown yet. The core workflow gate (section 9 of the plan) needs the reviewer and one complete run with the real AI model, so it is still open. [guide.md](../guide.md) describes the main workflow step by step. It does not cover internal notes, reviews of AI answers and requests for information yet.
 - **Club AI server:** whether it can be reached from the place of the demo. If not, use simulated answers there.
-- **Decision D22:** until email exists, an administrator passes on single-use links for new accounts and password resets. This needs a confirmation before slice 6.1.

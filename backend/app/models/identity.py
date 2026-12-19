@@ -5,7 +5,7 @@ from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, created, short_text, updated, uuid_pk
+from app.models.base import Base, created, one_of, short_text, updated, uuid_pk
 
 
 class Department(Base):
@@ -137,3 +137,63 @@ class AuditLog(Base):
     entity_id: Mapped[uuid.UUID | None]
     metadata_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[created]
+
+
+INVITATION_ROLES = ("junior", "mentor", "reviewer", "admin")
+
+
+class Invitation(Base):
+    """A single-use, expiring link that lets a new person set a password (slice 6.1, D22).
+
+    Only a keyed hash of the token is stored. The admin passes the link on, since the
+    application does not send email yet.
+    """
+
+    __tablename__ = "invitations"
+    __table_args__ = (one_of("role", INVITATION_ROLES), Index(None, "email"))
+
+    id: Mapped[uuid_pk]
+    email: Mapped[str] = mapped_column(String(320))  # always stored in lower case
+    name: Mapped[short_text]
+    role: Mapped[str] = mapped_column(String(50))
+    team_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
+    job_title: Mapped[str | None] = mapped_column(String(200))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+    expires_at: Mapped[datetime]
+    accepted_at: Mapped[datetime | None]
+    accepted_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    revoked_at: Mapped[datetime | None]
+
+    team: Mapped[Team | None] = relationship()
+    invited_by: Mapped[User | None] = relationship(foreign_keys=[invited_by_user_id])
+
+
+class PasswordReset(Base):
+    """A single-use, expiring link to choose a new password (slice 6.2, D22).
+
+    An administrator issues it and passes it on, since the application does not send email yet.
+    Only a keyed hash of the token is stored. Using it ends every session of the person.
+    """
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[uuid_pk]
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    issued_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id])

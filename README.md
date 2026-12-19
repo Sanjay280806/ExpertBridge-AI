@@ -10,7 +10,37 @@ ExpertBridge AI helps junior software developers get reliable answers at work.
 
 The full specification is in [spec.md](spec.md), and the build plan is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). What works today, and what does not yet, is listed in [docs/implementation-status.md](docs/implementation-status.md).
 
-> This version is for local use with fictional data only. Do not put real company documents, customer data or passwords into it.
+> The development setup is for local use with fictional data only. Do not put real company documents, customer data or passwords into it. For real use, follow [docs/deployment.md](docs/deployment.md).
+
+## Architecture
+
+```
+Browser ──► Website (Next.js) ──/api──► API (FastAPI) ──► PostgreSQL   users, tickets, articles, audit log
+                                           │      └────► Redis        queue and rate limits
+                                           │      └────► Chroma       search index of document passages
+                                           │      └────► AI model     any OpenAI-compatible server, or Gemini
+                                           └──► Worker (Celery)       reads documents, indexes articles,
+                                                                       scheduled jobs (announcements, retention)
+```
+
+- The browser talks only to the website. Its server passes `/api` calls to the API, so the session cookie stays on one address.
+- The API checks every permission itself. The AI never decides who may see what, which ticket state is next, or which source exists: it gets only passages the asker may read, and every citation is checked against them.
+- Documents and approved articles are split into passages, turned into vectors by a small search model on the server, and stored in Chroma with the teams and roles that may read them.
+- In production, Caddy adds HTTPS in front of the website and MinIO keeps the files ([docs/deployment.md](docs/deployment.md)).
+
+Details: [docs/architecture.md](docs/architecture.md).
+
+## What it does
+
+| Area | For whom |
+|---|---|
+| **Ask the AI** with sources, rating and reporting | Everyone |
+| **Ask a senior employee**: tickets with a mentor queue, replies, internal notes, human review of AI answers | Juniors and mentors |
+| **Articles** from resolved tickets, approved by a reviewer before the AI uses them | Mentors and reviewers |
+| **Learning**: modules, quizzes, progress, recommendations, mentors | Everyone |
+| **Search**: one box for articles, your conversations, tickets you may open, modules and mentors | Everyone |
+| **My figures**: your own tickets, learning and feedback; mentors also their response times | Everyone |
+| **People**, **Teams**, **Escalation**, **Announcements**, **Privacy**, **Audit log**, **Configuration**, **Organisation figures** | Administrators; team leads (reviewers) see their own team's figures |
 
 ## What you need
 
@@ -90,6 +120,8 @@ Mentors: Meera Iyer for Arun Kumar and Nora Patel, Tomas Silva for Lena Fischer.
 7. To reuse the solution, choose **Propose article** on the resolved ticket as **mentor1**, check the text for private details, and submit it. Sign in as the **reviewer**, open **Articles**, read it and approve it. When its page says "The AI can use this article", another junior who asks a related question gets an answer that cites it, with the label "Knowledge-base approved".
 8. Mentors, reviewers and administrators can also write an article without a ticket: choose **New article** on the **Articles** page. Under **Who can read it**, choose a team: once the article is approved, the AI uses it only for people in that team.
 
+The full 16-step demonstration, with what the audience should see at each step, is in [docs/demo-script.md](docs/demo-script.md).
+
 A private browser window lets you stay signed in as two people at once. You then see replies and notifications arrive without reloading the page.
 
 ## Notifications and the home page
@@ -161,6 +193,10 @@ All settings are in `.env`. [.env.example](.env.example) lists each one with a s
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`, `SESSION_MAX_HOURS` | The login cookie lasts 30 minutes and is renewed while you work. A session ends after 8 hours without activity, and always after 7 days. An open page counts as activity until 30 minutes after the last input |
 | `MAX_QUESTION_CHARS`, `RATE_LIMIT_CHAT_PER_MINUTE` | The longest question (4,000 characters) and the questions each person may ask per minute (10) |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT` | Change these if a port is already in use |
+| `TRUSTED_PROXIES` | Addresses whose `X-Forwarded-For` header is believed, so the sign-in limit counts each person. Docker Compose sets the private Docker networks |
+| `FILE_STORAGE`, `S3_*` | `local` (default) keeps files in a Docker volume; `s3` uses a private bucket, as in production |
+
+Organisation settings, such as categories, routing rules, the default priority, the number of unclear answers before a mentor is suggested, self-registration and retention, are changed by an administrator in the app, not in `.env`. Each change is in the audit log.
 
 After a change, run `docker compose up --detach --wait`. Some settings belong together:
 
@@ -222,11 +258,21 @@ After both ways, start again with the second and third command from [Start the p
 
 ## Known limitations
 
-Phases 1 to 3 of the plan are built: documents, the AI assistant, and the work between juniors and mentors. Phase 4 has started: mentors can write articles from resolved tickets or without one, share them with everyone, a team or a restricted group, and reviewers approve or reject them. Articles cannot be browsed, searched, changed after approval or archived yet. There is no registration, password reset, email, learning modules or analytics yet. The full list is in [docs/implementation-status.md](docs/implementation-status.md).
+All six phases of the plan are built. What is still limited:
+
+- **No email.** Invitations and password reset links are shown to an administrator, who passes them on (D22). People see notifications in the app only.
+- **Scripts in the content security policy.** The website allows inline scripts, which Next.js needs; other parts of the policy are strict. See [docs/security-review.md](docs/security-review.md).
+- **Scanned PDFs** without selectable text cannot be read.
+- **The AI model** is only as good as the server it runs on. Without one, the application runs in limited mode.
+- **One server.** The production setup runs on one machine; there is no high availability.
+
+The full list, with what was checked and when, is in [docs/implementation-status.md](docs/implementation-status.md) and the [security review](docs/security-review.md).
 
 ## Deployment
 
-The Docker Compose setup is for development on one computer. It is not ready for the internet: the default database password is public, and there is no HTTPS or backup. Production deployment is planned for slice 6.12. Setting `APP_ENV=production` already turns on secure cookies and refuses simulated answers, the demo data, the demo accounts and the example secret key.
+The Docker Compose setup in this README is for development on one computer. It is not for real users: the default database password is public, and there is no HTTPS or backup.
+
+For real use there is a separate production setup, `docker-compose.prod.yml`, with HTTPS through Caddy, secrets in files, daily database backups, MinIO for files, migrations at every start, and no open port except HTTPS. [docs/deployment.md](docs/deployment.md) explains how to install it, create the first administrator, reach the AI model, switch to Gemini, and restore a backup. `APP_ENV=production` refuses simulated answers, the demo data, the demo accounts and the example secret key.
 
 ## More documentation
 
@@ -236,6 +282,10 @@ The Docker Compose setup is for development on one computer. It is not ready for
 - [Detailed notes on Phase 3](docs/phase-3-notes.md): full mentor collaboration, with its steps and files
 - [Detailed notes on Phase 4](docs/phase-4-notes.md): reusable knowledge, reviews, versioning and search, with its steps and files
 - [API](docs/api.md)
+- [Deployment](docs/deployment.md)
+- [Demo script](docs/demo-script.md): the 16-step demonstration
+- [Analytics definitions](docs/analytics.md)
+- [Security review](docs/security-review.md)
 - [Decisions](docs/decisions/)
 - [Implementation status](docs/implementation-status.md)
 - [Evaluation results](docs/evaluation.md)

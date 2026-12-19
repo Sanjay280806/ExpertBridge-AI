@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, aliased, joinedload
 from app.core.permissions import Permission
 from app.models import AIAnswerReview, KnowledgeSource, Ticket, TicketMessage, User
 from app.schemas import (
+    AnnouncementOut,
     ArticleListItem,
     DashboardOut,
     JuniorPanel,
@@ -26,6 +27,7 @@ from app.schemas import (
     TicketSummary,
 )
 from app.services import (
+    announcements,
     article_lists,
     article_quality,
     articles,
@@ -50,6 +52,7 @@ def build(db: Session, current: CurrentUser) -> DashboardOut:
     own, own_total = tickets.list_tickets(db, current, "mine", _PANEL_SIZE, 0, unfinished=True)
     latest, _ = notifications.list_own(db, current, _PANEL_SIZE)
     return DashboardOut(
+        announcements=[AnnouncementOut.of(item) for item in announcements.current(db)],
         employee=JuniorPanel(
             recent_conversations=conversations.summaries(db, recent),
             open_tickets=PageOf(

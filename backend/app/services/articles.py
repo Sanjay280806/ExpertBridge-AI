@@ -700,6 +700,10 @@ def archive(
     _require_seen(article, seen_updated_at)
     article.status = "archived"
     article_quality.close_flags(db, current.id, article)
+    # Its chunks and vectors go too (slice 6.7); restoring prepares it for the AI again.
+    from app.services.privacy import remove_from_search
+
+    remove_from_search(db, article.id)
     return _decided(db, current, article, "archived", reason)
 
 

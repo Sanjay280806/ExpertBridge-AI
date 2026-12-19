@@ -35,7 +35,9 @@ The backend is a modular monolith: one program with separate modules. This is en
 | `backend/app/services/access.py` | Who a document or an article is for: the choice and its checks |
 | `backend/app/services/tickets` | Ticket rules, the status table, and who is notified of a change |
 | `backend/app/prompts` | Versioned prompts. Never edit a version in use: add a new one |
-| `backend/app/workers` | Background jobs |
+| `backend/app/services/analytics` | Personal and organisation figures. Definitions in [analytics.md](analytics.md) |
+| `backend/app/workers` | Background jobs, and the schedule for announcements and retention |
+| `deploy` | Caddy and backups for the production setup |
 | `frontend/app` | Pages |
 | `frontend/features` | Interface parts, grouped by area |
 | `frontend/components` | Parts shared by all areas |
@@ -194,7 +196,9 @@ A "not helpful" rating or a report counts as an unanswered question for the ment
 - **Sign-in:** passwords are hashed with Argon2id. The login cookie cannot be read by scripts, and the session is checked in the database on every request, so signing out ends access at once. The login cookie is short-lived; while the page is in use, it renews it with a rotating refresh token (`POST /auth/refresh`). Only a keyed hash of the refresh token is stored. A replaced refresh token that is used again after 60 seconds ends the session and is audited (`auth.refresh_reused`).
 - **Requests from other websites:** every change needs a token that only our own pages can read. Signing in also checks the origin address.
 - **Permissions:** each role has a fixed list of permissions (`core/permissions.py`). Each service also checks the single record. A record you may not see gives "not found", so nobody learns that it exists. An automated test fails if an endpoint has no access rule.
-- **Administrators** cannot open other people's conversations or tickets, or reported answers.
+- **Administrators** cannot open other people's conversations or tickets, or reported answers. An organisation can allow them to open private conversations on **Privacy** (off by default, D17); every opening is then audited.
+- **Addresses behind proxies:** `core/client_ip.py` reads `X-Forwarded-For` only from `TRUSTED_PROXIES`, walking from the right past trusted hops, so the per-address limits count each person and a made-up header changes nothing (slice 6.11).
+- **Secrets in production** come from files (`NAME_FILE=/run/secrets/name`), never from the environment. **Configuration** shows only whether each one is set.
 - **Internal notes** never reach the employee who asked: they are filtered in the database query, not on the page, and leave no other trace (slice 3.6).
 - **Document access:** `usable_sources(viewer)` in `services/rag/retrieval.py` is the one rule for which documents a person's question may use: approved, processed, current, and shared with the whole organisation or through a grant for the person's team, role or account. It decides which documents the vector search may look in, and PostgreSQL checks every result again. The same rule decides who may download a cited document. Reviewers and administrators manage every document, but their own questions follow the rule too. `usable_articles(viewer)` is the same for approved articles.
 - **Limits:** five sign-in attempts per minute are allowed for each account, and 60 for each network address. Each person may ask `RATE_LIMIT_CHAT_PER_MINUTE` questions a minute, of at most `MAX_QUESTION_CHARS` characters; a refused question is not saved, and the page keeps the text. If Redis is down, each backend process counts in its own memory instead.
@@ -220,6 +224,15 @@ A "not helpful" rating or a report counts as an unanswered question for the ment
 
 **On the page.** A question that could not be sent (too long, too many questions, no connection, session ended) stays on the page with the reason, a **Send again** button and **Ask a senior employee**, which starts a ticket from the typed text. An expired login cookie is renewed without the user noticing, and the request is repeated once.
 
+## Administration and analytics (Phase 6)
+
+- **Settings in the database.** Organisation choices (categories, routing rules, the default priority, the number of unclear answers, self-registration, retention, admin access to private content) are rows in `app_settings`, read through `services/settings.py` with defaults equal to the earlier fixed values. Each change is audited.
+- **Scheduled jobs.** The worker runs Celery beat: every 5 minutes it sends notifications for announcements that have started, and every night it applies the retention policy. Retention is off by default, can be previewed, and deletes or anonymises only records older than the chosen period. Archiving a document or article also removes its passages from the search index.
+- **Figures** are calculated from stored records on each request: no separate tracking. Groups under five are hidden, and nothing ranks people.
+- **Search everything** asks each feature with its own access rule, so a result appears only if its own page would open.
+
 ## Local setup and production
 
-Docker Compose is for development on one computer: ports are open only to that computer, and the database password is the public example. Production needs HTTPS, real secrets, backups and monitoring. This is planned for slice 6.12.
+`docker-compose.yml` is for development on one computer: ports are open only to that computer, and the database password is the public example.
+
+`docker-compose.prod.yml` is the production setup ([deployment.md](deployment.md)): Caddy with HTTPS in front of the website, secrets as files, MinIO for files (`services/s3_storage.py`, which signs requests itself), daily database backups, migrations at each start, and only ports 80 and 443 open.

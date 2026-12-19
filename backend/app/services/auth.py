@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import DEMO_DOMAIN, get_settings
 from app.core.errors import AppError
-from app.core.permissions import Permission, permissions_for
+from app.core.permissions import Permission, RoleName, permissions_for
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.core.security import (
     hash_password,
@@ -102,16 +102,22 @@ def login(db: Session, email: str, password: str, client: str) -> Tokens:
         # One message for every reason, so it does not reveal which accounts exist.
         raise AppError(401, "INVALID_CREDENTIALS", "The email or password is not correct.")
 
-    now = utcnow()
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
+    tokens = start_session(db, user)
+    audit.record(db, "auth.login", "user", user.id, user.id)
+    db.commit()
+    reset_rate_limit("login", email)
+    return tokens
+
+
+def start_session(db: Session, user: User) -> Tokens:
+    """A new session for a user who has just proved who they are. The caller commits."""
+    now = utcnow()
     user.last_login_at = now
     session = UserSession(user_id=user.id, created_at=now, expires_at=now)
     secret = _new_refresh(session)
     db.add(session)
-    audit.record(db, "auth.login", "user", user.id, user.id)
-    db.commit()
-    reset_rate_limit("login", email)
     return Tokens(session, _access_until(session), secret)
 
 
@@ -171,4 +177,13 @@ def load_session(db: Session, session_id: uuid.UUID) -> CurrentUser | None:
     if not _may_enter(session.user):
         return None
     roles = [role.name for role in session.user.roles]
-    return CurrentUser(session.user, session.id, roles, permissions_for(roles))
+    permissions = permissions_for(roles)
+    if RoleName.REVIEWER in roles and session.user.team_id and _team_leads_may(db):
+        permissions.add(Permission.LEAD_TEAM)
+    return CurrentUser(session.user, session.id, roles, permissions)
+
+
+def _team_leads_may(db: Session) -> bool:
+    from app.services import settings
+
+    return bool(settings.get(db, settings.TEAM_LEADS_MANAGE))

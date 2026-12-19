@@ -537,42 +537,42 @@ A simple version of the whole knowledge loop comes first. The other slices exten
 
 - [x] **Interface:** reviewer queue, request changes, and review comments shown to the author
 - [x] **Backend:** request changes returns the article to draft (D4). Authors are notified of outcomes, and reviewers of new submissions
-- [ ] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
+- [x] **Done when:** an article is sent back, corrected, resubmitted and approved, with every decision and comment kept
 
 ### Slice 4.4: Article versions `P1` (§7.9)
 
 - [x] **Interface:** version history with change summaries
 - [x] **Backend:** each version is reviewed separately. The approved version stays live until a newer one is approved (D10)
 - [x] **AI:** the index switches to the new version only on approval
-- [ ] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
+- [x] **Done when:** editing a live article changes nothing for readers or the AI until the edit is approved
 
 ### Slice 4.5: Browse and search the knowledge base `P1` (§7.3, §7.9, §7.13)
 
 - [x] **Interface:** search, filters, category browsing, article detail with approval date and reviewer, related articles, and a quick link on the junior dashboard
 - [x] **Backend:** search, counts and suggestions include only accessible, approved articles
 - [x] **Demo data:** several approved articles, one pending and one draft
-- [ ] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
+- [x] **Done when:** a junior finds an approved article by keyword and category, and sees no draft, pending or other-team article in results or counts
 
 ### Slice 4.6: Keep articles accurate `P1` (§7.9, §7.15)
 
 - [x] **Interface:** helpful or not helpful, flag as outdated or incorrect, and archive and restore
 - [x] **Backend:** feedback, flags, and view and citation counts for later analytics
 - [x] **AI:** archived articles stop being retrieved immediately, and restored ones return
-- [ ] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
+- [x] **Done when:** a flagged article reaches the reviewer queue, and archiving removes it from the next AI answer
 
 ### Slice 4.7: Reviewers check reported AI answers `P1` (§5.3, §7.8, §14)
 
 - [x] **Interface:** reviewer dashboard with AI rating totals, reported answers and articles awaiting review
 - [x] **Backend:** reviewers see only the reported question and answer (D15), and can record a review and close the report
 - [x] **AI:** useful reported cases can be added to the evaluation set by hand, after removing private details
-- [ ] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
+- [x] **Done when:** a reported answer is reviewed and labelled without giving the reviewer access to the conversation
 
 ### Verify Phase 4
 
-- [ ] Slices 4.3 to 4.7 have their automated tests, and their "Done when" boxes are ticked
-- [ ] **Journey C** passes, and the reviewer part of **Journey E** is added
-- [ ] Draft, pending, rejected and archived articles never appear in employee search or AI answers
-- [ ] The core workflow still passes its automated tests
+- [x] Slices 4.3 to 4.7 have their automated tests, and their "Done when" boxes are ticked
+- [x] **Journey C** passes, and the reviewer part of **Journey E** is added
+- [x] Draft, pending, rejected and archived articles never appear in employee search or AI answers
+- [x] The core workflow still passes its automated tests
 
 ---
 
@@ -650,31 +650,50 @@ Session scheduling is P2 and is in Phase 7.
 
 **Goal:** the platform is manageable, measurable, secure and ready to demonstrate.
 
+### Slice 6.0: Close Phase 4 `P1` (added on 19 December 2026)
+
+Phase 4 was merged with four failing tests. They are fixed before Phase 6 builds on it.
+
+- [x] **Privacy:** the version history no longer shows the title or change summary of an earlier version to readers who are not its author, owner or a reviewer. An earlier version may have been for fewer people
+- [x] **Search index:** a failure while preparing an earlier version no longer marks a newer approved version as failed
+- [x] **Interface:** after a lost connection, the link to "your articles" opens My articles, and **Clear filters** also stops a search that was still being typed
+- [x] **Done when:** all four tests pass, and the "Done when" boxes of slices 4.3 to 4.7 are ticked against their tests
+
 ### Slice 6.1: Bring in and manage people `P1` (§7.1, §7.14)
 
-- [ ] **Interface:** user list with search and filters, create, invite, edit and deactivate. Invitation acceptance page, and registration page if enabled
-- [ ] **Backend:** single-use, expiring invitations (D22). Optional self-registration, limited to the junior role. Deactivation ends all sessions. The last active admin cannot be removed
-- [ ] **Done when:** an invited person sets a password, completes onboarding and asks the AI a question. After deactivation, their next request is refused
+- [x] **Interface:** user list with search and filters, create, invite, edit and deactivate. Invitation acceptance page, and registration page if enabled
+- [x] **Backend:** single-use, expiring invitations (D22). Optional self-registration, limited to the junior role. Deactivation ends all sessions. The last active admin cannot be removed
+- [x] **Done when:** an invited person sets a password, completes onboarding and asks the AI a question. After deactivation, their next request is refused
+
+People are created by invitation: the person sets their own password, so an administrator never knows it. Changing roles and teams of existing people follows in slice 6.3.
 
 ### Slice 6.2: Reset a password `P1` (§7.1)
 
-- [ ] **Interface:** forgot and reset password pages, and an admin action on the user list that issues a single-use reset link (D22)
-- [ ] **Backend:** hashed, expiring, single-use tokens, with the same response whether or not the email exists. Until email exists, a valid request notifies admins in the application, and issuing a link is audited
-- [ ] **Done when:** a user resets a password and old sessions and tokens stop working
+- [x] **Interface:** forgot and reset password pages, and an admin action on the user list that issues a single-use reset link (D22)
+- [x] **Backend:** hashed, expiring, single-use tokens, with the same response whether or not the email exists. Until email exists, a valid request notifies admins in the application, and issuing a link is audited
+- [x] **Done when:** a user resets a password and old sessions and tokens stop working
+
+A request notifies administrators at most once an hour per person. Using a link withdraws the person's other links, ends every session and tells them in the application that their password changed. Demo accounts keep their public password, so they cannot be reset. The development-only panel in D22 is not needed: the administrator sees each link once, when issuing it.
 
 ### Slice 6.3: Roles, teams and mentors `P1` (§5.4, §7.12, §7.14)
 
-- [ ] **Interface:** role assignment, department and team management, mentor assignments and expertise tags
-- [ ] **Backend:** explicit role changes with audit records, and a notification for a new mentor assignment
-- [ ] **AI:** moving a user to another team changes what the AI can retrieve for them at once
-- [ ] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
+- [x] **Interface:** role assignment, department and team management, mentor assignments and expertise tags
+- [x] **Backend:** explicit role changes with audit records, and a notification for a new mentor assignment
+- [x] **AI:** moving a user to another team changes what the AI can retrieve for them at once
+- [x] **Done when:** a user given the mentor role sees the mentor queue, and the change is recorded in the audit data
+
+Both sides of a new mentor assignment are notified (`mentor_assigned`, `mentee_assigned`). Nobody can remove their own administrator role, and the last active administrator keeps it. A mentor with open tickets keeps the mentor role until the tickets are passed on; losing it ends their mentorships. Departments and teams are created and renamed but not deleted, so earlier records and shares stay intact. Team leads (reviewers) assigning mentors in their own team, if permitted, came in slice 6.4.
 
 ### Slice 6.4: Categories and escalation settings `P1` (§5.3, §5.4, §7.14)
 
-- [ ] **Interface:** manage categories, tags, default priority, routing rules and the unresolved-attempts limit
-- [ ] **Backend:** settings replace the built-in values used since Phases 2 and 3. Team leads can assign mentors and categories if permitted. Deactivating a category keeps existing records intact
-- [ ] **AI:** question classification and escalation triggers use the updated categories and limit
-- [ ] **Done when:** a new category and routing rule sends the next matching ticket to the chosen mentor
+- [x] **Interface:** manage categories, tags, default priority, routing rules and the unresolved-attempts limit
+- [x] **Backend:** settings replace the built-in values used since Phases 2 and 3. Team leads can assign mentors and categories if permitted. Deactivating a category keeps existing records intact
+- [x] **AI:** question classification and escalation triggers use the updated categories and limit
+- [x] **Done when:** a new category and routing rule sends the next matching ticket to the chosen mentor
+
+Administrators manage everything on **Escalation**. A routing rule matches a category, a tag, or both, and sends the ticket to one mentor. Rules are tried in order after the mentor the employee asked for and before matching by expertise, and a rule is skipped while its mentor is away or not taking requests. Category keywords help the AI suggest a category, and an inactive category is neither offered nor suggested but stays on its tickets, articles and rules. Tags can be renamed or merged. Without a saved setting the built-in values apply (3 unclear answers, `normal` priority), so nothing changes until an administrator changes it. Team leads are reviewers with a team: while the setting allows it (off by default) they get **My team**, where they choose mentors for their team's juniors and keep rules for their team's mentors only. Categories, tags and settings stay with administrators.
+
+> **Order of work from here (19 December 2026):** slices 6.5 to 6.13 are implemented together and then tested together, instead of one slice at a time. The database is backed up once before their migrations are applied, and the checks for every slice run in one pass at the end, followed by Verify Phase 6.
 
 ### Slice 6.5: Announcements `P1` (§7.3, §7.12)
 
@@ -918,8 +937,8 @@ All paths are under `/api/v1`. "Owner" means the user the record belongs to. "Kn
 | 5 | `POST /learning/modules/{id}/recommend`, `PUT /learning/sharing`, `GET /learning/progress/{userId}` | Mentor recommendation, consent and shared progress |
 | 5 | `GET /mentor-requests`, `PATCH /mentor-requests/{id}`, `PATCH /mentors/me` | Request handling and mentor settings |
 | 5 | `POST /confidence-checks` | Optional before and after check (D19) |
-| 6 | `POST /auth/accept-invitation` | Invitations |
-| 6 | `POST /admin/users/{id}/reset-link` | Admin-issued password reset link (D22) |
+| 6 | `GET /auth/invitations/{token}`, `POST /auth/invitations/{token}/accept`, `GET /auth/registration`, `POST /auth/register`, `/admin/users`, `/admin/invitations`, `/admin/registration` | People, invitations and self-registration (slice 6.1) |
+| 6 | `POST /admin/users/{id}/reset-link`, `POST /auth/forgot-password`, `GET` and `POST /auth/password-resets/{token}` | Password reset requests and admin-issued links (D22, slice 6.2) |
 | 6 | `PATCH` for teams and categories; management of departments, tags, mentor assignments and routing rules | Complete administration |
 | 6 | `GET` and `PATCH /admin/settings`, `/admin/announcements` | Settings and announcements |
 | 6 | `GET /analytics/me`, `GET /analytics/mentor` | Role-scoped analytics |
@@ -990,7 +1009,7 @@ Integration tests run on real PostgreSQL, not SQLite, because locking, sequences
 | Input | Needed by | If unavailable |
 |---|---|---|
 | Local model server details: serving software, address, exact served model name, configured context limit, access key if any, and whether it is reachable from the development machine. Model confirmed: Qwen4-35B-A3B | **Phase 1, slice 1.1**, because Phase 1 now includes the real AI | Development continues with the fake provider. If the server is still unavailable at slice 1.4, the Gemini adapter is brought forward from slice 2.5, which needs a Gemini API key. Without a real model, Phase 1, Phase 2 and the gate cannot be signed off |
-| Confirmation of section 3 decisions | D1 to D20 approved by the user on 2026-12-15. D21 follows the reviewer's direction. D22 is new and needs confirmation by slice 6.1 | The listed default is used |
+| Confirmation of section 3 decisions | D1 to D20 approved by the user on 2026-12-15. D21 follows the reviewer's direction. D22 was confirmed by the user on 2026-12-19 | The listed default is used |
 | Reviewer's time for a demonstration | End of every phase | The next phase waits, or the user accepts the phase instead |
 | Hosting target | Phase 6 | Deployment is documented and tested locally only |
 | S3, email or calendar credentials | Phases 6 and 7 | Local storage and in-app notifications are used |

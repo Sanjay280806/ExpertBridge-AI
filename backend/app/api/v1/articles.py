@@ -160,7 +160,11 @@ def list_versions(article_id: uuid.UUID, db: Db, current: SignedIn) -> list[Arti
     """The approved versions, newest first, with what changed in each. The texts are only for the
     author, the owner and reviewers."""
     versions, with_text = articles.versions_of(db, current, article_id)
-    return [ArticleVersionOut.of(version, with_text=with_text) for version in versions]
+    # Newest first: the first one is the live version.
+    return [
+        ArticleVersionOut.of(version, with_text=with_text, live=index == 0)
+        for index, version in enumerate(versions)
+    ]
 
 
 @router.post("/{article_id}/versions", status_code=201)

@@ -99,6 +99,7 @@ ANSWER_SCHEMA = {
         "recommend_escalation": {"type": "boolean"},
         "escalation_reason": _TEXT,
         "risk_level": {"type": "string", "enum": list(get_args(RiskLevel))},
+        # The built-in categories. answer_schema puts in the organisation's active ones.
         "category": {"type": "string", "enum": [*DEFAULT_CATEGORIES, ""]},
         "suggested_next_steps": {"type": "array", "items": _TEXT, "maxItems": _MAX_STEPS},
     },
@@ -118,6 +119,15 @@ ANSWER_SCHEMA = {
     ],
     "additionalProperties": False,
 }
+
+
+def answer_schema(categories: tuple[str, ...]) -> dict:
+    """The answer format, with the organisation's active categories to choose from (slice 6.4)."""
+    properties = {
+        **ANSWER_SCHEMA["properties"],
+        "category": {"type": "string", "enum": [*categories, ""]},
+    }
+    return {**ANSWER_SCHEMA, "properties": properties}
 
 
 @dataclass(frozen=True)
@@ -282,6 +292,7 @@ def answer_question(
     *,
     history: str = "",
     unresolved_before: int = 0,
+    rules: safety.Rules | None = None,
 ) -> Answer:
     """Raises AIUnavailable when the model gives no usable answer.
 
@@ -295,6 +306,7 @@ def answer_question(
         assessment,
         history=history,
         unresolved_before=unresolved_before,
+        rules=rules,
         live=False,
     )
     while True:
@@ -312,6 +324,7 @@ def stream_answer(
     *,
     history: str = "",
     unresolved_before: int = 0,
+    rules: safety.Rules | None = None,
     live: bool = True,
 ) -> Generator[Preview, None, Answer]:
     """Like answer_question, but yields the answer text while the model writes it.
@@ -319,15 +332,17 @@ def stream_answer(
     The preview is the model's unchecked text. It is shown only once the model has said that it
     has evidence, and the checked Answer that this generator returns always replaces it.
     """
-    assessment = assessment or safety.assess(question)
+    assessment = assessment or safety.assess(question, rules)
+    categories = rules.categories if rules else DEFAULT_CATEGORIES
+    schema = answer_schema(categories)
     prompt = build_prompt(question, chunks, assessment.program_note(), history)
     stream = getattr(llm, "stream", None) if live else None
     for attempt in range(2):
         if attempt == 0 and stream is not None:
-            text = yield from _previewed(stream(_SYSTEM_PROMPT, prompt, ANSWER_SCHEMA))
+            text = yield from _previewed(stream(_SYSTEM_PROMPT, prompt, schema))
             provider, model = llm.name, llm.model
         else:
-            result = llm.generate(_SYSTEM_PROMPT, prompt, ANSWER_SCHEMA)
+            result = llm.generate(_SYSTEM_PROMPT, prompt, schema)
             text, provider, model = result.text, result.provider, result.model
         parsed = parse_model_answer(_clean(text))
         if parsed is not None:
@@ -340,9 +355,13 @@ def stream_answer(
         raise AIUnavailable(
             "The AI assistant could not produce a reliable answer.", diagnostic="invalid format"
         )
-    checked = check_answer(parsed, chunks, provider=provider, model=model)
+    checked = check_answer(parsed, chunks, provider=provider, model=model, categories=categories)
     return with_recommendation(
-        checked, assessment, no_internal_source=not chunks, unresolved_before=unresolved_before
+        checked,
+        assessment,
+        no_internal_source=not chunks,
+        unresolved_before=unresolved_before,
+        attempt_limit=rules.attempt_limit if rules else None,
     )
 
 
@@ -410,6 +429,7 @@ def with_recommendation(
     *,
     no_internal_source: bool,
     unresolved_before: int = 0,
+    attempt_limit: int | None = None,
 ) -> Answer:
     """Add the fixed rules to the model's own signals. The rules can only add, never remove."""
     decided = safety.recommend(
@@ -421,6 +441,7 @@ def with_recommendation(
         model_reason=answer.escalation_reason,
         model_risk=answer.risk_level,
         unresolved_before=unresolved_before,
+        attempt_limit=attempt_limit,
     )
     return replace(
         answer,
@@ -438,6 +459,7 @@ def check_answer(
     *,
     provider: str | None = None,
     model: str | None = None,
+    categories: tuple[str, ...] = DEFAULT_CATEGORIES,
 ) -> Answer:
     """Apply the rules the model was given, because it does not always follow them."""
     status: EvidenceStatus = parsed.evidence_status
@@ -486,7 +508,7 @@ def check_answer(
         general_explanation=general,
         clarifying_question=clarifying or None,
         suggested_next_steps=tuple(step for step in steps if step)[:_MAX_STEPS],
-        category=parsed.category if parsed.category in DEFAULT_CATEGORIES else None,
+        category=parsed.category if parsed.category in categories else None,
         **risk,
         **escalation,
     )

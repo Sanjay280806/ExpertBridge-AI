@@ -13,10 +13,69 @@ PUBLIC = {
     ("POST", "/api/v1/auth/login"),
     # Needs the refresh cookie instead of a login cookie.
     ("POST", "/api/v1/auth/refresh"),
+    # Slice 6.1: the invitation link and self-registration work before signing in.
+    ("GET", "/api/v1/auth/invitations/{token}"),
+    ("POST", "/api/v1/auth/invitations/{token}/accept"),
+    ("GET", "/api/v1/auth/registration"),
+    ("POST", "/api/v1/auth/register"),
+    # Slice 6.2: forgetting a password and using a reset link.
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("GET", "/api/v1/auth/password-resets/{token}"),
+    ("POST", "/api/v1/auth/password-resets/{token}"),
 }
 
 # Endpoints that only some roles may use. Everyone else must get 403.
 RESTRICTED = {
+    # Slice 6.1: only administrators manage people.
+    ("GET", "/api/v1/admin/users"): {"admin"},
+    ("GET", "/api/v1/admin/users/options"): {"admin"},
+    ("PATCH", "/api/v1/admin/users/{user_id}"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/deactivate"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/reactivate"): {"admin"},
+    ("POST", "/api/v1/admin/users/{user_id}/reset-link"): {"admin"},
+    # Slice 6.3: roles, teams, departments, mentors and expertise.
+    ("PUT", "/api/v1/admin/users/{user_id}/roles"): {"admin"},
+    ("PUT", "/api/v1/admin/users/{user_id}/team"): {"admin"},
+    ("PUT", "/api/v1/admin/users/{user_id}/mentor"): {"admin"},
+    ("PUT", "/api/v1/admin/users/{user_id}/expertise"): {"admin"},
+    ("GET", "/api/v1/admin/departments"): {"admin"},
+    ("POST", "/api/v1/admin/departments"): {"admin"},
+    ("PATCH", "/api/v1/admin/departments/{department_id}"): {"admin"},
+    ("GET", "/api/v1/admin/teams"): {"admin"},
+    ("POST", "/api/v1/admin/teams"): {"admin"},
+    ("PATCH", "/api/v1/admin/teams/{team_id}"): {"admin"},
+    ("GET", "/api/v1/admin/categories"): {"admin"},
+    ("POST", "/api/v1/admin/categories"): {"admin"},
+    ("PATCH", "/api/v1/admin/categories/{category_id}"): {"admin"},
+    ("GET", "/api/v1/admin/tags"): {"admin"},
+    ("PATCH", "/api/v1/admin/tags/{tag_id}"): {"admin"},
+    ("POST", "/api/v1/admin/tags/{tag_id}/merge"): {"admin"},
+    ("GET", "/api/v1/admin/escalation-settings"): {"admin"},
+    ("PUT", "/api/v1/admin/escalation-settings"): {"admin"},
+    # Team leads too, but only while the setting allows it (off by default).
+    ("GET", "/api/v1/routing-rules"): {"admin"},
+    ("DELETE", "/api/v1/routing-rules/{rule_id}"): {"admin"},
+    ("GET", "/api/v1/team"): set(),
+    ("GET", "/api/v1/admin/announcements"): {"admin"},
+    ("POST", "/api/v1/admin/announcements"): {"admin"},
+    ("PATCH", "/api/v1/admin/announcements/{announcement_id}"): {"admin"},
+    ("POST", "/api/v1/admin/announcements/{announcement_id}/withdraw"): {"admin"},
+    ("GET", "/api/v1/admin/audit"): {"admin"},
+    ("GET", "/api/v1/admin/audit/filters"): {"admin"},
+    ("GET", "/api/v1/admin/config"): {"admin"},
+    ("GET", "/api/v1/admin/privacy"): {"admin"},
+    # A reviewer only when they have a team (test_analytics), which the demo reviewer has not.
+    ("GET", "/api/v1/analytics/organisation"): {"admin"},
+    ("PUT", "/api/v1/admin/privacy"): {"admin"},
+    ("GET", "/api/v1/admin/privacy/retention-preview"): {"admin"},
+    ("POST", "/api/v1/admin/privacy/retention-run"): {"admin"},
+    # Refused to everyone under the default policy (D17); test_privacy turns it on.
+    ("GET", "/api/v1/admin/conversations/{conversation_id}"): set(),
+    ("GET", "/api/v1/admin/invitations"): {"admin"},
+    ("POST", "/api/v1/admin/invitations"): {"admin"},
+    ("DELETE", "/api/v1/admin/invitations/{invitation_id}"): {"admin"},
+    ("GET", "/api/v1/admin/registration"): {"admin"},
+    ("PUT", "/api/v1/admin/registration"): {"admin"},
     ("GET", "/api/v1/learning/mentees"): {"mentor1", "admin"},
     ("PUT", "/api/v1/learning/settings"): {"admin"},
     # Slice 5.8: juniors ask for a mentor; mentors keep a profile and answer requests.
@@ -112,6 +171,13 @@ RESTRICTED = {
 # Endpoints for every signed-in user. Each one returns only the user's own or permitted records,
 # which the tests for conversations, tickets, articles and notifications check.
 SIGNED_IN = {
+    ("GET", "/api/v1/search"),
+    ("GET", "/api/v1/analytics/me"),
+    ("GET", "/api/v1/announcements"),
+    # The body is checked first; test_escalation_settings checks who may.
+    ("POST", "/api/v1/routing-rules"),
+    ("PATCH", "/api/v1/routing-rules/{rule_id}"),
+    ("PUT", "/api/v1/team/members/{user_id}/mentor"),
     ("POST", "/api/v1/auth/logout"),
     ("GET", "/api/v1/users/me"),
     ("GET", "/api/v1/ai/status"),
